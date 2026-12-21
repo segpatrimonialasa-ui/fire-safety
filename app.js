@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.6.0';
+const VERSAO = '1.7.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -112,7 +112,7 @@ const S = {
   ultimoToque: Date.now(),
   idx: null,
   rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
-  hid: new Map(), recolh: new Map(), irreg: new Map(), hidCiclo: null, hidTipos: [], hidLim: null, pview: 'ext', hidOk: false, hidSemBanco: false, hidx: null,
+  hid: new Map(), recolh: new Map(), irreg: new Map(), hidCiclo: null, hidTipos: [], hidLim: null, pview: 'ext', bancoV: '', rview: 'ext', mfar: 'envio', msel: new Set(), hidOk: false, hidSemBanco: false, hidx: null,
   hq: '', hst: 'pe', hgrupo: '', harea: '', hview: '', rc: null, hf: null,
 };
 
@@ -143,6 +143,9 @@ function status(numero) {
 const lesAtivos = () => [...S.les.values()].filter(l => l.ativo !== false);
 const podeUsuarios = () => S.user && (S.user.perfil === 'Admin' || S.user.perfil === 'Líder');
 const isAdmin = () => S.user && S.user.perfil === 'Admin';
+const banco17 = () => S.bancoV >= '1.7';
+// envio das mangueiras para teste: só Admin e Líder, e só com o banco 1.7
+const podeMang = () => banco17() && podeUsuarios();
 
 /* ------------------------------------------------------------------ interface básica */
 function toast(t, ms = 2800) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
@@ -476,7 +479,7 @@ function render() {
   rail(); pillSync();
   $('vTitle').textContent = TITULOS[S.view];
   $('topExtra').innerHTML = S.view === 'les' ? '<button class="ghost" type="button" data-act="novoLe">Novo LE</button>'
-    : S.view === 'remessas' ? '<button class="ghost" type="button" data-act="novaRemessa">Nova remessa</button>'
+    : S.view === 'remessas' && !(podeMang() && S.rview === 'mang') ? '<button class="ghost" type="button" data-act="novaRemessa">Nova remessa</button>'
     : S.view === 'hid' && S.hid.size ? '<button class="ghost" type="button" data-act="novoHid">Novo hidrante</button>' : '';
   const v = $('view'), nova = S.vAnim !== S.view;
   S.vAnim = S.view; S.sub = '';
@@ -862,7 +865,7 @@ const fCoord = v => Number(v).toFixed(6);
 // ciclo = 1º de janeiro do ano corrente; vira sozinho no aparelho mesmo sem sinal
 const cicloHid = () => { const l = hojeIso().slice(0, 4) + '-01-01'; return S.hidCiclo && S.hidCiclo > l ? S.hidCiclo : l; };
 function salvarHid() {
-  kv.set('hid', {ok: S.hidOk, ciclo: S.hidCiclo, tipos: S.hidTipos, lim: S.hidLim, hidrantes: [...S.hid.values()], recolh: [...S.recolh.values()], irreg: [...S.irreg.values()]}).catch(() => {});
+  kv.set('hid', {ok: S.hidOk, ciclo: S.hidCiclo, tipos: S.hidTipos, lim: S.hidLim, bv: S.bancoV, hidrantes: [...S.hid.values()], recolh: [...S.recolh.values()], irreg: [...S.irreg.values()]}).catch(() => {});
 }
 function hidIndice() {
   if (S.hidx) return S.hidx;
@@ -973,13 +976,38 @@ function abrirHid(c) {
     (h.obs ? `<dt>Observação</dt><dd>${esc(h.obs)}</dd>` : '') +
     `<dt>Situação</dt><dd>${hStH(s)}<br><span class="note">${sit}</span></dd></dl>` +
     `<button class="pri" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar teste hidrostático</button>` +
-    `<div class="mais tres"><button class="sec" type="button" data-act="irregHid" data-cod="${esc(c)}">Notificar irregularidade</button><button class="sec" type="button" data-act="fotoGpsHid" data-cod="${esc(c)}">Foto e GPS</button><button class="sec" type="button" data-act="editarHid" data-cod="${esc(c)}">Editar cadastro</button></div>` +
+    `<div class="mais tres${banco17() ? ' quatro' : ''}"><button class="sec" type="button" data-act="irregHid" data-cod="${esc(c)}">Notificar irregularidade</button><button class="sec" type="button" data-act="fotoGpsHid" data-cod="${esc(c)}">Foto e GPS</button><button class="sec" type="button" data-act="editarHid" data-cod="${esc(c)}">Editar cadastro</button>${banco17() ? `<button class="sec" type="button" data-act="historicoHid" data-cod="${esc(c)}">Histórico</button>` : ''}</div>` +
     (e.irreg.length ? `<h3 class="sh3">Irregularidades abertas</h3><ul class="tl">${e.irreg.map(i => `<li><b class="red">${esc(i.tipos.join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}` +
       `<small>${i.inspetor === 'planilha' ? 'Registrada no AppSheet' : fDataHora(i.feito_em) + ' · ' + esc(i.inspetor)}${i.pendente ? ' · na fila' : ''}</small><span id="fi_${esc(i.id)}"></span>` +
       `<span class="acts" style="margin:6px 0 0">${i.tem_foto && !i.pendente ? `<button class="tog" type="button" data-act="fotoIrr" data-id="${esc(i.id)}">Ver foto</button>` : ''}<button class="tog" type="button" data-act="resolverIrr" data-id="${esc(i.id)}">Marcar como resolvida</button></span></li>`).join('')}</ul>` : '') +
-    (e.visitas.length ? `<h3 class="sh3">Recolhimentos neste ciclo</h3><ul class="tl">${e.visitas.map(x => `<li><b>${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.conforme === false ? '<br><span class="red">Não conforme na conferência</span>' : ''}${x.obs ? '<br>' + esc(x.obs) : ''}<small>${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(x.inspetor)}${x.pendente ? ' · na fila' : ''}</small></li>`).join('')}</ul>` : '') +
+    (e.visitas.length ? `<h3 class="sh3">Recolhimentos neste ciclo</h3><ul class="tl">${e.visitas.map(x => `<li><b>${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.conforme === false ? '<br><span class="red">Não conforme na conferência</span>' : ''}${x.obs ? '<br>' + esc(x.obs) : ''}${textoEnvio(x) ? '<br>' + textoEnvio(x) : ''}<small>${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(x.inspetor)}${x.pendente ? ' · na fila' : ''}</small></li>`).join('')}</ul>` : '') +
     '');
   if (h.tem_foto) carregarFotoHid(h);
+}
+// Faróis do envio das mangueiras para teste (regra do Samuel, 21/12)
+const FAROIS = [['envio', 'Pendente envio', 'red'], ['retorno', 'Pendente retorno', 'warn'], ['baixa', 'Pendente baixa', 'warn'], ['ok', 'Fluxo concluído', 'ok']];
+const nomeFarol = k => (FAROIS.find(f => f[0] === k) || [k, k])[1];
+function textoEnvio(x) {
+  if (!banco17() || !(x.rec_15 + x.rec_25)) return '';
+  if (!x.envio) return x.pendente ? '' : '<span class="fz red">Pendente envio para teste</span>';
+  const e = x.envio;
+  return `<span class="fz ${e.sit === 'ok' ? 'ok' : 'warn'}">${nomeFarol(e.sit)}</span> · ${e.nf ? 'NF ' + esc(e.nf) : 'sem NF'}${e.numero ? ' · remessa nº ' + e.numero : ''}`;
+}
+async function historicoHid(c) {
+  if (!S.online) { toast('O histórico completo precisa de sinal.'); return; }
+  const d = sheet(cab('Histórico', c) + '<p class="note">Carregando…</p>');
+  try {
+    const r = await rpc('historico_hidrante', {p_token: S.token, p_codigo: c});
+    if (!d.isConnected) return;
+    const env = e => e ? `<br><span class="fz ${e.sit === 'ok' ? 'ok' : 'warn'}">${nomeFarol(e.sit)}</span> · NF ${esc(e.nf || '—')}${e.nf_retorno ? ' · retorno ' + esc(e.nf_retorno) : ''}${e.lote ? ' · lote ' + esc(e.lote) : ''}${e.certificado ? ' · certificado ' + esc(e.certificado) : ''}${e.protocolo_baixa ? ' · baixa ' + esc(e.protocolo_baixa) : ''}` : '';
+    const ano = x => String(x.ciclo || '').slice(0, 4);
+    d.firstChild.innerHTML = cab('Histórico', c) +
+      `<h3 class="sh3">Teste hidrostático</h3><ul class="tl">${(r.recolhimentos || []).map(x => `<li><b>${ano(x)} · ${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.conforme === false ? '<br><span class="red">Não conforme na conferência</span>' : ''}${x.obs ? '<br>' + esc(x.obs) : ''}${(x.rec_15 + x.rec_25) && !x.envio ? '<br><span class="fz red">Pendente envio para teste</span>' : env(x.envio)}<small>${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(x.inspetor)}</small></li>`).join('') || '<li>Nenhum recolhimento registrado.</li>'}</ul>` +
+      `<h3 class="sh3">Irregularidades</h3><ul class="tl">${(r.irregularidades || []).map(i => `<li><b class="${i.resolvida ? '' : 'red'}">${esc((i.tipos || []).join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}<br>${i.resolvida ? `<span class="fz ok">Resolvida</span>${i.resolvida_em ? ' em ' + fDataHora(i.resolvida_em) : ''}${i.resolvida_por ? ' · ' + esc(i.resolvida_por) : ''}` : '<span class="fz red">Aberta</span>'}<small>${i.inspetor === 'planilha' ? 'Registrada no AppSheet' : fDataHora(i.feito_em) + ' · ' + esc(i.inspetor)}</small></li>`).join('') || '<li>Nenhuma irregularidade registrada.</li>'}</ul>` +
+      `<h3 class="sh3">Alterações de cadastro</h3><ul class="tl">${(r.alteracoes || []).map(a => `<li><b>${esc(a.campo)}</b>: ${esc(a.antes ?? 'vazio')} → ${esc(a.depois ?? 'vazio')}<small>${fDataHora(a.em)} · ${esc(a.por)}</small></li>`).join('') || '<li>Nenhuma alteração registrada.</li>'}</ul>`;
+  } catch (e) {
+    if (d.isConnected) d.firstChild.innerHTML = cab('Histórico', c) + `<p class="err">${e instanceof ErroRede ? 'Sem sinal.' : esc(msgErro(e.message))}</p>`;
+  }
 }
 async function carregarFotoHid(h) {
   const box = () => { const b = $('hFoto'); return b && sheetAberto() ? b : null; };
@@ -1323,6 +1351,7 @@ function receberHid(r, completo) {
   });
   if (r.hid_tipos) S.hidTipos = r.hid_tipos;
   if (r.hid_limites) S.hidLim = r.hid_limites;
+  if (r.versao_banco) S.bancoV = r.versao_banco;
   S.hidOk = true;
   invalidarHid(); salvarHid();
 }
@@ -1340,8 +1369,10 @@ const nomeItem = i => i.tipo + (i.carga ? ' ' + i.carga : '');
 const totRem = itens => itens.reduce((a, i) => { a.qtd += i.qtd; a.peso += i.qtd * (+i.peso_unit || 0); a.valor += i.qtd * (+i.valor_unit || 0); return a; }, {qtd: 0, peso: 0, valor: 0});
 const remPorId = id => S.rem && S.rem.remessas.find(r => r.id === id);
 const precosAtivos = () => (S.rem ? S.rem.precos : []).map((p, k) => Object.assign({k}, p)).filter(p => p.ativo);
+const ehMang = r => r.itens.length > 0 && r.itens.every(i => /^MANGUEIRA/i.test(i.tipo));
 function situacaoRem(r) {
   if (r.cancelada) return ['pe', 'Cancelada'];
+  if (banco17() && ehMang(r) && r.situacao) return [r.situacao === 'ok' ? 'ok' : 'ag', nomeFarol(r.situacao)];
   if (r.nf_retorno) return ['ok', 'Retornou'];
   return ['ag', 'Aguardando retorno'];
 }
@@ -1381,10 +1412,12 @@ function guardarRemessa(r) {
 function vRemessas() {
   const D = S.rem;
   if (!D) return `<div class="empty">${S.remErro ? esc(S.remErro) + (S.remErro === 'Sem sinal.' ? ' As remessas aparecem quando a conexão voltar.' : '') : 'Carregando remessas…'}</div>`;
-  const L = D.remessas || [];
+  const seg = podeMang() ? `<div class="seg pseg" role="group" aria-label="Remessas">${[['ext', 'Extintores'], ['mang', 'Mangueiras']].map(([k, t]) => `<button type="button" data-rview="${k}" class="${S.rview === k ? 'on' : ''}"${S.rview === k ? ' aria-pressed="true"' : ''}>${t}</button>`).join('')}</div>` : '';
+  if (podeMang() && S.rview === 'mang') return seg + vMangueiras();
+  const L = (D.remessas || []).filter(r => !banco17() || !ehMang(r));
   const f = (REM_FILTROS.find(x => x[0] === S.remFiltro) || REM_FILTROS[0])[2];
   const vis = L.filter(f);
-  let h = `<div class="filtros"><div class="seg" role="group" aria-label="Situação da remessa">${REM_FILTROS.map(([k, t, fn]) => `<button type="button" data-rf="${k}" class="${S.remFiltro === k ? 'on' : ''}"${S.remFiltro === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${L.filter(fn).length}</span></button>`).join('')}</div></div>`;
+  let h = seg + `<div class="filtros"><div class="seg" role="group" aria-label="Situação da remessa">${REM_FILTROS.map(([k, t, fn]) => `<button type="button" data-rf="${k}" class="${S.remFiltro === k ? 'on' : ''}"${S.remFiltro === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${L.filter(fn).length}</span></button>`).join('')}</div></div>`;
   h += `<p class="count">${vis.length} remessa${vis.length === 1 ? '' : 's'}${S.remErro ? ' · ' + esc(S.remErro) + ' Mostrando a última cópia salva neste aparelho.' : ''}</p>`;
   if (!vis.length) h += '<div class="empty">Nenhuma remessa nesta situação.</div>';
   h += `<div class="list">${vis.slice(0, S.limite).map(linhaRem).join('')}</div>`;
@@ -1395,7 +1428,82 @@ function linhaRem(r) {
   const t = totRem(r.itens), [k, tx] = situacaoRem(r);
   const resumo = r.itens.map(i => i.qtd + '× ' + nomeItem(i)).join(', ');
   const aviso = r.cancelada ? '' : r.status_email === 'ERRO' ? '<span class="q red">e-mail não enviado</span>' : r.status_email === 'PENDENTE' ? '<span class="q">e-mail na fila</span>' : '';
-  return `<button type="button" class="row" data-rem="${esc(r.id)}"><span class="le">${r.numero}</span><span><span class="t1">${fDia(r.data)} · ${t.qtd} un · ${fNum(t.peso)} kg</span><span class="sub">${esc(resumo)}${r.nf_aperam ? ' · NF ' + esc(r.nf_aperam) : ''}</span></span><span class="r"><span class="st ${k}" title="${tx}"><i>${k === 'ok' ? CK : ''}</i><span class="tx">${tx}</span></span>${aviso}</span></button>`;
+  return `<button type="button" class="row" data-rem="${esc(r.id)}"><span class="le">${r.numero ?? '—'}</span><span><span class="t1">${fDia(r.data)} · ${t.qtd} un · ${fNum(t.peso)} kg</span><span class="sub">${esc(resumo)}${r.nf_aperam ? ' · NF ' + esc(r.nf_aperam) : ''}</span></span><span class="r"><span class="st ${k}" title="${tx}"><i>${k === 'ok' ? CK : ''}</i><span class="tx">${tx}</span></span>${aviso}</span></button>`;
+}
+/* Envio das mangueiras para teste (Admin e Líder; feito para o computador) */
+const recPendEnvio = () => [...S.recolh.values()].filter(x => !x.pendente && !x.remessa_id && (x.rec_15 + x.rec_25) > 0 && S.hid.has(x.hidrante));
+const qtdMangRem = r => r.itens.reduce((a, i) => a + i.qtd, 0);
+function vMangueiras() {
+  const rems = (S.rem.remessas || []).filter(r => ehMang(r) && !r.cancelada);
+  const pend = recPendEnvio();
+  for (const id of [...S.msel]) if (!pend.some(x => x.id === id)) S.msel.delete(id);
+  const semNf = rems.filter(r => r.situacao === 'envio');
+  const cont = {envio: [pend.reduce((a, x) => a + x.rec_15 + x.rec_25, 0), `${(n => nf(n) + (n === 1 ? ' hidrante' : ' hidrantes'))(new Set(pend.map(x => x.hidrante)).size)}${semNf.length ? ' · ' + semNf.length + ' remessa' + (semNf.length > 1 ? 's' : '') + ' sem NF' : ''}`]};
+  for (const k of ['retorno', 'baixa', 'ok']) { const L = rems.filter(r => r.situacao === k); cont[k] = [L.reduce((a, r) => a + qtdMangRem(r), 0), `${L.length} remessa${L.length === 1 ? '' : 's'}`]; }
+  S.sub = 'Envio das mangueiras para teste hidrostático';
+  let h = `<div class="farois" role="group" aria-label="Situação das mangueiras">${FAROIS.map(([k, t, c]) => `<button type="button" class="farol${S.mfar === k ? ' on' : ''}" data-mfar="${k}"${S.mfar === k ? ' aria-pressed="true"' : ''}><span class="fl"><i class="${c}"></i>${t}</span><b>${nf(cont[k][0])}</b><span class="fs">mangueiras · ${cont[k][1]}</span></button>`).join('')}</div>`;
+  if (S.mfar !== 'envio') {
+    const L = rems.filter(r => r.situacao === S.mfar).sort((a, b) => (a.data < b.data ? 1 : -1));
+    h += `<p class="count">${L.length} remessa${L.length === 1 ? '' : 's'} em ${nomeFarol(S.mfar).toLowerCase()}</p>`;
+    if (!L.length) h += '<div class="empty">Nenhuma remessa nesta situação.</div>';
+    return h + `<div class="list">${L.slice(0, S.limite).map(linhaRemMang).join('')}</div>` + (L.length > S.limite ? `<button class="ghost more" type="button" data-act="mais">Mostrar mais ${Math.min(PAGINA, L.length - S.limite)}</button>` : '');
+  }
+  const areas = [...new Set(pend.map(x => S.hid.get(x.hidrante).area || 'Área não informada'))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  if (S.marea && !areas.includes(S.marea)) S.marea = '';
+  const vis = pend.filter(x => !S.marea || (S.hid.get(x.hidrante).area || 'Área não informada') === S.marea);
+  const porArea = {};
+  vis.forEach(x => { const a = S.hid.get(x.hidrante).area || 'Área não informada'; (porArea[a] = porArea[a] || []).push(x); });
+  let lista = '';
+  for (const a of Object.keys(porArea).sort((x, y) => x.localeCompare(y, 'pt-BR'))) {
+    const L = porArea[a].sort((x, y) => x.hidrante.localeCompare(y.hidrante, 'pt-BR', {numeric: true}));
+    const todos = L.every(x => S.msel.has(x.id));
+    lista += `<div class="mgr"><div class="mgh"><b>${esc(a)}</b><span>${L.reduce((s, x) => s + x.rec_15 + x.rec_25, 0)} mangueiras</span><button type="button" class="link" data-mselarea="${esc(a)}">${todos ? 'Desmarcar área' : 'Marcar área'}</button></div>` +
+      L.map(x => { const hd = S.hid.get(x.hidrante); return `<label class="mrow"><input type="checkbox" data-mrec="${esc(x.id)}"${S.msel.has(x.id) ? ' checked' : ''}><b>${esc(x.hidrante)}</b><span class="ml">${esc(hd.localizacao || '')}</span><span class="mq">${[x.rec_25 ? x.rec_25 + ' de 2½"' : '', x.rec_15 ? x.rec_15 + ' de 1½"' : ''].filter(Boolean).join(' · ')}</span><small>${fData(x.feito_em)}</small></label>`; }).join('') + `</div>`;
+  }
+  const semNfH = semNf.length ? `<h3 class="sh3" style="margin-top:28px">Remessas sem NF de saída</h3><p class="note">Criadas antes desta tela. Abra e informe a NF ou cancele.</p><div class="list">${semNf.map(linhaRemMang).join('')}</div>` : '';
+  return h + `<div class="envio"><div>` +
+    `<div class="bar"><select class="in" id="mArea" aria-label="Área"><option value="">Todas as áreas</option>${areas.map(a => `<option${S.marea === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select>` +
+    (vis.length ? `<button type="button" class="ghost" data-act="mselTodos">${vis.every(x => S.msel.has(x.id)) ? 'Desmarcar todos' : 'Marcar todos'} (${vis.length})</button>` : '') + `</div>` +
+    (vis.length ? lista : '<div class="empty">Nenhuma mangueira recolhida aguardando envio.</div>') + semNfH +
+    `</div><aside class="mpanel" id="mPanel">${painelEnvio()}</aside></div>`;
+}
+function painelEnvio() {
+  const L = recPendEnvio().filter(x => S.msel.has(x.id));
+  const q15 = L.reduce((a, x) => a + x.rec_15, 0), q25 = L.reduce((a, x) => a + x.rec_25, 0);
+  const nh = new Set(L.map(x => x.hidrante)).size;
+  return `<h3>Nova remessa</h3>` +
+    `<div class="mres"><b>${nf(q15 + q25)}</b><span>mangueira${q15 + q25 === 1 ? '' : 's'} de ${nf(nh)} hidrante${nh === 1 ? '' : 's'}</span></div>` +
+    `<p class="note" style="margin:0 0 16px">${q25} de 2½" · ${q15} de 1½"</p>` +
+    `<label for="mNf">NF Aperam de saída</label><input class="in" id="mNf" inputmode="numeric" maxlength="40" autocomplete="off" value="${esc(S.mnf || '')}">` +
+    `<label for="mData" style="margin-top:12px">Data de envio</label><input class="in" id="mData" type="date" value="${esc(S.mdata || hojeIso())}">` +
+    `<button class="pri" type="button" data-act="enviarMang" style="margin-top:16px"${L.length ? '' : ' disabled'}>Enviar para teste</button>` +
+    `<p class="note" style="margin-top:10px">A remessa vai para Pendente retorno. NF já usada em remessa que ainda não voltou: os hidrantes entram nela.</p>`;
+}
+const guardarCamposEnvio = () => { if ($('mNf')) S.mnf = $('mNf').value; if ($('mData')) S.mdata = $('mData').value; };
+const atualizarPainelEnvio = () => { const p = $('mPanel'); if (p) { const f = document.activeElement && document.activeElement.id; p.innerHTML = painelEnvio(); if (f && $(f)) $(f).focus(); } };
+function linhaRemMang(r) {
+  const q = qtdMangRem(r), nh = (r.hidrantes || []).length;
+  const det = [r.nf_retorno ? 'retorno ' + r.nf_retorno : '', r.lote ? 'lote ' + r.lote : '', r.certificado ? 'certificado ' + r.certificado : '', r.qtd_reprovadas ? r.qtd_reprovadas + ' reprovada' + (r.qtd_reprovadas > 1 ? 's' : '') : ''].filter(Boolean).join(' · ');
+  return `<button type="button" class="row mrem" data-rem="${esc(r.id)}"><span class="le">${r.nf_aperam ? '<small>NF</small>' + esc(r.nf_aperam) : 'nº ' + (r.numero ?? '—')}</span><span><span class="t1">${fDia(r.data)} · ${q} mangueira${q === 1 ? '' : 's'}${nh ? ' · ' + nh + ' hidrante' + (nh > 1 ? 's' : '') : ''}${r.numero ? ' · remessa nº ' + r.numero : ''}</span><span class="sub">${esc(det || r.itens.map(i => i.qtd + '× ' + nomeItem(i)).join(', '))}</span></span><span class="r"><span class="fz ${r.situacao === 'ok' ? 'ok' : r.situacao === 'envio' ? 'red' : 'warn'}">${nomeFarol(r.situacao)}</span></span></button>`;
+}
+async function enviarMang(btn) {
+  if (!navigator.onLine) { toast('Enviar para teste precisa de sinal.'); return; }
+  const ids = recPendEnvio().filter(x => S.msel.has(x.id)).map(x => x.id);
+  const nfv = ($('mNf').value || '').trim(), dt = $('mData').value;
+  if (!ids.length) { toast('Marque os hidrantes que vão na remessa.'); return; }
+  if (!nfv) { toast('Informe a NF Aperam de saída.'); $('mNf').focus(); return; }
+  ocupado(btn, true, 'Enviando…');
+  try {
+    const r = await rpc('criar_remessa_mangueiras', {p_token: S.token, p: {id: uuid(), recolhimentos: ids, nf_aperam: nfv, data: dt}});
+    if (!r.ok) { ocupado(btn, false); toast(r.erro, 5000); return; }
+    guardarRemessa(r.remessa);
+    const env = {numero: r.remessa.numero, nf: r.remessa.nf_aperam, sit: r.remessa.situacao};
+    ids.forEach(id => { const x = S.recolh.get(id); if (x) { x.remessa_id = r.remessa.id; x.envio = env; } });
+    invalidarHid(); salvarHid();
+    S.msel = new Set(); S.mnf = ''; S.mdata = '';
+    render();
+    toast((r.juntou ? 'Hidrantes incluídos na remessa da NF ' : 'Remessa criada com a NF ') + r.remessa.nf_aperam + '. Situação: ' + nomeFarol(r.remessa.situacao) + '.', 5000);
+  } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal. Tente de novo.' : msgErro(e.message)); }
 }
 function tabelaItens(itens) {
   const t = totRem(itens);
@@ -1404,8 +1512,29 @@ function tabelaItens(itens) {
     `</tbody><tfoot><tr><td></td><td>Total</td><td class="n">${t.qtd}</td><td class="n">${fNum(t.peso)} kg</td><td class="n">${fMoeda(t.valor)}</td></tr></tfoot></table></div>`;
 }
 const CAMPOS_REM = [['nf_aperam', 'NF Aperam'], ['nf_retorno', 'NF de retorno'], ['lote', 'Lote'], ['certificado', 'Certificado'], ['protocolo_baixa', 'Protocolo de baixa'], ['medicao', 'Medição'], ['cc', 'Centro de custo']];
+function abrirRemMang(r) {
+  const [k, tx] = situacaoRem(r);
+  const hs = r.hidrantes || [];
+  const ro = r.cancelada ? ' disabled' : '';
+  const campo = (c, t, extra) => `<div class="fld"><label for="rf_${c}">${t}</label><input class="in" id="rf_${c}" maxlength="120" value="${esc(r[c] ?? '')}"${ro}${extra || ''}></div>`;
+  sheet(cab('Remessa de mangueiras', r.nf_aperam ? 'NF ' + r.nf_aperam : 'Nº ' + (r.numero ?? '—')) +
+    `<dl class="kv"><dt>Envio</dt><dd>${fDia(r.data)}${r.numero ? ' · remessa nº ' + r.numero : ''}</dd>` +
+    `<dt>Enviado por</dt><dd>${esc(r.conferido_nome || r.conferido_por || (r.atualizado_por === 'planilha' ? 'Planilha de hidrantes' : 'Não informado'))}</dd>` +
+    `<dt>Situação</dt><dd>${r.cancelada ? 'Cancelada' : `<span class="fz ${k === 'ok' ? 'ok' : r.situacao === 'envio' ? 'red' : 'warn'}">${tx}</span>`}</dd>` +
+    `<dt>Mangueiras</dt><dd>${r.itens.map(i => i.qtd + '× ' + esc(nomeItem(i))).join('<br>')}</dd></dl>` +
+    `<h3 class="sh3">Acompanhamento</h3>` +
+    `<p class="note" style="margin-top:-6px">Pendente retorno até a NF de retorno; Pendente baixa até o protocolo; depois, Fluxo concluído.</p>` +
+    `<div class="grid2">${campo('nf_aperam', 'NF Aperam (saída)')}${campo('nf_retorno', 'NF de retorno')}${campo('lote', 'Lote')}${campo('certificado', 'Certificado')}` +
+    `${campo('qtd_reprovadas', 'Reprovadas', ' inputmode="numeric" maxlength="3"')}${campo('protocolo_baixa', 'Protocolo de baixa')}</div>` +
+    `<div class="fld"><label for="rf_obs">Observação</label><textarea class="in" id="rf_obs" rows="2" maxlength="500"${ro}>${esc(r.obs || '')}</textarea></div>` +
+    (r.cancelada ? '' : `<button class="pri" type="button" data-act="salvarRem" data-id="${esc(r.id)}">Salvar acompanhamento</button>`) +
+    (hs.length ? `<h3 class="sh3" style="margin-top:28px">Hidrantes (${hs.length})</h3><ul class="tl">${hs.map(x => `<li><b>${esc(x.hidrante)}</b> · ${[x.rec_25 ? x.rec_25 + ' de 2½"' : '', x.rec_15 ? x.rec_15 + ' de 1½"' : ''].filter(Boolean).join(' · ')}<small>${esc(x.area || '')} · recolhido em ${fData(x.feito_em)}</small></li>`).join('')}</ul>` : '') +
+    (!r.cancelada && podeUsuarios() ? `<div class="acts" style="margin-top:12px"><button class="sec" type="button" data-act="cancelarRem" data-id="${esc(r.id)}">Cancelar remessa</button></div><p class="note">Cancelar devolve os hidrantes para Pendente envio.</p>` : '') +
+    `<p class="note">${r.atualizado_por ? 'Última alteração: ' + esc(r.atualizado_por) + ' · ' + fDataHora(r.atualizado_em) + '. ' : ''}</p>`);
+}
 function abrirRemessa(id) {
   const r = remPorId(id); if (!r) return;
+  if (banco17() && ehMang(r) && r.situacao) return abrirRemMang(r);
   const [k, tx] = situacaoRem(r);
   const pedidos = [...new Set(r.itens.map(i => i.pedido).filter(Boolean))];
   const em = emailRem(r);
@@ -1433,14 +1562,16 @@ async function atualizarRem(id, p, btn, msg) {
     const r = await rpc('atualizar_remessa', {p_token: S.token, p_id: id, p});
     if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
     guardarRemessa(r.remessa); render(); abrirRemessa(id); toast(msg);
+    if (banco17() && ehMang(r.remessa)) sincronizar(); // hidrantes mostram a situação nova
   } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal. Tente de novo.' : msgErro(e.message)); }
 }
 function salvarRem(id, btn) {
   const r = remPorId(id); if (!r) return;
   const p = {};
-  for (const [c] of CAMPOS_REM.concat([['obs']])) {
+  const campos = banco17() && ehMang(r) && r.situacao ? ['nf_aperam', 'nf_retorno', 'lote', 'certificado', 'qtd_reprovadas', 'protocolo_baixa', 'obs'] : CAMPOS_REM.map(c => c[0]).concat(['obs']);
+  for (const c of campos) {
     const v = $('rf_' + c).value.trim();
-    if (v !== (r[c] || '')) p[c] = v;
+    if (v !== String(r[c] ?? '')) p[c] = v;
   }
   if (!Object.keys(p).length) { toast('Nada foi alterado.'); return; }
   return atualizarRem(id, p, btn, 'Acompanhamento salvo.');
@@ -1449,7 +1580,7 @@ function cancelarRem(id, btn) {
   const r = remPorId(id); if (!r) return;
   if (!r.cancelada && S.confCancelar !== id) { S.confCancelar = id; toast('Toque de novo em Cancelar remessa para confirmar.', 4000); return; }
   S.confCancelar = null;
-  return atualizarRem(id, {cancelada: !r.cancelada}, btn, r.cancelada ? 'Cancelamento desfeito.' : 'Remessa ' + r.numero + ' cancelada.');
+  return atualizarRem(id, {cancelada: !r.cancelada}, btn, r.cancelada ? 'Cancelamento desfeito.' : 'Remessa ' + (r.numero ?? 'NF ' + r.nf_aperam) + ' cancelada.');
 }
 
 /* Nova remessa */
@@ -1460,7 +1591,7 @@ async function novaRemessa() {
   const disp = S.rem.emails || [];
   let sel = ultimos.filter(e => disp.includes(e));
   if (!sel.length) sel = disp.slice();
-  const cats = [...new Set(precosAtivos().map(p => p.cat))].sort((a, b) => { const i = c => { const n = CATS.findIndex(x => x[0] === c); return n < 0 ? 99 : n; }; return i(a) - i(b); });
+  const cats = [...new Set(precosAtivos().map(p => p.cat))].filter(c => !(banco17() && c === 'MANGUEIRA')).sort((a, b) => { const i = c => { const n = CATS.findIndex(x => x[0] === c); return n < 0 ? 99 : n; }; return i(a) - i(b); });
   S.nr = {id: uuid(), cat: cats[0] || null, qtd: {}, emails: new Set(sel)};
   sheet(cab('Nova remessa', 'Remessa para recarga') +
     `<p class="note" style="margin-top:-6px">CO2, cilindros e mangueiras vão sempre em remessa separada. Pó químico e água podem ir juntos.</p>` +
@@ -1685,6 +1816,9 @@ document.addEventListener('click', async e => {
   if (d.rf !== undefined && t.closest('.seg')) { S.remFiltro = d.rf; S.limite = PAGINA; render(); return; }
   if (d.cat !== undefined && t.closest('#nrCats')) return nrCategoria(d.cat);
   if (d.rem && !d.act) return abrirRemessa(d.rem);
+  if (d.rview && t.closest('.seg')) { S.rview = d.rview; S.limite = PAGINA; render(); return; }
+  if (d.mfar) { S.mfar = d.mfar; S.limite = PAGINA; render(); return; }
+  if (d.mselarea !== undefined) { const L = recPendEnvio().filter(x => (S.hid.get(x.hidrante).area || 'Área não informada') === d.mselarea); const todos = L.every(x => S.msel.has(x.id)); L.forEach(x => (todos ? S.msel.delete(x.id) : S.msel.add(x.id))); guardarCamposEnvio(); render(); return; }
   if (d.st !== undefined && t.closest('.seg')) { S.st = d.st; S.limite = PAGINA; render(); return; }
   if (d.grp !== undefined && t.closest('.seg')) { S.grupo = d.grp; S.limite = PAGINA; render(); return; }
   if (d.parea !== undefined) { S.area = d.parea; S.limite = PAGINA; render(); return; }
@@ -1705,6 +1839,9 @@ document.addEventListener('click', async e => {
   switch (d.act) {
     case 'fechar': return fecharSheet();
     case 'conta': case 'aparencia': return abrirConta();
+    case 'historicoHid': return historicoHid(d.cod);
+    case 'enviarMang': return enviarMang(t);
+    case 'mselTodos': { const vis = recPendEnvio().filter(x => !S.marea || (S.hid.get(x.hidrante).area || 'Área não informada') === S.marea); const todos = vis.every(x => S.msel.has(x.id)); vis.forEach(x => (todos ? S.msel.delete(x.id) : S.msel.add(x.id))); guardarCamposEnvio(); return render(); }
     case 'fotoGpsHid': return fotoGpsHid(d.cod);
     case 'salvarFotoGps': return salvarFotoGps(t);
     case 'logout': return sair();
@@ -1785,6 +1922,8 @@ document.addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'fArea') { S.area = t.value; S.limite = PAGINA; render(); }
   if (t.id === 'hArea') { S.harea = t.value; S.limite = PAGINA; render(); }
+  if (t.id === 'mArea') { guardarCamposEnvio(); S.marea = t.value; render(); }
+  if (t.dataset && t.dataset.mrec) { if (t.checked) S.msel.add(t.dataset.mrec); else S.msel.delete(t.dataset.mrec); guardarCamposEnvio(); atualizarPainelEnvio(); }
   if (t.closest && t.closest('#rcConf')) rcConfMudou();
   if (t.id === 'hFotoCad' && t.files && t.files[0] && S.hf) {
     try { S.hf.foto = await reduzirFoto(t.files[0], 1024, 0.6); $('hFotoPrev').innerHTML = `<img src="${S.hf.foto}" alt="Foto nova do hidrante">`; }
@@ -1828,7 +1967,7 @@ function registrarSW() {
 async function iniciar() {
   try { aplicarAparencia(JSON.parse(localStorage.getItem('fs-aparencia'))); } catch (_) {}
   const pularSplash = () => { const s = $('splash'); if (!s) return; s.classList.add('out'); setTimeout(() => s.remove(), 350); };
-  const intro = new Promise(r => { setTimeout(r, 1300); $('splash').addEventListener('click', r, {once: true}); });
+  const intro = new Promise(r => { setTimeout(r, 1900); $('splash').addEventListener('click', r, {once: true}); });
   montarTeclado();
   registrarSW();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -1844,7 +1983,7 @@ async function iniciar() {
     S.reinc = reinc || {};
     S.ultimaSync = ultima || null;
     if (hid) {
-      S.hidOk = !!hid.ok; S.hidCiclo = hid.ciclo || null; S.hidTipos = hid.tipos || []; S.hidLim = hid.lim || null;
+      S.hidOk = !!hid.ok; S.hidCiclo = hid.ciclo || null; S.hidTipos = hid.tipos || []; S.hidLim = hid.lim || null; S.bancoV = hid.bv || '';
       (hid.hidrantes || []).forEach(h => S.hid.set(h.codigo, h));
       (hid.recolh || []).forEach(x => S.recolh.set(x.id, x));
       (hid.irreg || []).forEach(i => S.irreg.set(i.id, i));
