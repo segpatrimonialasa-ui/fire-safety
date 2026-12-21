@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.5.0';
+const VERSAO = '1.6.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -112,7 +112,7 @@ const S = {
   ultimoToque: Date.now(),
   idx: null,
   rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
-  hid: new Map(), recolh: new Map(), irreg: new Map(), hidCiclo: null, hidTipos: [], hidOk: false, hidSemBanco: false, hidx: null,
+  hid: new Map(), recolh: new Map(), irreg: new Map(), hidCiclo: null, hidTipos: [], hidLim: null, pview: 'ext', hidOk: false, hidSemBanco: false, hidx: null,
   hq: '', hst: 'pe', hgrupo: '', harea: '', hview: '', rc: null, hf: null,
 };
 
@@ -215,12 +215,13 @@ async function receberAparencia(a) {
   await kv.set(k, {a, pend: false});
   aplicarAparencia(a, false);
 }
-function abrirAparencia() {
+function abrirConta() {
   const a = aparAtual();
-  sheet(cab('Sua conta', 'Aparência') +
+  sheet(cab(S.user.perfil + (S.user.grupo ? ' · ' + S.user.grupo : ''), S.user.nome) +
     `<span class="lb">Tema</span><div class="temas" role="radiogroup" aria-label="Tema">${TEMAS.map(([k, t, d]) => `<button type="button" class="tema-op" data-tema-op="${k}" role="radio" aria-checked="${a.tema === k}"><span class="tema-am" data-tema="${k}" aria-hidden="true"><b></b><i></i><em></em></span><span>${t}<small>${d}</small></span></button>`).join('')}</div>` +
     `<span class="lb">Modo</span><div class="seg" role="radiogroup" aria-label="Modo">${MODOS.map(([k, t]) => `<button type="button" data-modo-op="${k}" role="radio" class="${a.modo === k ? 'on' : ''}" aria-checked="${a.modo === k}">${t}</button>`).join('')}</div>` +
-    `<p class="note" style="margin-top:12px">Automático segue o claro ou escuro do aparelho.</p>`);
+    `<p class="note" style="margin-top:12px">Automático segue o claro ou escuro do aparelho. A escolha vale para a sua conta em qualquer aparelho.</p>` +
+    `<hr class="hr"><button class="sec" type="button" data-act="logout" style="width:100%">Trocar usuário</button><p class="note" style="margin-top:12px">Versão ${VERSAO}</p>`);
 }
 
 /* ------------------------------------------------------------------ PIN local (login sem sinal) */
@@ -328,7 +329,7 @@ async function sair() {
 function iniciarSessao() {
   S.ultimoToque = Date.now(); S.vAnim = null;
   aparenciaDaConta().catch(() => {});
-  S.view = 'les'; S.q = ''; S.area = ''; S.grupo = ''; S.st = ''; S.limite = PAGINA;
+  S.view = 'les'; S.q = ''; S.area = ''; S.grupo = ''; S.st = ''; S.limite = PAGINA; S.pview = 'ext';
   S.hq = ''; S.harea = ''; S.hgrupo = ''; S.hst = 'pe';
   mostrar('app');
   render();
@@ -458,7 +459,7 @@ const IC = {
   remessas: '<path d="M2 7h12v10H2zM14 10h4l4 4v3h-8"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>',
   checklist: '<path d="M9 4h6v3H9zM7 5H5v16h14V5h-2"/><path d="M8.5 13.5l2.5 2.5 4.5-5"/>',
   admin: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
-  aparencia: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.6-9-7.6z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>',
+  conta: '<circle cx="12" cy="8" r="4"/><path d="M4 21c.6-4 3.9-6.5 8-6.5s7.4 2.5 8 6.5"/>',
 };
 const TITULOS = {les: 'Extintores', hid: 'Hidrantes', painel: 'Painel', remessas: 'Remessas', checklist: 'Checklist veicular', admin: 'Administração'};
 function rail() {
@@ -468,7 +469,7 @@ function rail() {
   if (podeUsuarios()) it.push(['admin', 'Admin']);
   $('rail').innerHTML = '<div class="brand"><img src="emblema.webp" alt="" width="40" height="40"><div><b>FIRE SAFETY</b><small>Segurança Patrimonial</small></div></div>' +
     it.map(([k, t, c]) => `<button class="nav${S.view === k ? ' on' : ''}" data-nav="${k}" type="button"${S.view === k ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>${t}${c ? `<span class="ct">${c}</span>` : ''}</button>`).join('') +
-    `<div class="rf"><button class="nav" type="button" data-act="aparencia"><svg viewBox="0 0 24 24" aria-hidden="true">${IC.aparencia}</svg>Aparência</button><div class="who"><b>${esc(S.user.nome)}</b>${esc(S.user.perfil)}${S.user.grupo ? ' · ' + esc(S.user.grupo) : ''}</div></div>`;
+    `<div class="rf"><button class="who" type="button" data-act="conta" aria-label="Sua conta: aparência e trocar usuário"><span><b>${esc(S.user.nome)}</b>${esc(S.user.perfil)}${S.user.grupo ? ' · ' + esc(S.user.grupo) : ''}</span><svg viewBox="0 0 24 24" aria-hidden="true">${IC.conta}</svg></button></div>`;
 }
 function render() {
   if (!S.user) return;
@@ -523,7 +524,7 @@ function linha(l) {
   let sub = esc(l.localizacao || 'Localização não informada') + (l.tipo ? ' · ' + esc(l.tipo) + ' ' + esc(fCarga(l)) : '');
   if (S.st === 'nc' && u && u.tipos && u.tipos.length) sub = `<span class="red">${esc(u.tipos.join(', '))}</span> · ` + sub;
   if (S.st === 'venc' || (vencido(l) && S.st !== '')) sub = `<span class="red">Validade ${fValidade(l.validade)}</span> · ` + sub;
-  return `<button type="button" class="row" data-le="${l.numero}"><span class="le">${l.numero}</span><span><span class="t1">${esc(l.area || 'Área não informada')}${l.grupo ? ' · ' + esc(l.grupo) : ''}</span><span class="sub">${sub}</span></span><span class="r">${s}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
+  return `<button type="button" class="row" data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.area || 'Área não informada')}${l.grupo ? ' · ' + esc(l.grupo) : ''}</span><span class="sub">${sub}</span></span><span class="r">${s}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
 }
 function vLes() {
   const L = filtrar().sort((a, b) => a.numero - b.numero);
@@ -571,19 +572,23 @@ function abrirLe(n) {
     `<dt>Validade</dt><dd style="${venc ? 'color:var(--red);font-weight:600' : vence ? 'color:var(--warn);font-weight:600' : ''}">${fValidade(l.validade)}${venc ? ' · vencido' : vence ? ' · vence este mês' : ''}</dd>` +
     `<dt>Situação</dt><dd>${stH(s)}<br><span class="note">${sit}</span></dd></dl>` +
     `<div class="rec"><b>Reincidência (12 meses)</b><br>${textoReinc(n)}</div>` +
-    `<div class="acts"><button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button><button class="sec" type="button" data-act="historico" data-n="${n}">Histórico</button></div>` +
-    `<h3 style="font-size:18px;margin-bottom:10px">Registrar inspeção</h3>` +
-    `<div class="opts" role="radiogroup" aria-label="Resultado">${[['ok', 'Conforme'], ['nc', 'Não conforme'], ['ag', 'Aguardando inspeção']].map(([v, t]) => `<button type="button" class="opt" data-v="${v}" role="radio" aria-checked="false">${t}</button>`).join('')}</div>` +
+    `<h3 class="sh3">Registrar inspeção</h3>` +
+    (venc ? `<div class="warnbox">Carga vencida no cadastro (${fValidade(l.validade)}): não pode ser registrado como conforme. Se o extintor foi recarregado ou trocado, atualize a validade em Editar dados.</div>` : '') +
+    `<div class="opts" role="radiogroup" aria-label="Resultado">${[['ok', 'Conforme'], ['nc', 'Não conforme'], ['ag', 'Aguardando inspeção']].map(([v, t]) => `<button type="button" class="opt${v === 'ok' && venc ? ' off' : ''}" data-v="${v}" role="radio" aria-checked="false"${v === 'ok' && venc ? ' aria-disabled="true"' : ''}>${t}</button>`).join('')}</div>` +
     `<div id="det"></div><button class="pri" id="salvarInsp" type="button" disabled data-n="${n}">Salvar inspeção</button>` +
-    `<p class="note">Responsável: ${esc(S.user.nome)}</p>`);
-  S.sel = null; S.foto = null;
+    `<p class="note">Responsável: ${esc(S.user.nome)}</p>` +
+    `<div class="mais"><button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button><button class="sec" type="button" data-act="historico" data-n="${n}">Histórico</button></div>`);
+  S.sel = null; S.foto = null; S.selVenc = venc;
 }
+const TIPO_VENCIDO = () => S.ncTipos.find(t => t.trim().toLowerCase() === 'extintor vencido');
 function detalhe(v) {
+  if (v === 'ok' && S.selVenc) { toast('Extintor com carga vencida no cadastro não pode ser conforme. Registre como não conforme ou atualize a validade em Editar dados.', 5000); return; }
   S.sel = v;
   document.querySelectorAll('.opt').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-checked', b.dataset.v === v); });
   let h = '';
   if (v === 'nc') {
-    h += `<span class="lb">Não conformidades</span><div class="checks">${S.ncTipos.map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
+    const tv = S.selVenc ? TIPO_VENCIDO() : null;
+    h += `<span class="lb">Não conformidades</span><div class="checks">${S.ncTipos.map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}"${t === tv ? ' checked' : ''}>${esc(t)}</label>`).join('')}</div>`;
     h += `<span class="lb">Foto (opcional)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>`;
   }
   if (v === 'ag') h += `<span class="lb">Motivo</span><div class="checks">${S.motivos.map(t => `<label class="ck"><input type="radio" name="mot" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
@@ -600,6 +605,8 @@ async function reduzirFoto(file, max = 1280, qual = 0.7) {
 }
 async function salvarInspecao(n, btn) {
   if (!S.sel) return;
+  const lv = S.les.get(n);
+  if (S.sel === 'ok' && lv && vencido(lv)) { toast('Extintor com carga vencida no cadastro não pode ser conforme.'); return; }
   let tipos = [], motivo = null;
   if (S.sel === 'nc') { tipos = [...document.querySelectorAll('#det input[type=checkbox]:checked')].map(i => i.value); if (!tipos.length) { toast('Marque ao menos um tipo de não conformidade.'); return; } }
   if (S.sel === 'ag') { const r = document.querySelector('#det input[name=mot]:checked'); if (!r) { toast('Escolha o motivo.'); return; } motivo = r.value; }
@@ -735,6 +742,47 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 const pctInt = (f, t) => { if (!t) return 0; const p = Math.round(f / t * 100); return p === 100 && f < t ? 99 : p; };
 const kpiH = (v, rot, sub, red) => `<div><b class="kv1${red ? ' red' : ''}">${v}</b><span class="kl">${rot}</span>${sub ? `<span class="ks">${sub}</span>` : ''}</div>`;
 function vPainel() {
+  if (!S.hid.size) S.pview = 'ext';
+  const seg = S.hid.size ? `<div class="seg pseg" role="group" aria-label="Painel">${[['ext', 'Extintores'], ['hid', 'Hidrantes']].map(([k, t]) => `<button type="button" data-pview="${k}" class="${S.pview === k ? 'on' : ''}"${S.pview === k ? ' aria-pressed="true"' : ''}>${t}</button>`).join('')}</div>` : '';
+  return seg + (S.pview === 'hid' ? vPainelHid() : vPainelExt());
+}
+function vPainelHid() {
+  const hs = hidsAtivos(), comM = hs.filter(x => x.mangueiras > 0), ano = cicloHid().slice(0, 4);
+  const feitos = comM.filter(x => hidStatus(x) === 'ok').length, pend = comM.length - feitos;
+  let mang = 0, repM = 0, irr = 0;
+  const mat = Object.fromEntries(MAT_HID.map(([k]) => [k, 0])), porMes = new Array(12).fill(0);
+  const byG = {}, byA = {}, byT = {};
+  for (const h of hs) {
+    const e = hidE(h.codigo);
+    mang += e.rec; repM += e.rep; irr += e.irreg.length;
+    e.irreg.forEach(i => (i.tipos || []).forEach(t => { byT[t] = (byT[t] || 0) + 1; }));
+    e.visitas.forEach(v => { MAT_HID.forEach(([k]) => { mat[k] += v[k] || 0; }); const d = new Date(v.feito_em); if (String(d.getFullYear()) === ano) porMes[d.getMonth()]++; });
+    if (h.mangueiras > 0) {
+      const g = h.grupo || 'Sem grupo'; byG[g] = byG[g] || [0, 0]; byG[g][1]++;
+      if (hidStatus(h) === 'ok') byG[g][0]++; else { const a = h.area || 'Área não informada'; byA[a] = (byA[a] || 0) + 1; }
+    }
+  }
+  S.sub = `Teste hidrostático ${ano} · ` + (pend ? `${pend} pendente${pend > 1 ? 's' : ''}` : 'todos recolhidos');
+  let h = `<section class="kband"><div><div class="kh"><b>${pctInt(feitos, comM.length)}%</b><span>dos hidrantes recolhidos</span></div><div class="prog"><i style="width:${comM.length ? feitos / comM.length * 100 : 0}%"></i></div><span class="note">${nf(feitos)} de ${nf(comM.length)}</span></div>` +
+    kpiH(nf(pend), 'Pendentes') + kpiH(nf(irr), 'Irregularidades abertas', '', irr > 0) + kpiH(nf(mang), 'Mangueiras recolhidas', repM ? `${nf(repM)} repostas` : '') + `</section>`;
+  const gE = Object.entries(byG).sort();
+  const sGrupo = `<section><h3>Andamento por grupo</h3><div class="gbs">${gE.map(([g, [f, t]]) => `<span>${esc(g)}</span><span class="tr" title="${esc(g)}: ${nf(f)} de ${nf(t)}"><i style="width:${t ? f / t * 100 : 0}%"></i></span><b>${pctInt(f, t)}%</b>`).join('')}</div>` +
+    `<p class="note" style="margin:12px 0 0">${gE.map(([g, [f, t]]) => `${esc(g)} ${nf(f)} de ${nf(t)}`).join(' · ')}</p></section>`;
+  const tE = Object.entries(byT).sort((a, b) => b[1] - a[1]), mT = Math.max(1, ...tE.map(e => e[1]));
+  const sTipo = `<section><h3>Irregularidades abertas por tipo</h3>${tE.length ? tE.map(([k, q]) => `<div class="tt"><span title="${esc(k)}">${esc(k)}</span><b>${nf(q)}</b><span class="tr"><i style="width:${q / mT * 100}%"></i></span></div>`).join('') : '<p class="note">Nenhuma aberta.</p>'}</section>`;
+  const meses = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'], pM = Math.max(1, ...porMes);
+  const sMes = `<section><h3>Recolhimentos por mês</h3><p class="psub">${nf(porMes.reduce((a, b) => a + b, 0))} registros em ${ano}</p>` +
+    `<div class="vcols m12">${porMes.map((q, i) => `<div class="vc" title="${nf(q)} em ${meses[i]}/${ano}"><b>${q ? nf(q) : ''}</b><i style="height:${q / pM * 78}%"></i></div>`).join('')}</div>` +
+    `<div class="vax m12" aria-hidden="true">${meses.map(m => `<span>${m}</span>`).join('')}</div></section>`;
+  const itens = [['Mangueiras', repM]].concat(MAT_HID.map(([k, t]) => [t, mat[k]])), mI = Math.max(1, ...itens.map(x => x[1]));
+  const sMat = `<section><h3>Material reposto em ${ano}</h3>${itens.map(([t, q]) => `<div class="tt"><span>${esc(t)}</span><b>${nf(q)}</b><span class="tr"><i style="width:${q / mI * 100}%"></i></span></div>`).join('')}</section>`;
+  const aE = Object.entries(byA).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const sArea = `<section><h3>Áreas com mais pendentes</h3>${aE.length ? aE.map(([a, q]) => `<button type="button" class="prow" data-irharea="${esc(a)}"><span>${esc(a)}</span><b>${nf(q)}</b></button>`).join('') : '<p class="note">Nenhuma pendência.</p>'}</section>`;
+  const semGps = hs.filter(x => x.lat == null).length, semFoto = hs.filter(x => !x.tem_foto).length;
+  const sCad = `<section><h3>Cadastro</h3><button type="button" class="prow" data-ircad="1"><span>Sem localização GPS</span><b>${nf(semGps)}</b></button><button type="button" class="prow" data-ircad="1"><span>Sem foto</span><b>${nf(semFoto)}</b></button><p class="note" style="margin-top:10px">Registre em cada hidrante, em Foto e GPS.</p></section>`;
+  return h + `<div class="pgrid">${sGrupo}${sTipo}${sMes}${sMat}${sArea}${sCad}</div>`;
+}
+function vPainelExt() {
   const L = lesAtivos(), ix = indice(), hoje = new Date(), mes = ix.mes;
   const tot = L.length;
   let insp = 0, nc = 0, ag = 0;
@@ -760,7 +808,7 @@ function vPainel() {
   const tE = Object.entries(byT).sort((a, b) => b[1] - a[1]);
   // faixa de números principais
   let h = `<section class="kband"><div><div class="kh"><b>${pctInt(insp, tot)}%</b><span>dos LEs inspecionados</span></div><div class="prog"><i style="width:${tot ? insp / tot * 100 : 0}%"></i></div><span class="note">${nf(insp)} de ${nf(tot)}</span></div>` +
-    kpiH(nf(nc), 'Não conformes', tE.length ? `${nf(tE[0][1])} por ${esc(tE[0][0].toLowerCase())}` : '', nc > 0) +
+    kpiH(nf(nc), 'Não conformes', insp ? `${pctInt(nc, insp)}% dos inspecionados` : '', nc > 0) +
     kpiH(nf(venc), 'Extintores vencidos', `${nf(venceMes)} vencem este mês`, venc > 0) +
     kpiH(nf(pe), 'Pendentes', `${nf(ag)} aguardando · ${nf(pe - ag)} sem registro`) + `</section>`;
   // andamento por grupo
@@ -797,18 +845,8 @@ function vPainel() {
   const sArea = `<section><h3>Áreas com mais pendentes</h3>${aE.length ? aE.map(([a, n]) => `<button type="button" class="prow" data-irarea="${esc(a)}"><span>${esc(a)}</span><b>${nf(n)}</b></button>`).join('') : '<p class="note">Nenhuma pendência.</p>'}</section>`;
   // maior reincidência
   const reinc = Object.entries(S.reinc).map(([le, c]) => [le, Object.values(c).reduce((a, b) => a + b, 0), c]).filter(r => S.les.has(+r[0])).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  const sReinc = `<section><h3>Maior reincidência · 12 meses</h3>${reinc.length ? reinc.map(([le, t, c]) => { const it = Object.entries(c).sort((a, b) => b[1] - a[1]); const tx = it.slice(0, 2).map(([k, v]) => `${esc(k)} ${v}x`).join(' · ') + (it.length > 2 ? ` · +${it.length - 2}` : ''); return `<button type="button" class="rc" data-le="${le}" title="${esc(it.map(([k, v]) => k + ' ' + v + 'x').join(' · '))}"><span class="le">${le}</span><span class="sub">${tx}</span><b>${t}</b></button>`; }).join('') : '<p class="note">Calculada na próxima sincronização.</p>'}</section>`;
-  // hidrantes
-  let sHid = '';
-  if (S.hid.size) {
-    const hs = hidsAtivos(), comM = hs.filter(x => x.mangueiras > 0);
-    const feitos = comM.filter(x => hidStatus(x) === 'ok').length;
-    const irr = hs.reduce((a, x) => a + hidE(x.codigo).irreg.length, 0);
-    const mang = hs.reduce((a, x) => a + hidE(x.codigo).rec, 0);
-    sHid = `<section class="pfull"><h3>Hidrantes · teste hidrostático ${cicloHid().slice(0, 4)}</h3><div class="kband sm"><div><div class="kh"><b>${nf(feitos)}</b><span>de ${nf(comM.length)} recolhidos</span></div><div class="prog"><i style="width:${comM.length ? feitos / comM.length * 100 : 0}%"></i></div></div>` +
-      kpiH(nf(comM.length - feitos), 'Pendentes') + kpiH(nf(irr), 'Irregularidades abertas', '', irr > 0) + kpiH(nf(mang), 'Mangueiras recolhidas') + `</div></section>`;
-  }
-  return h + `<div class="pgrid">${sGrupo}${sTipo}${sDias}${sVenc}${sArea}${sReinc}</div>` + sHid;
+  const sReinc = `<section><h3>Maior reincidência · 12 meses</h3>${reinc.length ? reinc.map(([le, t, c]) => { const it = Object.entries(c).sort((a, b) => b[1] - a[1]); const tx = it.slice(0, 2).map(([k, v]) => `${esc(k)} ${v}x`).join(' · ') + (it.length > 2 ? ` · +${it.length - 2}` : ''); return `<button type="button" class="rc" data-le="${le}" title="${esc(it.map(([k, v]) => k + ' ' + v + 'x').join(' · '))}"><span class="le"><small>LE</small>${le}</span><span class="sub">${tx}</span><b>${t}</b></button>`; }).join('') : '<p class="note">Calculada na próxima sincronização.</p>'}</section>`;
+  return h + `<div class="pgrid">${sGrupo}${sTipo}${sDias}${sVenc}${sArea}${sReinc}</div>`;
 }
 
 /* ------------------------------------------------------------------ hidrantes e mangueiras */
@@ -824,7 +862,7 @@ const fCoord = v => Number(v).toFixed(6);
 // ciclo = 1º de janeiro do ano corrente; vira sozinho no aparelho mesmo sem sinal
 const cicloHid = () => { const l = hojeIso().slice(0, 4) + '-01-01'; return S.hidCiclo && S.hidCiclo > l ? S.hidCiclo : l; };
 function salvarHid() {
-  kv.set('hid', {ok: S.hidOk, ciclo: S.hidCiclo, tipos: S.hidTipos, hidrantes: [...S.hid.values()], recolh: [...S.recolh.values()], irreg: [...S.irreg.values()]}).catch(() => {});
+  kv.set('hid', {ok: S.hidOk, ciclo: S.hidCiclo, tipos: S.hidTipos, lim: S.hidLim, hidrantes: [...S.hid.values()], recolh: [...S.recolh.values()], irreg: [...S.irreg.values()]}).catch(() => {});
 }
 function hidIndice() {
   if (S.hidx) return S.hidx;
@@ -935,7 +973,7 @@ function abrirHid(c) {
     (h.obs ? `<dt>Observação</dt><dd>${esc(h.obs)}</dd>` : '') +
     `<dt>Situação</dt><dd>${hStH(s)}<br><span class="note">${sit}</span></dd></dl>` +
     `<button class="pri" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar teste hidrostático</button>` +
-    `<div class="acts" style="margin-top:10px"><button class="sec" type="button" data-act="irregHid" data-cod="${esc(c)}">Notificar irregularidade</button><button class="sec" type="button" data-act="editarHid" data-cod="${esc(c)}">Editar cadastro</button></div>` +
+    `<div class="mais tres"><button class="sec" type="button" data-act="irregHid" data-cod="${esc(c)}">Notificar irregularidade</button><button class="sec" type="button" data-act="fotoGpsHid" data-cod="${esc(c)}">Foto e GPS</button><button class="sec" type="button" data-act="editarHid" data-cod="${esc(c)}">Editar cadastro</button></div>` +
     (e.irreg.length ? `<h3 class="sh3">Irregularidades abertas</h3><ul class="tl">${e.irreg.map(i => `<li><b class="red">${esc(i.tipos.join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}` +
       `<small>${i.inspetor === 'planilha' ? 'Registrada no AppSheet' : fDataHora(i.feito_em) + ' · ' + esc(i.inspetor)}${i.pendente ? ' · na fila' : ''}</small><span id="fi_${esc(i.id)}"></span>` +
       `<span class="acts" style="margin:6px 0 0">${i.tem_foto && !i.pendente ? `<button class="tog" type="button" data-act="fotoIrr" data-id="${esc(i.id)}">Ver foto</button>` : ''}<button class="tog" type="button" data-act="resolverIrr" data-id="${esc(i.id)}">Marcar como resolvida</button></span></li>`).join('')}</ul>` : '') +
@@ -980,13 +1018,18 @@ async function resolverIrr(id, btn) {
 const CAMPOS_RECOLH = [['rec_25', 'Recolhidas 2½"'], ['rec_15', 'Recolhidas 1½"'], ['rep_25', 'Repostas 2½"'], ['rep_15', 'Repostas 1½"']];
 // Material reposto na visita. Regra do Samuel: chave Storz até 4 no HE e 2 no HI; esguicho 1 (também no banco).
 const MAT_HID = [['rep_storz', 'Chave Storz', 'chave Storz', 'chaves Storz'], ['rep_esguicho', 'Esguicho', 'esguicho', 'esguichos'], ['rep_tampao', 'Tampão', 'tampão', 'tampões'], ['rep_caixa', 'Caixa de mangueira', 'caixa de mangueira', 'caixas de mangueira']];
+// HE: 2 caixas (4 mangueiras, 4 chaves Storz, 2 esguichos). HI: 1 caixa (2 mangueiras, 2 Storz, 1 esguicho).
 const storzHid = h => (h.tipo === 'HE' ? 4 : 2);
-const maxMat = (h, k) => (k === 'rep_storz' ? storzHid(h) : k === 'rep_esguicho' ? 1 : 10);
+const esgHid = h => (h.tipo === 'HE' ? 2 : 1);
+// limite de reposição por registro: vale o que o banco informa; sem essa informação, o limite antigo do banco
+const maxMat = (h, k) => { const L = S.hidLim && S.hidLim[h.tipo]; if (L && L[k] != null) return +L[k]; return k === 'rep_storz' ? storzHid(h) : k === 'rep_esguicho' ? 1 : 10; };
+const TIPO_CAIXA = 'Caixa de mangueira aberta ou danificada';
+const tipoCaixa = () => (S.hidTipos.includes(TIPO_CAIXA) ? TIPO_CAIXA : 'Falta ou dano na caixa de mangueira');
 // Conforme = mangueiras completas + estes quatro itens. Item sem marcar abre irregularidade.
 const CONF_HID = [
   ['storz', h => `Chaves Storz completas (${storzHid(h)})`, 'Falta chave Storz'],
-  ['esguicho', () => 'Esguicho no lugar', 'Falta ou dano no esguicho'],
-  ['caixa', () => 'Caixa de mangueira em ordem', 'Falta ou dano na caixa de mangueira'],
+  ['esguicho', h => esgHid(h) > 1 ? `Esguichos no lugar (${esgHid(h)})` : 'Esguicho no lugar', 'Falta ou dano no esguicho'],
+  ['caixa', h => h.tipo === 'HE' ? 'Caixas de mangueira em ordem (2)' : 'Caixa de mangueira em ordem', ''],
   ['lacre', () => 'Hidrante lacrado', 'Hidrante sem lacre'],
 ];
 const stepper = (act, attr, k, t) => `<div class="stp"><button type="button" data-act="${act}Menos" data-${attr}k="${k}" aria-label="Diminuir ${t}">−</button><input class="in" data-${attr}q="${k}" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="0" aria-label="${t}"><button type="button" data-act="${act}Mais" data-${attr}k="${k}" aria-label="Aumentar ${t}">+</button></div>`;
@@ -1024,7 +1067,7 @@ function rcQtd(k, v) {
 function mtQtd(k, v) {
   const r = S.rc; if (!r) return;
   const h = S.hid.get(r.cod), max = maxMat(h, k), pedido = Math.max(0, parseInt(v, 10) || 0);
-  if (pedido > max) toast(k === 'rep_storz' ? `O ${h.codigo} leva no máximo ${max} chaves Storz.` : k === 'rep_esguicho' ? 'Cada hidrante leva 1 esguicho.' : `Máximo de ${max} por visita.`, 4000);
+  if (pedido > max) toast(k === 'rep_storz' ? `O ${h.codigo} leva no máximo ${max} chaves Storz.` : k === 'rep_esguicho' ? `O ${h.codigo} leva no máximo ${max} esguicho${max > 1 ? 's' : ''}.` : `Máximo de ${max} por visita.`, 4000);
   r.m[k] = Math.min(pedido, max);
   const inp = document.querySelector(`[data-mq="${k}"]`);
   if (inp && inp.value !== (r.m[k] ? String(r.m[k]) : '')) inp.value = r.m[k] || '';
@@ -1068,7 +1111,7 @@ async function salvarRecolh(btn) {
   const agora = new Date().toISOString();
   const conforme = !falta && !semMarcar.length;
   const x = Object.assign({id: uuid(), hidrante: h.codigo, ciclo: cicloHid()}, r.q, r.m, {conforme, esperado: h.mangueiras, faltantes: falta, justificativa: falta ? just : null, obs: obs || null, inspetor: S.user.email, feito_em: agora, pendente: true});
-  const irr = semMarcar.length ? {id: uuid(), hidrante: h.codigo, tipos: semMarcar.map(c => c[2]), comentario: 'Conferência do teste hidrostático', feito_em: agora} : null;
+  const irr = semMarcar.length ? {id: uuid(), hidrante: h.codigo, tipos: semMarcar.map(c => c[0] === 'caixa' ? tipoCaixa() : c[2]), comentario: 'Conferência do teste hidrostático', feito_em: agora} : null;
   try {
     await enfileirar('recolh', Object.assign({id: x.id, hidrante: x.hidrante}, r.q, r.m, {conforme, justificativa: x.justificativa, obs: x.obs, feito_em: agora}));
     if (irr) await enfileirar('irreg', irr);
@@ -1160,6 +1203,26 @@ function editarHid(c) {
   sheet(cab('Editar cadastro', h.codigo) + formHid(h, false) +
     `<button class="pri" type="button" data-act="salvarHid">Salvar alterações</button><p class="note">Alterações ficam registradas com seu nome.</p>`);
 }
+function fotoGpsHid(c) {
+  const h = S.hid.get(c); if (!h) return;
+  S.hf = {cod: c, gps: null, foto: null, so: true};
+  const gpsTx = h.lat != null ? `${fCoord(h.lat)}, ${fCoord(h.lng)}${h.precisao_m ? ' · ±' + h.precisao_m + ' m' : ''}` : 'Não registrada';
+  sheet(cab('Registro fotográfico', h.codigo) +
+    (h.tem_foto ? `<div class="hfoto" id="hFoto"><p class="note">Carregando foto…</p></div>` : '') +
+    `<span class="lb">Foto do hidrante</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">${h.tem_foto ? 'Trocar foto' : 'Tirar ou escolher foto'}<input id="hFotoCad" type="file" accept="image/*" capture="environment" class="hide"></label><span id="hFotoPrev"></span></div>` +
+    `<span class="lb">Localização GPS</span><div class="gps"><span id="hGps">${gpsTx}</span><button class="sec" type="button" data-act="capturarGps">${h.lat != null ? 'Capturar de novo' : 'Capturar localização'}</button></div>` +
+    `<p class="note" style="margin:-4px 0 18px">Em frente ao hidrante, com o GPS do aparelho ligado.</p>` +
+    `<button class="pri" type="button" data-act="salvarFotoGps">Salvar</button>`);
+  if (h.tem_foto) carregarFotoHid(h);
+}
+async function salvarFotoGps(btn) {
+  const c = S.hf && S.hf.cod; if (!S.hid.get(c)) return;
+  const mud = {};
+  if (S.hf.gps) Object.assign(mud, S.hf.gps);
+  if (S.hf.foto) mud.foto = S.hf.foto;
+  if (!Object.keys(mud).length) { toast('Tire a foto ou capture a localização antes de salvar.'); return; }
+  return gravarHid(c, mud, btn);
+}
 function novoHid() {
   if (!S.online) { toast('Cadastrar hidrante precisa de sinal, para não repetir o código.'); return; }
   S.hf = {cod: null, gps: null, foto: null};
@@ -1195,6 +1258,10 @@ async function salvarHidForm(btn) {
   }
   if (S.hf.foto) mud.foto = S.hf.foto;
   if (!Object.keys(mud).length) { fecharSheet(); return; }
+  return gravarHid(c, mud, btn);
+}
+async function gravarHid(c, mud, btn) {
+  const h = S.hid.get(c), so = !!(S.hf && S.hf.so);
   ocupado(btn, true, 'Salvando…');
   const novo = Object.assign({}, h);
   for (const [k, v] of Object.entries(mud)) if (k !== 'foto') novo[k] = v === '' ? null : v;
@@ -1204,7 +1271,7 @@ async function salvarHidForm(btn) {
   S.hid.set(c, novo); invalidarHid(); salvarHid(); S.hf = null;
   fecharSheet(); render();
   if (novo.ativo !== false) abrirHid(c);
-  toast((mud.ativo === false ? c + ' desativado. ' : 'Cadastro salvo. ') + (S.online ? 'Enviando…' : 'Será enviado quando o sinal voltar.'));
+  toast((mud.ativo === false ? c + ' desativado. ' : so ? 'Registro salvo. ' : 'Cadastro salvo. ') + (S.online ? 'Enviando…' : 'Será enviado quando o sinal voltar.'));
   sincronizar();
 }
 async function criarHid(btn) {
@@ -1255,6 +1322,7 @@ function receberHid(r, completo) {
     else S.irreg.set(i.id, pendIrr.has(i.id) ? Object.assign(i, {pendente: true}) : i);
   });
   if (r.hid_tipos) S.hidTipos = r.hid_tipos;
+  if (r.hid_limites) S.hidLim = r.hid_limites;
   S.hidOk = true;
   invalidarHid(); salvarHid();
 }
@@ -1621,6 +1689,9 @@ document.addEventListener('click', async e => {
   if (d.grp !== undefined && t.closest('.seg')) { S.grupo = d.grp; S.limite = PAGINA; render(); return; }
   if (d.parea !== undefined) { S.area = d.parea; S.limite = PAGINA; render(); return; }
   if (d.irarea !== undefined) { S.view = 'les'; S.st = 'pe'; S.area = d.irarea; S.q = ''; S.grupo = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
+  if (d.pview && t.closest('.seg')) { S.pview = d.pview; S.vAnim = null; render(); return; }
+  if (d.irharea !== undefined) { S.view = 'hid'; S.hview = ''; S.hst = 'pe'; S.harea = d.irharea; S.hq = ''; S.hgrupo = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
+  if (d.ircad) { S.view = 'hid'; S.hview = ''; S.hst = 'cad'; S.harea = ''; S.hq = ''; S.hgrupo = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
   if (d.temaOp) return escolherAparencia({tema: d.temaOp, modo: aparAtual().modo});
   if (d.modoOp) return escolherAparencia({tema: aparAtual().tema, modo: d.modoOp});
   if (d.le && !d.act) { fecharSheet(); return abrirLe(+d.le); }
@@ -1633,7 +1704,9 @@ document.addEventListener('click', async e => {
   if (t.id === 'salvarInsp') return salvarInspecao(+d.n, t);
   switch (d.act) {
     case 'fechar': return fecharSheet();
-    case 'aparencia': return abrirAparencia();
+    case 'conta': case 'aparencia': return abrirConta();
+    case 'fotoGpsHid': return fotoGpsHid(d.cod);
+    case 'salvarFotoGps': return salvarFotoGps(t);
     case 'logout': return sair();
     case 'mais': S.limite += PAGINA; return render();
     case 'fila': return abrirFila();
@@ -1755,11 +1828,12 @@ function registrarSW() {
 async function iniciar() {
   try { aplicarAparencia(JSON.parse(localStorage.getItem('fs-aparencia'))); } catch (_) {}
   const pularSplash = () => { const s = $('splash'); if (!s) return; s.classList.add('out'); setTimeout(() => s.remove(), 350); };
+  const intro = new Promise(r => { setTimeout(r, 1300); $('splash').addEventListener('click', r, {once: true}); });
   montarTeclado();
   registrarSW();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const params = new URLSearchParams(location.search);
-  if (!temConfig()) { pularSplash(); mostrar('setup'); return; }
+  if (!temConfig()) { await intro; pularSplash(); mostrar('setup'); return; }
   try {
     await DB.abrir();
     const [les, insp, fila, listas, reinc, ultima, hid] = await Promise.all([DB.all('les'), DB.all('insp'), DB.all('fila'), kv.get('listas'), kv.get('reinc'), kv.get('ultimaSync'), kv.get('hid')]);
@@ -1770,7 +1844,7 @@ async function iniciar() {
     S.reinc = reinc || {};
     S.ultimaSync = ultima || null;
     if (hid) {
-      S.hidOk = !!hid.ok; S.hidCiclo = hid.ciclo || null; S.hidTipos = hid.tipos || [];
+      S.hidOk = !!hid.ok; S.hidCiclo = hid.ciclo || null; S.hidTipos = hid.tipos || []; S.hidLim = hid.lim || null;
       (hid.hidrantes || []).forEach(h => S.hid.set(h.codigo, h));
       (hid.recolh || []).forEach(x => S.recolh.set(x.id, x));
       (hid.irreg || []).forEach(i => S.irreg.set(i.id, i));
@@ -1778,6 +1852,7 @@ async function iniciar() {
   } catch (e) {
     toast('Este navegador bloqueou o armazenamento local. Use o Chrome atualizado.', 8000);
   }
+  await intro;
   pularSplash();
   if (location.hash === '#consulta' || params.get('le')) { abrirConsulta(params.get('le')); return; }
   const r = await recentes().catch(() => []);
