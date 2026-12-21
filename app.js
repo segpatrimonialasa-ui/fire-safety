@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.3.0';
+const VERSAO = '1.3.1';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -831,9 +831,9 @@ function abrirHid(c) {
     `<button class="pri" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar recolhimento</button>` +
     `<div class="acts" style="margin-top:10px"><button class="sec" type="button" data-act="irregHid" data-cod="${esc(c)}">Notificar irregularidade</button><button class="sec" type="button" data-act="editarHid" data-cod="${esc(c)}">Editar cadastro</button></div>` +
     (e.irreg.length ? `<h3 class="sh3">Irregularidades abertas</h3><ul class="tl">${e.irreg.map(i => `<li><b class="red">${esc(i.tipos.join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}` +
-      `<small>${fDataHora(i.feito_em)} · ${esc(i.inspetor)}${i.pendente ? ' · na fila' : ''}</small><span id="fi_${esc(i.id)}"></span>` +
+      `<small>${i.inspetor === 'planilha' ? 'Registrada no AppSheet' : fDataHora(i.feito_em) + ' · ' + esc(i.inspetor)}${i.pendente ? ' · na fila' : ''}</small><span id="fi_${esc(i.id)}"></span>` +
       `<span class="acts" style="margin:6px 0 0">${i.tem_foto && !i.pendente ? `<button class="tog" type="button" data-act="fotoIrr" data-id="${esc(i.id)}">Ver foto</button>` : ''}<button class="tog" type="button" data-act="resolverIrr" data-id="${esc(i.id)}">Marcar como resolvida</button></span></li>`).join('')}</ul>` : '') +
-    (e.visitas.length ? `<h3 class="sh3">Recolhimentos neste ciclo</h3><ul class="tl">${e.visitas.map(x => `<li><b>${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.obs ? '<br>' + esc(x.obs) : ''}<small>${fDataHora(x.feito_em)} · ${esc(x.inspetor)}${x.pendente ? ' · na fila' : ''}</small></li>`).join('')}</ul>` : '') +
+    (e.visitas.length ? `<h3 class="sh3">Recolhimentos neste ciclo</h3><ul class="tl">${e.visitas.map(x => `<li><b>${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.obs ? '<br>' + esc(x.obs) : ''}<small>${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(x.inspetor)}${x.pendente ? ' · na fila' : ''}</small></li>`).join('')}</ul>` : '') +
     '');
   if (h.tem_foto) carregarFotoHid(h);
 }
