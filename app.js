@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.3.2';
+const VERSAO = '1.4.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -113,7 +113,7 @@ const S = {
   idx: null,
   rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
   hid: new Map(), recolh: new Map(), irreg: new Map(), hidCiclo: null, hidTipos: [], hidOk: false, hidSemBanco: false, hidx: null,
-  hq: '', hst: 'pe', hgrupo: '', harea: '', rc: null, hf: null,
+  hq: '', hst: 'pe', hgrupo: '', harea: '', hview: '', rc: null, hf: null,
 };
 
 /* Índice do mês atual: status de cada LE, recalculado quando algo muda */
@@ -339,8 +339,13 @@ async function enviarFila() {
 async function baixar() {
   if (!S.token) return;
   // hidrantes chegaram na v1.3: quem ainda não tem o cadastro baixa tudo uma vez
-  const completoHid = !S.ultimaSync || (!S.hidOk && !S.hidSemBanco);
-  const r = await rpc('dados', {p_token: S.token, p_desde: completoHid ? null : S.ultimaSync}, 90000);
+  let completoHid = !S.ultimaSync || (!S.hidOk && !S.hidSemBanco);
+  let r = await rpc('dados', {p_token: S.token, p_desde: completoHid ? null : S.ultimaSync}, 90000);
+  // virada do ciclo (1º de janeiro): baixa os recolhimentos do ciclo de novo
+  if (!completoHid && r.hid_ciclo && S.hidCiclo && r.hid_ciclo !== S.hidCiclo) {
+    completoHid = true;
+    r = await rpc('dados', {p_token: S.token, p_desde: null}, 90000);
+  }
   if (r.les.length) { r.les.forEach(l => S.les.set(l.numero, l)); await DB.putMany('les', r.les); }
   if (r.inspecoes.length) {
     const pend = new Set(S.fila.filter(f => f.tipo === 'insp').map(f => f.dados.id));
@@ -391,13 +396,14 @@ const IC = {
   hid: '<path d="M8 21h8M9 21v-8h6v8M7 13h10M9 13V9a3 3 0 0 1 6 0v4M12 6V3M5 16h4M15 16h4"/>',
   painel: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   remessas: '<path d="M2 7h12v10H2zM14 10h4l4 4v3h-8"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>',
+  checklist: '<path d="M9 4h6v3H9zM7 5H5v16h14V5h-2"/><path d="M8.5 13.5l2.5 2.5 4.5-5"/>',
   admin: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
 };
-const TITULOS = {les: 'Extintores', hid: 'Hidrantes', painel: 'Painel', remessas: 'Remessas', admin: 'Administração'};
+const TITULOS = {les: 'Extintores', hid: 'Hidrantes', painel: 'Painel', remessas: 'Remessas', checklist: 'Checklist veicular', admin: 'Administração'};
 function rail() {
   const pend = lesAtivos().filter(l => status(l.numero) !== 'ok').length;
   const pendH = S.hid.size ? hidsAtivos().filter(h => hidStatus(h) === 'pe').length : 0;
-  const it = [['les', 'Extintores', pend], ['hid', 'Hidrantes', pendH], ['painel', 'Painel'], ['remessas', 'Remessas']];
+  const it = [['les', 'Extintores', pend], ['hid', 'Hidrantes', pendH], ['painel', 'Painel'], ['remessas', 'Remessas'], ['checklist', 'Checklist']];
   if (podeUsuarios()) it.push(['admin', 'Admin']);
   $('rail').innerHTML = '<div class="brand">Fire Safety <b>2.0</b></div>' +
     it.map(([k, t, c]) => `<button class="nav${S.view === k ? ' on' : ''}" data-nav="${k}" type="button"${S.view === k ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>${t}${c ? `<span class="ct">${c}</span>` : ''}</button>`).join('') +
@@ -413,6 +419,7 @@ function render() {
   const v = $('view');
   if (S.view === 'remessas') { v.innerHTML = vRemessas(); return; }
   if (S.view === 'hid') { v.innerHTML = vHid(); return; }
+  if (S.view === 'checklist') { v.innerHTML = '<div class="empty">Em definição.</div>'; return; }
   if (!S.les.size && S.view !== 'admin') {
     v.innerHTML = `<div class="empty">${S.sincronizando ? 'Baixando a base de LEs pela primeira vez…' : S.online ? 'Nenhum LE carregado ainda.' : 'Sem sinal. A base de LEs será baixada quando a conexão voltar.'}</div>`;
     return;
@@ -715,8 +722,8 @@ function vPainel() {
 }
 
 /* ------------------------------------------------------------------ hidrantes e mangueiras */
-// Ciclo do teste hidrostático: começa no 1º recolhimento; uma data mais de 300 dias depois abre ciclo novo (regra também no banco).
-// Falta de mangueira exige justificativa e entra como não conformidade no resumo das 23h.
+// Ciclo do teste hidrostático: ano civil, zera todo 1º de janeiro (regra também no banco).
+// Falta de mangueira exige justificativa e entra no resumo de sábado.
 const TIPO_HID = {HI: 'Hidrante interno', HE: 'Hidrante externo'};
 const TIPOS_FILA_HID = ['recolh', 'irreg', 'irreg_ok', 'hid'];
 // "HE-004", "he 4" e "HE4" encontram o mesmo hidrante (números completados com zeros à esquerda)
@@ -724,8 +731,8 @@ const normCod = s => String(s || '').toUpperCase().normalize('NFD').replace(/[\u
 const ordCod = (a, b) => a.codigo.localeCompare(b.codigo, 'pt-BR', {numeric: true});
 const hidsAtivos = () => [...S.hid.values()].filter(h => h.ativo !== false);
 const fCoord = v => Number(v).toFixed(6);
-const vencCiclo = c => { if (!c) return null; const [y, m, d] = String(c).split('-'); return (+y + 1) + '-' + m + '-' + d; };
-const diasEntre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+// ciclo = 1º de janeiro do ano corrente; vira sozinho no aparelho mesmo sem sinal
+const cicloHid = () => { const l = hojeIso().slice(0, 4) + '-01-01'; return S.hidCiclo && S.hidCiclo > l ? S.hidCiclo : l; };
 function salvarHid() {
   kv.set('hid', {ok: S.hidOk, ciclo: S.hidCiclo, tipos: S.hidTipos, hidrantes: [...S.hid.values()], recolh: [...S.recolh.values()], irreg: [...S.irreg.values()]}).catch(() => {});
 }
@@ -733,8 +740,9 @@ function hidIndice() {
   if (S.hidx) return S.hidx;
   const por = new Map();
   const g = c => { let e = por.get(c); if (!e) { e = {rec: 0, rep: 0, visitas: [], irreg: []}; por.set(c, e); } return e; };
+  const ano = cicloHid().slice(0, 4);
   for (const x of S.recolh.values()) {
-    if (S.hidCiclo && x.ciclo && x.ciclo !== S.hidCiclo) continue;
+    if (x.ciclo && String(x.ciclo).slice(0, 4) !== ano) continue;
     const e = g(x.hidrante); e.rec += (x.rec_15 || 0) + (x.rec_25 || 0); e.rep += (x.rep_15 || 0) + (x.rep_25 || 0); e.visitas.push(x);
   }
   for (const i of S.irreg.values()) if (!i.resolvida) g(i.hidrante).irreg.push(i);
@@ -788,11 +796,17 @@ function vHid() {
   const gs = gruposHid(); if (hidsAtivos().some(h => !h.grupo)) gs.push('Sem grupo');
   const nGr = gs.map(g => filtrarHid({grupo: g}).length);
   const comM = hidsAtivos().filter(h => h.mangueiras > 0), feitos = comM.filter(h => hidStatus(h) === 'ok').length;
-  let h = `<div class="bar"><input class="in" id="hq" autocapitalize="characters" autocomplete="off" placeholder="Código ou local" value="${esc(S.hq)}" aria-label="Buscar hidrante pelo código ou local">` +
-    `<select class="in" id="hArea" aria-label="Área"><option value="">Todas as áreas</option>${areasHid().map(a => `<option${S.harea === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
-  h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${HID_SIT.map(([k, t], i) => `<button type="button" data-hst="${k}" class="${S.hst === k ? 'on' : ''}"${S.hst === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nSit[i]}</span></button>`).join('')}</div>` +
-    `<div class="seg" role="group" aria-label="Grupo"><button type="button" data-hgrp="" class="${!S.hgrupo ? 'on' : ''}">Todos os grupos</button>${gs.map((g, i) => `<button type="button" data-hgrp="${esc(g)}" class="${S.hgrupo === g ? 'on' : ''}">${esc(g)}<span class="n">${nGr[i]}</span></button>`).join('')}</div></div>`;
-  h += `<p class="count">${L.length} hidrante${L.length === 1 ? '' : 's'} · ciclo do teste hidrostático ${S.hidCiclo ? fDia(S.hidCiclo) + ' a ' + fDia(vencCiclo(S.hidCiclo)) : 'ainda não iniciado'} · ${feitos} de ${comM.length} recolhidos</p>`;
+  const segGr = `<div class="seg" role="group" aria-label="Grupo"><button type="button" data-hgrp="" class="${!S.hgrupo ? 'on' : ''}">Todos os grupos</button>${gs.map((g, i) => `<button type="button" data-hgrp="${esc(g)}" class="${S.hgrupo === g ? 'on' : ''}">${esc(g)}<span class="n">${nGr[i]}</span></button>`).join('')}</div>`;
+  const segV = `<div class="seg" role="group" aria-label="Visão" style="margin-bottom:14px">${[['', 'Hidrantes'], ['rep', 'Reposições']].map(([k, t]) => `<button type="button" data-hview="${k}" class="${S.hview === k ? 'on' : ''}"${S.hview === k ? ' aria-pressed="true"' : ''}>${t}</button>`).join('')}</div>`;
+  const selArea = `<select class="in" id="hArea" aria-label="Área"><option value="">Todas as áreas</option>${areasHid().map(a => `<option${S.harea === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select>`;
+  if (S.hview === 'rep') {
+    return segV + `<div class="bar">${selArea}</div><div class="filtros">${segGr}</div>` +
+      `<p class="count">Reposições do teste hidrostático ${cicloHid().slice(0, 4)}${S.harea ? ' · ' + esc(S.harea) : ''}${S.hgrupo ? ' · ' + esc(S.hgrupo) : ''}</p>` + vReposicoes(filtrarHid({q: '', st: ''}));
+  }
+  let h = segV + `<div class="bar"><input class="in" id="hq" autocapitalize="characters" autocomplete="off" placeholder="Código ou local" value="${esc(S.hq)}" aria-label="Buscar hidrante pelo código ou local">` +
+    selArea + `</div>`;
+  h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${HID_SIT.map(([k, t], i) => `<button type="button" data-hst="${k}" class="${S.hst === k ? 'on' : ''}"${S.hst === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nSit[i]}</span></button>`).join('')}</div>` + segGr + `</div>`;
+  h += `<p class="count">${L.length} hidrante${L.length === 1 ? '' : 's'} · teste hidrostático ${cicloHid().slice(0, 4)} · ${feitos} de ${comM.length} recolhidos</p>`;
   if (S.hst === 'pe' && !S.harea) {
     const by = {}; L.forEach(x => { const a = x.area || 'Área não informada'; by[a] = (by[a] || 0) + 1; });
     const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 8);
@@ -811,7 +825,8 @@ function textoVisita(x) {
   if (x.rec_25) r.push(x.rec_25 + ' de 2½"'); if (x.rec_15) r.push(x.rec_15 + ' de 1½"');
   const p = [];
   if (x.rep_25) p.push(x.rep_25 + ' de 2½"'); if (x.rep_15) p.push(x.rep_15 + ' de 1½"');
-  return (r.length ? 'Recolhidas: ' + r.join(' e ') : 'Nenhuma recolhida') + (p.length ? ' · Repostas: ' + p.join(' e ') : '');
+  const m = MAT_HID.filter(([k]) => x[k]).map(([k, , u, v]) => x[k] + ' ' + (x[k] === 1 ? u : v));
+  return (r.length ? 'Recolhidas: ' + r.join(' e ') : 'Nenhuma recolhida') + (p.length ? ' · Repostas: ' + p.join(' e ') : '') + (m.length ? ' · Material: ' + m.join(', ') : '');
 }
 function abrirHid(c) {
   const h = S.hid.get(c); if (!h) return;
@@ -829,12 +844,12 @@ function abrirHid(c) {
     (h.tem_foto ? '' : `<dt>Foto</dt><dd><span class="red">Não registrada</span></dd>`) +
     (h.obs ? `<dt>Observação</dt><dd>${esc(h.obs)}</dd>` : '') +
     `<dt>Situação</dt><dd>${hStH(s)}<br><span class="note">${sit}</span></dd></dl>` +
-    `<button class="pri" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar recolhimento</button>` +
+    `<button class="pri" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar teste hidrostático</button>` +
     `<div class="acts" style="margin-top:10px"><button class="sec" type="button" data-act="irregHid" data-cod="${esc(c)}">Notificar irregularidade</button><button class="sec" type="button" data-act="editarHid" data-cod="${esc(c)}">Editar cadastro</button></div>` +
     (e.irreg.length ? `<h3 class="sh3">Irregularidades abertas</h3><ul class="tl">${e.irreg.map(i => `<li><b class="red">${esc(i.tipos.join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}` +
       `<small>${i.inspetor === 'planilha' ? 'Registrada no AppSheet' : fDataHora(i.feito_em) + ' · ' + esc(i.inspetor)}${i.pendente ? ' · na fila' : ''}</small><span id="fi_${esc(i.id)}"></span>` +
       `<span class="acts" style="margin:6px 0 0">${i.tem_foto && !i.pendente ? `<button class="tog" type="button" data-act="fotoIrr" data-id="${esc(i.id)}">Ver foto</button>` : ''}<button class="tog" type="button" data-act="resolverIrr" data-id="${esc(i.id)}">Marcar como resolvida</button></span></li>`).join('')}</ul>` : '') +
-    (e.visitas.length ? `<h3 class="sh3">Recolhimentos neste ciclo</h3><ul class="tl">${e.visitas.map(x => `<li><b>${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.obs ? '<br>' + esc(x.obs) : ''}<small>${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(x.inspetor)}${x.pendente ? ' · na fila' : ''}</small></li>`).join('')}</ul>` : '') +
+    (e.visitas.length ? `<h3 class="sh3">Recolhimentos neste ciclo</h3><ul class="tl">${e.visitas.map(x => `<li><b>${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.conforme === false ? '<br><span class="red">Não conforme na conferência</span>' : ''}${x.obs ? '<br>' + esc(x.obs) : ''}<small>${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(x.inspetor)}${x.pendente ? ' · na fila' : ''}</small></li>`).join('')}</ul>` : '') +
     '');
   if (h.tem_foto) carregarFotoHid(h);
 }
@@ -871,22 +886,37 @@ async function resolverIrr(id, btn) {
   sincronizar();
 }
 
-/* Recolhimento de mangueiras */
+/* Recolhimento para o teste hidrostático: mangueiras, material reposto e conferência */
 const CAMPOS_RECOLH = [['rec_25', 'Recolhidas 2½"'], ['rec_15', 'Recolhidas 1½"'], ['rep_25', 'Repostas 2½"'], ['rep_15', 'Repostas 1½"']];
+// Material reposto na visita. Regra do Samuel: chave Storz até 4 no HE e 2 no HI; esguicho 1 (também no banco).
+const MAT_HID = [['rep_storz', 'Chave Storz', 'chave Storz', 'chaves Storz'], ['rep_esguicho', 'Esguicho', 'esguicho', 'esguichos'], ['rep_tampao', 'Tampão', 'tampão', 'tampões'], ['rep_caixa', 'Caixa de mangueira', 'caixa de mangueira', 'caixas de mangueira']];
+const storzHid = h => (h.tipo === 'HE' ? 4 : 2);
+const maxMat = (h, k) => (k === 'rep_storz' ? storzHid(h) : k === 'rep_esguicho' ? 1 : 10);
+// Conforme = mangueiras completas + estes quatro itens. Item sem marcar abre irregularidade.
+const CONF_HID = [
+  ['storz', h => `Chaves Storz completas (${storzHid(h)})`, 'Falta chave Storz'],
+  ['esguicho', () => 'Esguicho no lugar', 'Falta ou dano no esguicho'],
+  ['caixa', () => 'Caixa de mangueira em ordem', 'Falta ou dano na caixa de mangueira'],
+  ['lacre', () => 'Hidrante lacrado', 'Hidrante sem lacre'],
+];
+const stepper = (act, attr, k, t) => `<div class="stp"><button type="button" data-act="${act}Menos" data-${attr}k="${k}" aria-label="Diminuir ${t}">−</button><input class="in" data-${attr}q="${k}" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="0" aria-label="${t}"><button type="button" data-act="${act}Mais" data-${attr}k="${k}" aria-label="Aumentar ${t}">+</button></div>`;
 function recolherHid(c) {
   const h = S.hid.get(c); if (!h) return;
   const e = hidE(c);
   const antes = e.rec + e.rep;
-  S.rc = {cod: c, q: {rec_15: 0, rec_25: 0, rep_15: 0, rep_25: 0}, antes};
-  sheet(cab('Recolhimento para teste hidrostático', h.codigo) +
+  S.rc = {cod: c, q: {rec_15: 0, rec_25: 0, rep_15: 0, rep_25: 0}, m: {rep_storz: 0, rep_esguicho: 0, rep_tampao: 0, rep_caixa: 0}, antes, conf: false};
+  sheet(cab('Teste hidrostático ' + cicloHid().slice(0, 4), h.codigo) +
     `<p class="note" style="margin-top:-6px">${qtdM(h.mangueiras)} no cadastro${antes ? ` · ${antes} já registrada${antes === 1 ? '' : 's'} neste ciclo` : ''}. Recolhidas e repostas somadas não passam de ${h.mangueiras}.</p>` +
-    (antes >= h.mangueiras ? `<div class="warnbox">Este hidrante já está completo neste ciclo.</div>` : '') +
-    `<div class="qlist">${CAMPOS_RECOLH.map(([k, t]) => `<div class="qi"><div><b>${t}</b></div><div class="stp"><button type="button" data-act="rcMenos" data-rk="${k}" aria-label="Diminuir ${t}">−</button><input class="in" data-rq="${k}" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="0" aria-label="${t}"><button type="button" data-act="rcMais" data-rk="${k}" aria-label="Aumentar ${t}">+</button></div></div>`).join('')}</div>` +
-    `<div class="totbar" id="rcTot" aria-live="polite" style="margin-top:14px"></div>` +
+    (antes >= h.mangueiras ? `<div class="warnbox">Mangueiras já completas neste ciclo.</div>` : '') +
+    `<h3 class="sh3">Mangueiras</h3><div class="qlist">${CAMPOS_RECOLH.map(([k, t]) => `<div class="qi"><div><b>${t}</b></div>${stepper('rc', 'r', k, t)}</div>`).join('')}</div>` +
+    `<div class="totbar" id="rcTot" aria-live="polite"></div>` +
     `<div id="rcFalta" class="hide"><div class="warnbox" id="rcFaltaTx"></div><div class="fld"><label for="rcJust">Justificativa da falta (obrigatória)</label><textarea class="in" id="rcJust" rows="2" maxlength="500"></textarea></div></div>` +
+    `<h3 class="sh3">Material reposto</h3><div class="qlist">${MAT_HID.map(([k, t]) => `<div class="qi"><div><b>${t}</b><small>máximo ${maxMat(h, k)}</small></div>${stepper('mt', 'm', k, t)}</div>`).join('')}</div>` +
+    `<h3 class="sh3">Conferência</h3><div class="checks" id="rcConf">${CONF_HID.map(([k, t]) => `<label class="ck"><input type="checkbox" value="${k}">${esc(t(h))}</label>`).join('')}</div>` +
+    `<div class="warnbox hide" id="rcConfTx"></div>` +
     `<div class="fld"><label for="rcObs">Observação (opcional)</label><textarea class="in" id="rcObs" rows="2" maxlength="500"></textarea></div>` +
-    `<button class="pri" type="button" data-act="salvarRecolh">Salvar recolhimento</button>` +
-    `<p class="note">Data e hora gravadas no aparelho no momento do registro. Responsável: ${esc(S.user.nome)}.</p>`);
+    `<button class="pri" type="button" data-act="salvarRecolh" id="rcSalvar">Salvar</button>` +
+    `<p class="note">Responsável: ${esc(S.user.nome)}.</p>`);
   rcAtualizar();
 }
 function rcQtd(k, v) {
@@ -901,6 +931,14 @@ function rcQtd(k, v) {
   if (inp && inp.value !== (r.q[k] ? String(r.q[k]) : '')) inp.value = r.q[k] || '';
   rcAtualizar();
 }
+function mtQtd(k, v) {
+  const r = S.rc; if (!r) return;
+  const h = S.hid.get(r.cod), max = maxMat(h, k), pedido = Math.max(0, parseInt(v, 10) || 0);
+  if (pedido > max) toast(k === 'rep_storz' ? `O ${h.codigo} leva no máximo ${max} chaves Storz.` : k === 'rep_esguicho' ? 'Cada hidrante leva 1 esguicho.' : `Máximo de ${max} por visita.`, 4000);
+  r.m[k] = Math.min(pedido, max);
+  const inp = document.querySelector(`[data-mq="${k}"]`);
+  if (inp && inp.value !== (r.m[k] ? String(r.m[k]) : '')) inp.value = r.m[k] || '';
+}
 function rcFalta() {
   const r = S.rc, h = S.hid.get(r.cod);
   return Math.max(h.mangueiras - r.antes - r.q.rec_15 - r.q.rec_25 - r.q.rep_15 - r.q.rep_25, 0);
@@ -911,29 +949,72 @@ function rcAtualizar() {
   const total = r.antes + rec + rep;
   $('rcTot').innerHTML = `<b>${rec}</b> recolhida${rec === 1 ? '' : 's'}<span>·</span><b>${rep}</b> reposta${rep === 1 ? '' : 's'}<span>·</span>${total} de ${h.mangueiras} no ciclo`;
   $('rcFalta').classList.toggle('hide', !falta);
-  if (falta) $('rcFaltaTx').textContent = `Faltam ${qtdM(falta)} para completar o hidrante. A falta entra como não conformidade no resumo das 23h.`;
+  if (falta) $('rcFaltaTx').textContent = `Faltam ${qtdM(falta)} para completar. Entra no resumo de sábado.`;
+}
+// conferência mudou: volta a pedir confirmação dos itens sem marcar
+function rcConfMudou() {
+  if (!S.rc) return;
+  S.rc.conf = false;
+  $('rcConfTx').classList.add('hide');
+  $('rcSalvar').textContent = 'Salvar';
 }
 async function salvarRecolh(btn) {
   const r = S.rc; if (!r) return;
   const h = S.hid.get(r.cod), falta = rcFalta();
   const just = ($('rcJust').value || '').trim(), obs = ($('rcObs').value || '').trim();
-  if (!falta && !Object.values(r.q).some(Boolean)) { toast('Nada a registrar: o hidrante já está completo neste ciclo.'); return; }
+  const temMang = Object.values(r.q).some(Boolean), temMat = Object.values(r.m).some(Boolean);
+  if (!falta && !temMang && !temMat) { toast('Nada a registrar: mangueiras completas e nenhum material reposto.'); return; }
   if (falta && !just) { toast('Faltam ' + qtdM(falta) + '. Escreva a justificativa.'); $('rcJust').focus(); return; }
+  const marcados = new Set([...document.querySelectorAll('#rcConf input:checked')].map(i => i.value));
+  const semMarcar = CONF_HID.filter(([k]) => !marcados.has(k));
+  if (semMarcar.length && !r.conf) {
+    r.conf = true;
+    $('rcConfTx').textContent = 'Sem marcar: ' + semMarcar.map(([, t]) => t(h)).join(', ') + '. Será aberta irregularidade.';
+    $('rcConfTx').classList.remove('hide');
+    btn.textContent = 'Confirmar e salvar';
+    return;
+  }
   ocupado(btn, true, 'Salvando…');
   const agora = new Date().toISOString();
-  // virada de ciclo feita no aparelho também, para a lista já mostrar o ciclo novo
-  if (!S.hidCiclo || diasEntre(S.hidCiclo, hojeIso()) > 300) { S.hidCiclo = hojeIso(); }
-  const x = Object.assign({id: uuid(), hidrante: h.codigo, ciclo: S.hidCiclo}, r.q, {esperado: h.mangueiras, faltantes: falta, justificativa: falta ? just : null, obs: obs || null, inspetor: S.user.email, feito_em: agora, pendente: true});
+  const conforme = !falta && !semMarcar.length;
+  const x = Object.assign({id: uuid(), hidrante: h.codigo, ciclo: cicloHid()}, r.q, r.m, {conforme, esperado: h.mangueiras, faltantes: falta, justificativa: falta ? just : null, obs: obs || null, inspetor: S.user.email, feito_em: agora, pendente: true});
+  const irr = semMarcar.length ? {id: uuid(), hidrante: h.codigo, tipos: semMarcar.map(c => c[2]), comentario: 'Conferência do teste hidrostático', feito_em: agora} : null;
   try {
-    await enfileirar('recolh', {id: x.id, hidrante: x.hidrante, rec_15: x.rec_15, rec_25: x.rec_25, rep_15: x.rep_15, rep_25: x.rep_25, justificativa: x.justificativa, obs: x.obs, feito_em: agora});
+    await enfileirar('recolh', Object.assign({id: x.id, hidrante: x.hidrante}, r.q, r.m, {conforme, justificativa: x.justificativa, obs: x.obs, feito_em: agora}));
+    if (irr) await enfileirar('irreg', irr);
   } catch (e) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + e.message); return; }
-  S.recolh.set(x.id, x); invalidarHid(); salvarHid(); S.rc = null;
+  S.recolh.set(x.id, x);
+  if (irr) S.irreg.set(irr.id, Object.assign({}, irr, {tem_foto: false, resolvida: false, inspetor: S.user.email, origem: 'app', pendente: true}));
+  invalidarHid(); salvarHid(); S.rc = null;
   fecharSheet(); render();
-  toast((falta ? 'Recolhimento salvo com falta de ' + falta + '. ' : 'Recolhimento salvo. ') + (S.online ? 'Enviando…' : 'Será enviado quando o sinal voltar.'));
+  toast((conforme ? 'Salvo. Hidrante conforme. ' : 'Salvo como não conforme. ') + (S.online ? 'Enviando…' : 'Será enviado quando o sinal voltar.'));
   sincronizar();
 }
 
-/* Irregularidade (e-mail aos líderes em até 5 minutos) */
+/* Monitor das reposições do ciclo (filtros de área e grupo valem aqui também) */
+const MON_COLS = [['mang', 'Mangueiras', x => (x.rep_15 || 0) + (x.rep_25 || 0), 'Mang.']].concat(MAT_HID.map(([k, t]) => [k, t, x => x[k] || 0, t.split(' ')[k === 'rep_storz' ? 1 : 0]]));
+function vReposicoes(hs) {
+  const cods = new Set(hs.map(h => h.codigo));
+  const vis = [];
+  for (const [c, e] of hidIndice()) if (cods.has(c)) vis.push(...e.visitas);
+  const tot = MON_COLS.map(([, , f]) => vis.reduce((a, x) => a + f(x), 0));
+  // conformidade pela última visita com conferência
+  let conf = 0, conferidos = 0;
+  for (const h of hs) { const u = hidE(h.codigo).visitas.find(x => typeof x.conforme === 'boolean'); if (u) { conferidos++; if (u.conforme) conf++; } }
+  const porArea = {};
+  vis.forEach(x => { const a = (S.hid.get(x.hidrante) || {}).area || 'Área não informada'; const l = porArea[a] || (porArea[a] = MON_COLS.map(() => 0)); MON_COLS.forEach(([, , f], i) => { l[i] += f(x); }); });
+  const areasL = Object.entries(porArea).filter(([, l]) => l.some(Boolean)).sort((a, b) => b[1].reduce((p, q) => p + q, 0) - a[1].reduce((p, q) => p + q, 0));
+  const recentes = vis.filter(x => MON_COLS.some(([, , f]) => f(x))).sort((a, b) => (a.feito_em < b.feito_em ? 1 : -1)).slice(0, 12);
+  const txRep = x => MON_COLS.map(([k, t, f]) => { const n = f(x); if (!n) return ''; const m = MAT_HID.find(z => z[0] === k); return n + ' ' + (m ? (n === 1 ? m[2] : m[3]) : (n === 1 ? 'mangueira' : 'mangueiras')); }).filter(Boolean).join(' · ');
+  let h = `<div class="kpis">${MON_COLS.map(([, t], i) => `<div class="kpi"><b>${tot[i]}</b><span>${t}</span></div>`).join('')}<div class="kpi"><b>${conf}</b><span>Conformes de ${conferidos} conferidos</span></div></div>`;
+  h += `<h3 class="sh3">Por área</h3>` + (areasL.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Área</th>${MON_COLS.map(([, t, , c]) => `<th class="n" title="${t}">${c}</th>`).join('')}</tr></thead><tbody>` +
+    areasL.map(([a, l]) => `<tr><td>${esc(a)}</td>${l.map(n => `<td class="n">${n || ''}</td>`).join('')}</tr>`).join('') +
+    `</tbody><tfoot><tr><td>Total</td>${tot.map(n => `<td class="n">${n}</td>`).join('')}</tr></tfoot></table></div>` : `<div class="empty">Nenhuma reposição neste ciclo.</div>`);
+  if (recentes.length) h += `<h3 class="sh3">Últimas reposições</h3><div class="list">${recentes.map(x => `<button type="button" class="row hrow" data-hid="${esc(x.hidrante)}"><span class="le">${esc(x.hidrante)}</span><span><span class="t1">${esc(txRep(x))}</span><span class="sub">${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(x.inspetor)}</span></span><span class="r">${x.pendente ? '<span class="q">na fila</span>' : ''}</span></button>`).join('')}</div>`;
+  return h;
+}
+
+/* Irregularidade (vai no resumo de sábado, com a reincidência do hidrante) */
 function irregHid(c) {
   const h = S.hid.get(c); if (!h) return;
   S.foto = null;
@@ -941,9 +1022,9 @@ function irregHid(c) {
     `<p class="note" style="margin-top:-6px">${esc(h.area || '')}${h.localizacao ? ' · ' + esc(h.localizacao) : ''}</p>` +
     `<span class="lb">O que está irregular (pode marcar mais de um)</span><div class="checks" id="irTipos">${(S.hidTipos.length ? S.hidTipos : ['Outro (ver comentário)']).map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>` +
     `<div class="fld"><label for="irCom">Comentário</label><textarea class="in" id="irCom" rows="3" maxlength="1000"></textarea></div>` +
-    `<span class="lb">Foto (opcional, vai no e-mail)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>` +
+    `<span class="lb">Foto (opcional)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>` +
     `<button class="pri" type="button" data-act="salvarIrreg" data-cod="${esc(c)}">Notificar</button>` +
-    `<p class="note">O e-mail sai para os líderes em até 5 minutos depois que o registro chegar ao banco. Responsável: ${esc(S.user.nome)}.</p>`);
+    `<p class="note">Entra no resumo de sábado. Responsável: ${esc(S.user.nome)}.</p>`);
 }
 async function salvarIrreg(c, btn) {
   const tipos = [...document.querySelectorAll('#irTipos input:checked')].map(i => i.value);
@@ -1360,8 +1441,8 @@ function vAdmin() {
     h += listaEditavel('motivos', 'Motivos de aguardando inspeção', 'Usados quando não é possível inspecionar o LE.', S.motivos);
     h += listaEditavel('hid_tipos', 'Tipos de irregularidade de hidrante', 'Aparecem ao notificar irregularidade no hidrante.', S.hidTipos);
     const ds = S.destinatarios || [];
-    h += `<section><h3>Destinatários de e-mail</h3><p>Diário: resumo das 23h. Mensal: apuração do dia 1º. Remessa: aparece para escolha na nova remessa. Hidrante: recebe na hora as irregularidades de hidrante.</p>` +
-      ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Diário'], ['mensal', 'Mensal'], ['remessa', 'Remessa'], ['hidrante', 'Hidrante']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}<button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover">×</button></div></div>`).join('') +
+    h += `<section><h3>Destinatários de e-mail</h3><p>Semanal: resumo dos extintores no sábado. Mensal: apuração do dia 1º. Remessa: opção na nova remessa. Hidrante: resumo dos hidrantes no sábado. TH: alerta para programar o teste hidrostático (01/05, 01/06 e 01/07).</p>` +
+      ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Semanal'], ['mensal', 'Mensal'], ['remessa', 'Remessa'], ['hidrante', 'Hidrante'], ['teste', 'TH']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}</div><button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover ${esc(d.email)}">×</button></div>`).join('') +
       `<form class="add" data-form="dest" onsubmit="return false"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
     h += secaoPrecos();
   }
@@ -1453,6 +1534,7 @@ document.addEventListener('click', async e => {
   if (d.hid && !d.act) { fecharSheet(); return abrirHid(d.hid); }
   if (d.hst !== undefined && t.closest('.seg')) { S.hst = d.hst; S.limite = PAGINA; render(); return; }
   if (d.hgrp !== undefined && t.closest('.seg')) { S.hgrupo = d.hgrp; S.limite = PAGINA; render(); return; }
+  if (d.hview !== undefined && t.closest('.seg')) { S.hview = d.hview; S.limite = PAGINA; render(); return; }
   if (d.hparea !== undefined) { S.harea = d.hparea; S.limite = PAGINA; render(); return; }
   if (t.classList.contains('opt')) return detalhe(d.v);
   if (t.id === 'salvarInsp') return salvarInspecao(+d.n, t);
@@ -1494,6 +1576,8 @@ document.addEventListener('click', async e => {
     case 'recolherHid': return recolherHid(d.cod);
     case 'rcMenos': return rcQtd(d.rk, (S.rc.q[d.rk] || 0) - 1);
     case 'rcMais': return rcQtd(d.rk, (S.rc.q[d.rk] || 0) + 1);
+    case 'mtMenos': return mtQtd(d.mk, (S.rc.m[d.mk] || 0) - 1);
+    case 'mtMais': return mtQtd(d.mk, (S.rc.m[d.mk] || 0) + 1);
     case 'salvarRecolh': return salvarRecolh(t);
     case 'irregHid': return irregHid(d.cod);
     case 'salvarIrreg': return salvarIrreg(d.cod, t);
@@ -1514,7 +1598,7 @@ document.addEventListener('submit', async e => {
   if (k === 'emailRem') return adicionarEmailRem(inp);
   if (k === 'dest') {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return toast('E-mail inválido.');
-    const L = (S.destinatarios || []).concat([{email: v.toLowerCase(), diario: true, mensal: true, remessa: false, hidrante: false}]);
+    const L = (S.destinatarios || []).concat([{email: v.toLowerCase(), diario: true, mensal: true, remessa: false, hidrante: false, teste: false}]);
     if (await salvarLista('destinatarios', L)) inp.value = '';
     return;
   }
@@ -1526,6 +1610,7 @@ document.addEventListener('input', e => {
   if (t.id === 'q') { S.q = t.value; S.limite = PAGINA; const pos = t.selectionStart; render(); const n = $('q'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} }
   if (t.id === 'hq') { S.hq = t.value; S.limite = PAGINA; const pos = t.selectionStart; render(); const n = $('hq'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} return; }
   if (t.dataset && t.dataset.rq !== undefined) { const v = t.value.replace(/\D/g, ''); if (v !== t.value) t.value = v; return rcQtd(t.dataset.rq, v); }
+  if (t.dataset && t.dataset.mq !== undefined) { const v = t.value.replace(/\D/g, ''); if (v !== t.value) t.value = v; return mtQtd(t.dataset.mq, v); }
   if (t.dataset && t.dataset.qk !== undefined) { const v = t.value.replace(/\D/g, ''); if (v !== t.value) t.value = v; return nrQtd(t.dataset.qk, v); }
   if (t.id === 'loginEmail') { S.loginEmail = t.value.trim().toLowerCase(); document.querySelectorAll('[data-recent]').forEach(b => b.classList.toggle('on', b.dataset.recent === S.loginEmail)); }
 });
@@ -1533,6 +1618,7 @@ document.addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'fArea') { S.area = t.value; S.limite = PAGINA; render(); }
   if (t.id === 'hArea') { S.harea = t.value; S.limite = PAGINA; render(); }
+  if (t.closest && t.closest('#rcConf')) rcConfMudou();
   if (t.id === 'hFotoCad' && t.files && t.files[0] && S.hf) {
     try { S.hf.foto = await reduzirFoto(t.files[0], 1024, 0.6); $('hFotoPrev').innerHTML = `<img src="${S.hf.foto}" alt="Foto nova do hidrante">`; }
     catch (_) { toast('Não foi possível ler a foto.'); }
