@@ -1,8 +1,8 @@
-/* Fire Safety 2.0 — aplicativo da Fase 1 (extintores)
+/* Fire Safety 2.0 — extintores, hidrantes e remessas
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.2.1';
+const VERSAO = '1.3.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -112,6 +112,8 @@ const S = {
   ultimoToque: Date.now(),
   idx: null,
   rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
+  hid: new Map(), recolh: new Map(), irreg: new Map(), hidCiclo: null, hidTipos: [], hidOk: false, hidSemBanco: false, hidx: null,
+  hq: '', hst: 'pe', hgrupo: '', harea: '', rc: null, hf: null,
 };
 
 /* Índice do mês atual: status de cada LE, recalculado quando algo muda */
@@ -268,6 +270,7 @@ async function sair() {
 function iniciarSessao() {
   S.ultimoToque = Date.now();
   S.view = 'les'; S.q = ''; S.area = ''; S.grupo = ''; S.st = ''; S.limite = PAGINA;
+  S.hq = ''; S.harea = ''; S.hgrupo = ''; S.hst = 'pe';
   mostrar('app');
   render();
   sincronizar();
@@ -298,7 +301,7 @@ async function enviarFila() {
     // fotos vão sozinhas (são grandes); o resto em lotes de 40, sempre na ordem de criação
     const lotes = []; let atual = [];
     for (const it of itens) {
-      if (it.tipo === 'foto') { if (atual.length) lotes.push(atual); lotes.push([it]); atual = []; }
+      if (it.tipo === 'foto' || (it.dados && it.dados.foto)) { if (atual.length) lotes.push(atual); lotes.push([it]); atual = []; }
       else { atual.push(it); if (atual.length >= 40) { lotes.push(atual); atual = []; } }
     }
     if (atual.length) lotes.push(atual);
@@ -322,9 +325,12 @@ async function enviarFila() {
       if (okChaves.length) {
         await DB.delMany('fila', okChaves);
         S.fila = S.fila.filter(f => !okChaves.includes(f.chave));
-        for (const i of lote) if (okChaves.includes(i.chave) && i.tipo === 'insp') {
-          const loc = S.insp.get(i.dados.id); if (loc) { delete loc.pendente; await DB.put('insp', loc); }
+        let hidMudou = false;
+        for (const i of lote) if (okChaves.includes(i.chave)) {
+          if (i.tipo === 'insp') { const loc = S.insp.get(i.dados.id); if (loc) { delete loc.pendente; await DB.put('insp', loc); } }
+          else if (i.tipo === 'recolh' || i.tipo === 'irreg') { const loc = (i.tipo === 'recolh' ? S.recolh : S.irreg).get(i.dados.id); if (loc) { delete loc.pendente; hidMudou = true; } }
         }
+        if (hidMudou) salvarHid();
       }
       pillSync();
     }
@@ -332,7 +338,9 @@ async function enviarFila() {
 }
 async function baixar() {
   if (!S.token) return;
-  const r = await rpc('dados', {p_token: S.token, p_desde: S.ultimaSync}, 90000);
+  // hidrantes chegaram na v1.3: quem ainda não tem o cadastro baixa tudo uma vez
+  const completoHid = !S.ultimaSync || (!S.hidOk && !S.hidSemBanco);
+  const r = await rpc('dados', {p_token: S.token, p_desde: completoHid ? null : S.ultimaSync}, 90000);
   if (r.les.length) { r.les.forEach(l => S.les.set(l.numero, l)); await DB.putMany('les', r.les); }
   if (r.inspecoes.length) {
     const pend = new Set(S.fila.filter(f => f.tipo === 'insp').map(f => f.dados.id));
@@ -340,6 +348,7 @@ async function baixar() {
     novos.forEach(i => S.insp.set(i.id, i));
     await DB.putMany('insp', novos);
   }
+  receberHid(r, completoHid);
   S.ncTipos = r.nc_tipos || S.ncTipos; S.motivos = r.motivos || S.motivos;
   if (r.usuarios) S.usuarios = r.usuarios;
   if (r.destinatarios) S.destinatarios = r.destinatarios;
@@ -379,14 +388,16 @@ async function sincronizar() {
 /* ------------------------------------------------------------------ navegação */
 const IC = {
   les: '<path d="M9 6h6v3a3 3 0 0 1 2 3v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a3 3 0 0 1 2-3z"/><path d="M10 6V3h4v3M14 4h4l2 3"/>',
+  hid: '<path d="M8 21h8M9 21v-8h6v8M7 13h10M9 13V9a3 3 0 0 1 6 0v4M12 6V3M5 16h4M15 16h4"/>',
   painel: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   remessas: '<path d="M2 7h12v10H2zM14 10h4l4 4v3h-8"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>',
   admin: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
 };
-const TITULOS = {les: 'Extintores', painel: 'Painel', remessas: 'Remessas', admin: 'Administração'};
+const TITULOS = {les: 'Extintores', hid: 'Hidrantes', painel: 'Painel', remessas: 'Remessas', admin: 'Administração'};
 function rail() {
   const pend = lesAtivos().filter(l => status(l.numero) !== 'ok').length;
-  const it = [['les', 'Extintores', pend], ['painel', 'Painel'], ['remessas', 'Remessas']];
+  const pendH = S.hid.size ? hidsAtivos().filter(h => hidStatus(h) === 'pe').length : 0;
+  const it = [['les', 'Extintores', pend], ['hid', 'Hidrantes', pendH], ['painel', 'Painel'], ['remessas', 'Remessas']];
   if (podeUsuarios()) it.push(['admin', 'Admin']);
   $('rail').innerHTML = '<div class="brand">Fire Safety <b>2.0</b></div>' +
     it.map(([k, t, c]) => `<button class="nav${S.view === k ? ' on' : ''}" data-nav="${k}" type="button"${S.view === k ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>${t}${c ? `<span class="ct">${c}</span>` : ''}</button>`).join('') +
@@ -397,9 +408,11 @@ function render() {
   rail(); pillSync();
   $('vTitle').textContent = TITULOS[S.view];
   $('topExtra').innerHTML = S.view === 'les' ? '<button class="ghost" type="button" data-act="novoLe">Novo LE</button>'
-    : S.view === 'remessas' ? '<button class="ghost" type="button" data-act="novaRemessa">Nova remessa</button>' : '';
+    : S.view === 'remessas' ? '<button class="ghost" type="button" data-act="novaRemessa">Nova remessa</button>'
+    : S.view === 'hid' && S.hid.size ? '<button class="ghost" type="button" data-act="novoHid">Novo hidrante</button>' : '';
   const v = $('view');
   if (S.view === 'remessas') { v.innerHTML = vRemessas(); return; }
+  if (S.view === 'hid') { v.innerHTML = vHid(); return; }
   if (!S.les.size && S.view !== 'admin') {
     v.innerHTML = `<div class="empty">${S.sincronizando ? 'Baixando a base de LEs pela primeira vez…' : S.online ? 'Nenhum LE carregado ainda.' : 'Sem sinal. A base de LEs será baixada quando a conexão voltar.'}</div>`;
     return;
@@ -506,12 +519,12 @@ function detalhe(v) {
   $('det').innerHTML = h;
   $('salvarInsp').disabled = false;
 }
-async function reduzirFoto(file) {
+async function reduzirFoto(file, max = 1280, qual = 0.7) {
   const img = await createImageBitmap(file);
-  const max = 1280, k = Math.min(1, max / Math.max(img.width, img.height));
+  const k = Math.min(1, max / Math.max(img.width, img.height));
   const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.7);
+  return c.toDataURL('image/jpeg', qual);
 }
 async function salvarInspecao(n, btn) {
   if (!S.sel) return;
@@ -633,13 +646,13 @@ async function historico(n) {
 
 /* ------------------------------------------------------------------ fila (detalhes) */
 function abrirFila() {
-  const nomes = {insp: 'Inspeção', foto: 'Foto', le: 'Edição de LE'};
+  const nomes = {insp: 'Inspeção', foto: 'Foto', le: 'Edição de LE', recolh: 'Recolhimento de mangueiras', irreg: 'Irregularidade', irreg_ok: 'Irregularidade resolvida', hid: 'Edição de hidrante'};
   const L = S.fila;
   sheet(cab('Sincronização', S.online ? 'Online' : 'Sem sinal') +
     `<p>${L.length ? `${L.length} registro${L.length > 1 ? 's' : ''} aguardando envio.` : 'Tudo enviado ao banco.'}</p>` +
     `<p class="note">Última atualização da base: ${S.ultimaSync ? fDataHora(S.ultimaSync) : 'ainda não'} · versão ${VERSAO}</p>` +
     (S.ultimoErro ? `<div class="warnbox">Último erro do servidor: ${esc(S.ultimoErro)}</div>` : '') +
-    (L.length ? `<ul class="tl">${L.map(f => `<li><b>${nomes[f.tipo] || f.tipo}</b>${f.dados.le ? ' · LE ' + f.dados.le : f.dados.numero ? ' · LE ' + f.dados.numero : ''}${f.erro ? `<br><span style="color:var(--red)">${esc(f.erro === 'SESSAO_INVALIDA' ? 'Aguardando ' + f.email + ' entrar de novo neste tablet' : msgErro(f.erro))}</span>` : ''}<small>${fDataHora(f.criado)} · ${esc(f.email)}</small>${f.erro && isAdmin() ? `<button class="link" type="button" data-act="descartar" data-chave="${f.chave}">Descartar este registro</button>` : ''}</li>`).join('')}</ul>` : '') +
+    (L.length ? `<ul class="tl">${L.map(f => `<li><b>${nomes[f.tipo] || f.tipo}</b>${f.dados.le ? ' · LE ' + f.dados.le : f.dados.numero ? ' · LE ' + f.dados.numero : (f.dados.hidrante || f.dados.codigo) ? ' · ' + esc(f.dados.hidrante || f.dados.codigo) : ''}${f.erro ? `<br><span style="color:var(--red)">${esc(f.erro === 'SESSAO_INVALIDA' ? 'Aguardando ' + f.email + ' entrar de novo neste tablet' : msgErro(f.erro))}</span>` : ''}<small>${fDataHora(f.criado)} · ${esc(f.email)}</small>${f.erro && isAdmin() ? `<button class="link" type="button" data-act="descartar" data-chave="${f.chave}">Descartar este registro</button>` : ''}</li>`).join('')}</ul>` : '') +
     `<button class="pri" type="button" data-act="syncAgora"${S.sincronizando ? ' disabled' : ''}>Sincronizar agora</button>`);
 }
 
@@ -699,6 +712,373 @@ function vPainel() {
     `<div class="card"><h3>Áreas com mais pendentes</h3>${hb(aE, Math.max(1, ...aE.map(e => e[1])))}</div>` +
     `<div class="card"><h3>Maior reincidência (12 meses)</h3>${reinc.length ? reinc.map(([le, t, c]) => { const it = Object.entries(c).sort((a, b) => b[1] - a[1]); const tx = it.slice(0, 2).map(([k, v]) => `${esc(k)} ${v}x`).join(' · ') + (it.length > 2 ? ` · +${it.length - 2}` : ''); return `<button type="button" class="rc" data-le="${le}" title="${esc(it.map(([k, v]) => k + ' ' + v + 'x').join(' · '))}"><span class="le">${le}</span><span class="sub">${tx}</span><b>${t}</b></button>`; }).join('') + '<p class="note">Total de ocorrências por LE. Toque para abrir a ficha.</p>' : '<p class="note">Será calculada na próxima sincronização.</p>'}</div>` +
     `</div>`;
+}
+
+/* ------------------------------------------------------------------ hidrantes e mangueiras */
+// Ciclo do teste hidrostático: começa no 1º recolhimento; uma data mais de 300 dias depois abre ciclo novo (regra também no banco).
+// Falta de mangueira exige justificativa e entra como não conformidade no resumo das 23h.
+const TIPO_HID = {HI: 'Hidrante interno', HE: 'Hidrante externo'};
+const TIPOS_FILA_HID = ['recolh', 'irreg', 'irreg_ok', 'hid'];
+// "HE-004", "he 4" e "HE4" encontram o mesmo hidrante (números completados com zeros à esquerda)
+const normCod = s => String(s || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9]/g, '').replace(/\d+/g, n => n.padStart(3, '0'));
+const ordCod = (a, b) => a.codigo.localeCompare(b.codigo, 'pt-BR', {numeric: true});
+const hidsAtivos = () => [...S.hid.values()].filter(h => h.ativo !== false);
+const fCoord = v => Number(v).toFixed(6);
+const vencCiclo = c => { if (!c) return null; const [y, m, d] = String(c).split('-'); return (+y + 1) + '-' + m + '-' + d; };
+const diasEntre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+function salvarHid() {
+  kv.set('hid', {ok: S.hidOk, ciclo: S.hidCiclo, tipos: S.hidTipos, hidrantes: [...S.hid.values()], recolh: [...S.recolh.values()], irreg: [...S.irreg.values()]}).catch(() => {});
+}
+function hidIndice() {
+  if (S.hidx) return S.hidx;
+  const por = new Map();
+  const g = c => { let e = por.get(c); if (!e) { e = {rec: 0, rep: 0, visitas: [], irreg: []}; por.set(c, e); } return e; };
+  for (const x of S.recolh.values()) {
+    if (S.hidCiclo && x.ciclo && x.ciclo !== S.hidCiclo) continue;
+    const e = g(x.hidrante); e.rec += (x.rec_15 || 0) + (x.rec_25 || 0); e.rep += (x.rep_15 || 0) + (x.rep_25 || 0); e.visitas.push(x);
+  }
+  for (const i of S.irreg.values()) if (!i.resolvida) g(i.hidrante).irreg.push(i);
+  const desc = (a, b) => (a.feito_em < b.feito_em ? 1 : -1);
+  for (const e of por.values()) { e.visitas.sort(desc); e.irreg.sort(desc); }
+  S.hidx = por;
+  return por;
+}
+const invalidarHid = () => { S.hidx = null; };
+const VAZIO_HID = {rec: 0, rep: 0, visitas: [], irreg: []};
+const hidE = c => hidIndice().get(c) || VAZIO_HID;
+// ok = recolhido neste ciclo; pe = pendente; na = sem mangueiras previstas
+const hidStatus = h => (hidE(h.codigo).visitas.length ? 'ok' : h.mangueiras > 0 ? 'pe' : 'na');
+const faltaHid = h => { const e = hidE(h.codigo); return e.visitas.length ? Math.max(h.mangueiras - e.rec, 0) : 0; };
+const HST = {ok: 'Recolhido', pe: 'Pendente', na: 'Sem mangueiras'};
+const hStH = s => `<span class="st ${s === 'ok' ? 'ok' : 'pe'}" title="${HST[s]}"><i>${s === 'ok' ? CK : ''}</i><span class="tx">${HST[s]}</span></span>`;
+const HID_SIT = [
+  ['', 'Todos', () => true],
+  ['pe', 'Pendentes', h => hidStatus(h) === 'pe'],
+  ['ok', 'Recolhidos', h => hidStatus(h) === 'ok'],
+  ['irr', 'Com irregularidade', h => hidE(h.codigo).irreg.length > 0],
+  ['cad', 'Sem GPS ou foto', h => h.lat == null || !h.tem_foto],
+];
+const areasHid = () => [...new Set(hidsAtivos().map(h => h.area).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+const gruposHid = () => [...new Set(hidsAtivos().map(h => h.grupo).filter(Boolean))].sort();
+function filtrarHid(opts) {
+  const o = Object.assign({q: S.hq, area: S.harea, grupo: S.hgrupo, st: S.hst}, opts);
+  const nq = normCod(o.q), tq = (o.q || '').trim().toUpperCase();
+  const f = (HID_SIT.find(x => x[0] === o.st) || HID_SIT[0])[2];
+  return hidsAtivos().filter(h => (!nq || normCod(h.codigo).includes(nq) || (tq.length >= 3 && ((h.area || '') + ' ' + (h.localizacao || '')).toUpperCase().includes(tq))) &&
+    (!o.area || h.area === o.area) && (!o.grupo || (o.grupo === 'Sem grupo' ? !h.grupo : h.grupo === o.grupo)) && f(h));
+}
+const naFilaHid = c => S.fila.some(f => TIPOS_FILA_HID.includes(f.tipo) && (f.dados.hidrante || f.dados.codigo) === c);
+function linhaHid(h) {
+  const e = hidE(h.codigo), s = hidStatus(h), falta = faltaHid(h);
+  let sub = esc(h.localizacao || 'Localização não informada') + ' · ' + h.mangueiras + ' mangueira' + (h.mangueiras === 1 ? '' : 's');
+  if (falta) sub = `<span class="red">Faltam ${falta}</span> · ` + sub;
+  if (S.hst === 'irr' && e.irreg.length) sub = `<span class="red">${esc(e.irreg[0].tipos.join(', '))}</span> · ` + sub;
+  if (S.hst === 'cad') sub = `<span class="red">${[h.lat == null ? 'Sem GPS' : '', !h.tem_foto ? (h.lat == null ? 'sem foto' : 'Sem foto') : ''].filter(Boolean).join(' e ')}</span> · ` + sub;
+  return `<button type="button" class="row hrow" data-hid="${esc(h.codigo)}"><span class="le">${esc(h.codigo)}</span><span><span class="t1">${esc(h.area || 'Área não informada')}${h.grupo ? ' · ' + esc(h.grupo) : ''}</span><span class="sub">${sub}</span></span>` +
+    `<span class="r">${hStH(s)}${e.irreg.length ? '<span class="q red">irregular</span>' : ''}${naFilaHid(h.codigo) ? '<span class="q">na fila</span>' : ''}</span></button>`;
+}
+function vHid() {
+  if (!S.hid.size) {
+    return `<div class="empty">${S.hidSemBanco ? 'O banco ainda não tem os hidrantes. Falta rodar a atualização no Supabase (schema.sql e 08_hidrantes.sql).'
+      : S.sincronizando ? 'Baixando o cadastro de hidrantes…' : S.online ? 'Os hidrantes aparecem na próxima sincronização.' : 'Sem sinal. O cadastro de hidrantes será baixado quando a conexão voltar.'}</div>`;
+  }
+  const L = filtrarHid().sort(ordCod);
+  const nSit = HID_SIT.map(([k]) => filtrarHid({st: k}).length);
+  const gs = gruposHid(); if (hidsAtivos().some(h => !h.grupo)) gs.push('Sem grupo');
+  const nGr = gs.map(g => filtrarHid({grupo: g}).length);
+  const comM = hidsAtivos().filter(h => h.mangueiras > 0), feitos = comM.filter(h => hidStatus(h) === 'ok').length;
+  let h = `<div class="bar"><input class="in" id="hq" autocapitalize="characters" autocomplete="off" placeholder="Código ou local" value="${esc(S.hq)}" aria-label="Buscar hidrante pelo código ou local">` +
+    `<select class="in" id="hArea" aria-label="Área"><option value="">Todas as áreas</option>${areasHid().map(a => `<option${S.harea === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
+  h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${HID_SIT.map(([k, t], i) => `<button type="button" data-hst="${k}" class="${S.hst === k ? 'on' : ''}"${S.hst === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nSit[i]}</span></button>`).join('')}</div>` +
+    `<div class="seg" role="group" aria-label="Grupo"><button type="button" data-hgrp="" class="${!S.hgrupo ? 'on' : ''}">Todos os grupos</button>${gs.map((g, i) => `<button type="button" data-hgrp="${esc(g)}" class="${S.hgrupo === g ? 'on' : ''}">${esc(g)}<span class="n">${nGr[i]}</span></button>`).join('')}</div></div>`;
+  h += `<p class="count">${L.length} hidrante${L.length === 1 ? '' : 's'} · ciclo do teste hidrostático ${S.hidCiclo ? fDia(S.hidCiclo) + ' a ' + fDia(vencCiclo(S.hidCiclo)) : 'ainda não iniciado'} · ${feitos} de ${comM.length} recolhidos</p>`;
+  if (S.hst === 'pe' && !S.harea) {
+    const by = {}; L.forEach(x => { const a = x.area || 'Área não informada'; by[a] = (by[a] || 0) + 1; });
+    const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    if (top.length > 1) h += `<div class="chips atalho" style="margin-bottom:16px" aria-label="Atalho por área">${top.map(([a, n]) => `<button type="button" class="chip" data-hparea="${esc(a)}">${esc(a)} · ${n}</button>`).join('')}</div>`;
+  }
+  if (!L.length) h += `<div class="empty">Nenhum hidrante com estes filtros.</div>`;
+  h += `<div class="list">${L.slice(0, S.limite).map(linhaHid).join('')}</div>`;
+  if (L.length > S.limite) h += `<button class="ghost more" type="button" data-act="mais">Mostrar mais ${Math.min(PAGINA, L.length - S.limite)}</button>`;
+  return h;
+}
+
+/* Ficha do hidrante */
+const qtdM = n => n + ' mangueira' + (n === 1 ? '' : 's');
+function textoVisita(x) {
+  const r = [];
+  if (x.rec_25) r.push(x.rec_25 + ' de 2½"'); if (x.rec_15) r.push(x.rec_15 + ' de 1½"');
+  const p = [];
+  if (x.rep_25) p.push(x.rep_25 + ' de 2½"'); if (x.rep_15) p.push(x.rep_15 + ' de 1½"');
+  return (r.length ? 'Recolhidas: ' + r.join(' e ') : 'Nenhuma recolhida') + (p.length ? ' · Repostas: ' + p.join(' e ') : '');
+}
+function abrirHid(c) {
+  const h = S.hid.get(c); if (!h) return;
+  const e = hidE(c), s = hidStatus(h), falta = faltaHid(h);
+  const sit = s === 'ok' ? `${e.rec} de ${qtdM(h.mangueiras)} recolhida${e.rec === 1 ? '' : 's'} neste ciclo${falta ? ` · <span class="red">faltam ${falta}</span>` : ''}`
+    : s === 'pe' ? 'Ainda sem recolhimento neste ciclo' : 'Sem mangueiras previstas no cadastro';
+  const gps = h.lat != null ? `${fCoord(h.lat)}, ${fCoord(h.lng)}${h.precisao_m ? ' · ±' + h.precisao_m + ' m' : ''}<br><a class="link" href="https://www.google.com/maps?q=${encodeURIComponent(h.lat + ',' + h.lng)}" target="_blank" rel="noopener">Abrir no mapa</a>`
+    : '<span class="red">Não registrado</span>';
+  sheet(cab(TIPO_HID[h.tipo] || 'Hidrante', h.codigo) +
+    (h.tem_foto ? `<div class="hfoto" id="hFoto"><p class="note">Carregando foto…</p></div>` : '') +
+    `<dl class="kv"><dt>Área</dt><dd>${esc(h.area || 'Não informada')}${h.grupo ? ' · ' + esc(h.grupo) : ''}</dd>` +
+    `<dt>Localização</dt><dd>${esc(h.localizacao || 'Não informada')}</dd>` +
+    `<dt>Mangueiras</dt><dd>${qtdM(h.mangueiras)} no cadastro</dd>` +
+    `<dt>GPS</dt><dd>${gps}</dd>` +
+    (h.tem_foto ? '' : `<dt>Foto</dt><dd><span class="red">Não registrada</span></dd>`) +
+    (h.obs ? `<dt>Observação</dt><dd>${esc(h.obs)}</dd>` : '') +
+    `<dt>Situação</dt><dd>${hStH(s)}<br><span class="note">${sit}</span></dd></dl>` +
+    `<button class="pri" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar recolhimento</button>` +
+    `<div class="acts" style="margin-top:10px"><button class="sec" type="button" data-act="irregHid" data-cod="${esc(c)}">Notificar irregularidade</button><button class="sec" type="button" data-act="editarHid" data-cod="${esc(c)}">Editar cadastro</button></div>` +
+    (e.irreg.length ? `<h3 class="sh3">Irregularidades abertas</h3><ul class="tl">${e.irreg.map(i => `<li><b class="red">${esc(i.tipos.join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}` +
+      `<small>${fDataHora(i.feito_em)} · ${esc(i.inspetor)}${i.pendente ? ' · na fila' : ''}</small><span id="fi_${esc(i.id)}"></span>` +
+      `<span class="acts" style="margin:6px 0 0">${i.tem_foto && !i.pendente ? `<button class="tog" type="button" data-act="fotoIrr" data-id="${esc(i.id)}">Ver foto</button>` : ''}<button class="tog" type="button" data-act="resolverIrr" data-id="${esc(i.id)}">Marcar como resolvida</button></span></li>`).join('')}</ul>` : '') +
+    (e.visitas.length ? `<h3 class="sh3">Recolhimentos neste ciclo</h3><ul class="tl">${e.visitas.map(x => `<li><b>${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.obs ? '<br>' + esc(x.obs) : ''}<small>${fDataHora(x.feito_em)} · ${esc(x.inspetor)}${x.pendente ? ' · na fila' : ''}</small></li>`).join('')}</ul>` : '') +
+    '');
+  if (h.tem_foto) carregarFotoHid(h);
+}
+async function carregarFotoHid(h) {
+  const box = () => { const b = $('hFoto'); return b && sheetAberto() ? b : null; };
+  const chave = 'fh:' + h.codigo;
+  let c = await kv.get(chave).catch(() => null);
+  if (!c || (h.foto_em && c.em !== h.foto_em)) {
+    if (navigator.onLine) {
+      try { const f = await rpc('foto_hidrante', {p_token: S.token, p_codigo: h.codigo}); if (f) { c = {em: h.foto_em, foto: f}; kv.set(chave, c).catch(() => {}); } } catch (_) {}
+    }
+  }
+  const b = box(); if (!b) return;
+  b.innerHTML = c && c.foto && /^data:image\/jpeg;base64,/.test(c.foto) ? `<img src="${c.foto}" alt="Foto do hidrante ${esc(h.codigo)}">` : `<p class="note">${navigator.onLine ? 'Foto indisponível.' : 'Sem sinal. A foto aparece quando a conexão voltar.'}</p>`;
+}
+async function fotoIrr(id, btn) {
+  const alvo = $('fi_' + id); if (!alvo) return;
+  if (!navigator.onLine) { toast('Ver a foto precisa de sinal.'); return; }
+  ocupado(btn, true, 'Carregando…');
+  try {
+    const f = await rpc('foto_irregularidade', {p_token: S.token, p_id: id});
+    if (f && /^data:image\/jpeg;base64,/.test(f)) { alvo.innerHTML = `<span class="hfoto" style="display:block;margin-top:8px"><img src="${f}" alt="Foto da irregularidade"></span>`; btn.remove(); }
+    else { ocupado(btn, false); toast('Foto indisponível.'); }
+  } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); }
+}
+async function resolverIrr(id, btn) {
+  const i = S.irreg.get(id); if (!i) return;
+  if (S.confResolver !== id) { S.confResolver = id; btn.textContent = 'Toque de novo para confirmar'; btn.classList.add('on'); return; }
+  S.confResolver = null;
+  S.irreg.delete(id); invalidarHid(); salvarHid();
+  await enfileirar('irreg_ok', {id, hidrante: i.hidrante, feito_em: new Date().toISOString()});
+  fecharSheet(); render(); abrirHid(i.hidrante);
+  toast('Irregularidade marcada como resolvida. ' + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'));
+  sincronizar();
+}
+
+/* Recolhimento de mangueiras */
+const CAMPOS_RECOLH = [['rec_25', 'Recolhidas 2½"'], ['rec_15', 'Recolhidas 1½"'], ['rep_25', 'Repostas 2½"'], ['rep_15', 'Repostas 1½"']];
+function recolherHid(c) {
+  const h = S.hid.get(c); if (!h) return;
+  const e = hidE(c);
+  S.rc = {cod: c, q: {rec_15: 0, rec_25: 0, rep_15: 0, rep_25: 0}, antes: e.rec};
+  sheet(cab('Recolhimento para teste hidrostático', h.codigo) +
+    `<p class="note" style="margin-top:-6px">${qtdM(h.mangueiras)} no cadastro${e.rec ? ` · ${e.rec} já recolhida${e.rec === 1 ? '' : 's'} neste ciclo` : ''}. Informe o que foi retirado e o que foi reposto agora.</p>` +
+    `<div class="qlist">${CAMPOS_RECOLH.map(([k, t]) => `<div class="qi"><div><b>${t}</b></div><div class="stp"><button type="button" data-act="rcMenos" data-rk="${k}" aria-label="Diminuir ${t}">−</button><input class="in" data-rq="${k}" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="0" aria-label="${t}"><button type="button" data-act="rcMais" data-rk="${k}" aria-label="Aumentar ${t}">+</button></div></div>`).join('')}</div>` +
+    `<div class="totbar" id="rcTot" aria-live="polite" style="margin-top:14px"></div>` +
+    `<div id="rcFalta" class="hide"><div class="warnbox" id="rcFaltaTx"></div><div class="fld"><label for="rcJust">Justificativa da falta (obrigatória)</label><textarea class="in" id="rcJust" rows="2" maxlength="500"></textarea></div></div>` +
+    `<div class="fld"><label for="rcObs">Observação (opcional)</label><textarea class="in" id="rcObs" rows="2" maxlength="500"></textarea></div>` +
+    `<button class="pri" type="button" data-act="salvarRecolh">Salvar recolhimento</button>` +
+    `<p class="note">Data e hora gravadas no aparelho no momento do registro. Responsável: ${esc(S.user.nome)}.</p>`);
+  rcAtualizar();
+}
+function rcQtd(k, v) {
+  const r = S.rc; if (!r) return;
+  r.q[k] = Math.max(0, Math.min(50, parseInt(v, 10) || 0));
+  const inp = document.querySelector(`[data-rq="${k}"]`);
+  if (inp && inp.value !== (r.q[k] ? String(r.q[k]) : '')) inp.value = r.q[k] || '';
+  rcAtualizar();
+}
+function rcFalta() {
+  const r = S.rc, h = S.hid.get(r.cod);
+  return Math.max(h.mangueiras - r.antes - r.q.rec_15 - r.q.rec_25, 0);
+}
+function rcAtualizar() {
+  const r = S.rc; if (!r || !$('rcTot')) return;
+  const h = S.hid.get(r.cod), rec = r.q.rec_15 + r.q.rec_25, rep = r.q.rep_15 + r.q.rep_25, falta = rcFalta();
+  const total = r.antes + rec;
+  $('rcTot').innerHTML = `<b>${rec}</b> recolhida${rec === 1 ? '' : 's'}<span>·</span><b>${rep}</b> reposta${rep === 1 ? '' : 's'}<span>·</span>${total} de ${h.mangueiras} no ciclo`;
+  $('rcFalta').classList.toggle('hide', !falta);
+  if (falta) $('rcFaltaTx').textContent = `Faltam ${qtdM(falta)} para completar o hidrante. A falta entra como não conformidade no resumo das 23h.`;
+  else if (total > h.mangueiras) { $('rcFalta').classList.remove('hide'); $('rcFaltaTx').textContent = `Mais mangueiras do que o cadastro (${h.mangueiras}). Confira a quantidade ou corrija o cadastro.`; }
+  const j = $('rcJust'); if (j) j.closest('.fld').classList.toggle('hide', !falta);
+}
+async function salvarRecolh(btn) {
+  const r = S.rc; if (!r) return;
+  const h = S.hid.get(r.cod), falta = rcFalta();
+  const just = ($('rcJust').value || '').trim(), obs = ($('rcObs').value || '').trim();
+  if (falta && !just) { toast('Faltam ' + qtdM(falta) + '. Escreva a justificativa.'); $('rcJust').focus(); return; }
+  ocupado(btn, true, 'Salvando…');
+  const agora = new Date().toISOString();
+  // virada de ciclo feita no aparelho também, para a lista já mostrar o ciclo novo
+  if (!S.hidCiclo || diasEntre(S.hidCiclo, hojeIso()) > 300) { S.hidCiclo = hojeIso(); }
+  const x = Object.assign({id: uuid(), hidrante: h.codigo, ciclo: S.hidCiclo}, r.q, {esperado: h.mangueiras, faltantes: falta, justificativa: falta ? just : null, obs: obs || null, inspetor: S.user.email, feito_em: agora, pendente: true});
+  try {
+    await enfileirar('recolh', {id: x.id, hidrante: x.hidrante, rec_15: x.rec_15, rec_25: x.rec_25, rep_15: x.rep_15, rep_25: x.rep_25, justificativa: x.justificativa, obs: x.obs, feito_em: agora});
+  } catch (e) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + e.message); return; }
+  S.recolh.set(x.id, x); invalidarHid(); salvarHid(); S.rc = null;
+  fecharSheet(); render();
+  toast((falta ? 'Recolhimento salvo com falta de ' + falta + '. ' : 'Recolhimento salvo. ') + (S.online ? 'Enviando…' : 'Será enviado quando o sinal voltar.'));
+  sincronizar();
+}
+
+/* Irregularidade (e-mail aos líderes em até 5 minutos) */
+function irregHid(c) {
+  const h = S.hid.get(c); if (!h) return;
+  S.foto = null;
+  sheet(cab('Notificar irregularidade', h.codigo) +
+    `<p class="note" style="margin-top:-6px">${esc(h.area || '')}${h.localizacao ? ' · ' + esc(h.localizacao) : ''}</p>` +
+    `<span class="lb">O que está irregular (pode marcar mais de um)</span><div class="checks" id="irTipos">${(S.hidTipos.length ? S.hidTipos : ['Outro (ver comentário)']).map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>` +
+    `<div class="fld"><label for="irCom">Comentário</label><textarea class="in" id="irCom" rows="3" maxlength="1000"></textarea></div>` +
+    `<span class="lb">Foto (opcional, vai no e-mail)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>` +
+    `<button class="pri" type="button" data-act="salvarIrreg" data-cod="${esc(c)}">Notificar</button>` +
+    `<p class="note">O e-mail sai para os líderes em até 5 minutos depois que o registro chegar ao banco. Responsável: ${esc(S.user.nome)}.</p>`);
+}
+async function salvarIrreg(c, btn) {
+  const tipos = [...document.querySelectorAll('#irTipos input:checked')].map(i => i.value);
+  if (!tipos.length) { toast('Marque o que está irregular.'); return; }
+  const com = ($('irCom').value || '').trim();
+  ocupado(btn, true, 'Salvando…');
+  const agora = new Date().toISOString(), id = uuid();
+  const dados = {id, hidrante: c, tipos, comentario: com || null, feito_em: agora};
+  if (S.foto) dados.foto = S.foto;
+  try { await enfileirar('irreg', dados); }
+  catch (e) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + e.message); return; }
+  S.irreg.set(id, {id, hidrante: c, tipos, comentario: dados.comentario, tem_foto: !!S.foto, resolvida: false, inspetor: S.user.email, feito_em: agora, origem: 'app', pendente: true});
+  S.foto = null; invalidarHid(); salvarHid();
+  fecharSheet(); render();
+  toast('Irregularidade registrada. ' + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'));
+  sincronizar();
+}
+
+/* Cadastro do hidrante: dados, GPS e foto */
+function formHid(h, novo) {
+  const g = S.hf.gps;
+  return (novo ? `<div class="fld"><label for="hCod">Código</label><input class="in" id="hCod" autocapitalize="characters" autocomplete="off" placeholder="Ex.: HI-174" maxlength="40"></div>` : '') +
+    `<div class="grid2"><div class="fld"><label for="hTipo">Tipo</label><select class="in" id="hTipo">${[['HI', 'Interno (HI)'], ['HE', 'Externo (HE)']].map(([v, t]) => `<option value="${v}"${h.tipo === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>` +
+    `<div class="fld"><label for="hGrupo">Grupo</label><select class="in" id="hGrupo"><option value="">Sem grupo</option>${['G1', 'G2', 'G3', 'G4'].map(x => `<option${h.grupo === x ? ' selected' : ''}>${x}</option>`).join('')}</select></div></div>` +
+    `<div class="fld"><label for="hArea2">Área</label><input class="in" id="hArea2" list="dlHAreas" value="${esc(h.area || '')}"><datalist id="dlHAreas">${areasHid().map(a => `<option value="${esc(a)}">`).join('')}</datalist></div>` +
+    `<div class="fld"><label for="hLoc">Localização</label><input class="in" id="hLoc" value="${esc(h.localizacao || '')}"></div>` +
+    `<div class="grid2"><div class="fld"><label for="hMang">Mangueiras previstas</label><input class="in" id="hMang" inputmode="numeric" pattern="[0-9]*" maxlength="2" value="${h.mangueiras ?? ''}"></div></div>` +
+    `<span class="lb">Localização GPS</span><div class="gps"><span id="hGps">${g ? `${fCoord(g.lat)}, ${fCoord(g.lng)} · ±${g.precisao_m} m` : h.lat != null ? `${fCoord(h.lat)}, ${fCoord(h.lng)}${h.precisao_m ? ' · ±' + h.precisao_m + ' m' : ''}` : 'Não registrada'}</span>` +
+    `<button class="sec" type="button" data-act="capturarGps">${h.lat != null || g ? 'Capturar de novo' : 'Capturar localização'}</button></div>` +
+    `<p class="note" style="margin:-8px 0 14px">Faça a captura em frente ao hidrante, com o GPS do aparelho ligado.</p>` +
+    `<span class="lb">Foto do hidrante</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">${h.tem_foto ? 'Trocar foto' : 'Tirar ou escolher foto'}<input id="hFotoCad" type="file" accept="image/*" capture="environment" class="hide"></label><span id="hFotoPrev">${S.hf.foto ? `<img src="${S.hf.foto}" alt="Foto nova">` : ''}</span></div>` +
+    `<div class="fld"><label for="hObs">Observação (opcional)</label><textarea class="in" id="hObs" rows="2" maxlength="300">${esc(h.obs || '')}</textarea></div>` +
+    (!novo && podeUsuarios() ? `<label class="ck" style="margin-bottom:16px"><input type="checkbox" id="hAtivo"${h.ativo !== false ? ' checked' : ''}>Hidrante ativo (desmarque se o hidrante deixou de existir)</label>` : '');
+}
+function lerFormHid() {
+  const m = $('hMang').value.trim();
+  if (!/^\d{1,2}$/.test(m) || +m > 20) { toast('Mangueiras previstas: informe um número de 0 a 20.'); return null; }
+  return {tipo: $('hTipo').value, grupo: $('hGrupo').value || '', area: $('hArea2').value.trim().replace(/\s+/g, ' ').toUpperCase(), localizacao: $('hLoc').value.trim().replace(/\s+/g, ' '), mangueiras: +m, obs: $('hObs').value.trim()};
+}
+function editarHid(c) {
+  const h = S.hid.get(c); if (!h) return;
+  S.hf = {cod: c, gps: null, foto: null};
+  sheet(cab('Editar cadastro', h.codigo) + formHid(h, false) +
+    `<button class="pri" type="button" data-act="salvarHid">Salvar alterações</button><p class="note">O código do hidrante não muda. A alteração fica registrada com seu nome.</p>`);
+}
+function novoHid() {
+  if (!S.online) { toast('Cadastrar hidrante precisa de sinal, para não repetir o código.'); return; }
+  S.hf = {cod: null, gps: null, foto: null};
+  sheet(cab('Cadastro', 'Novo hidrante') + formHid({tipo: 'HI', mangueiras: 2}, true) + `<button class="pri" type="button" data-act="criarHid">Cadastrar hidrante</button>`);
+}
+function capturarGps(btn) {
+  if (!navigator.geolocation) { toast('Este aparelho não oferece localização.'); return; }
+  ocupado(btn, true, 'Localizando…');
+  navigator.geolocation.getCurrentPosition(p => {
+    ocupado(btn, false);
+    if (!S.hf || !$('hGps')) return;
+    const g = {lat: +p.coords.latitude.toFixed(7), lng: +p.coords.longitude.toFixed(7), precisao_m: Math.round(p.coords.accuracy)};
+    S.hf.gps = g;
+    $('hGps').textContent = `${fCoord(g.lat)}, ${fCoord(g.lng)} · ±${g.precisao_m} m`;
+    btn.textContent = 'Capturar de novo';
+    toast(g.precisao_m > 30 ? `Precisão de ${g.precisao_m} m. Se puder, vá para um lugar aberto e capture de novo.` : 'Localização capturada.', 4000);
+  }, err => {
+    ocupado(btn, false);
+    toast(err.code === 1 ? 'Localização bloqueada. Permita a localização para este app nas configurações do navegador.' : 'Não foi possível obter a localização. Tente em um lugar aberto.', 5000);
+  }, {enableHighAccuracy: true, timeout: 20000, maximumAge: 0});
+}
+async function salvarHidForm(btn) {
+  const c = S.hf && S.hf.cod, h = S.hid.get(c); if (!h) return;
+  const f = lerFormHid(); if (!f) return;
+  if (!f.area || !f.localizacao) { toast('Preencha área e localização.'); return; }
+  const mud = {};
+  for (const [k, v] of Object.entries(f)) { const atual = h[k] == null ? '' : String(h[k]); if (atual !== String(v)) mud[k] = v; }
+  if (S.hf.gps) Object.assign(mud, S.hf.gps);
+  const at = $('hAtivo') ? $('hAtivo').checked : undefined;
+  if (at !== undefined && at !== (h.ativo !== false)) {
+    if (!at && S.confDesativarHid !== c) { S.confDesativarHid = c; toast('Toque em Salvar de novo para confirmar a desativação do ' + c + '.', 4000); return; }
+    S.confDesativarHid = null; mud.ativo = at;
+  }
+  if (S.hf.foto) mud.foto = S.hf.foto;
+  if (!Object.keys(mud).length) { fecharSheet(); return; }
+  ocupado(btn, true, 'Salvando…');
+  const novo = Object.assign({}, h);
+  for (const [k, v] of Object.entries(mud)) if (k !== 'foto') novo[k] = v === '' ? null : v;
+  if (mud.foto) { novo.tem_foto = true; novo.foto_em = new Date().toISOString(); await kv.set('fh:' + c, {em: novo.foto_em, foto: mud.foto}).catch(() => {}); }
+  try { await enfileirar('hid', Object.assign({codigo: c}, mud)); }
+  catch (e) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + e.message); return; }
+  S.hid.set(c, novo); invalidarHid(); salvarHid(); S.hf = null;
+  fecharSheet(); render();
+  if (novo.ativo !== false) abrirHid(c);
+  toast((mud.ativo === false ? c + ' desativado. ' : 'Cadastro salvo. ') + (S.online ? 'Enviando…' : 'Será enviado quando o sinal voltar.'));
+  sincronizar();
+}
+async function criarHid(btn) {
+  const f = lerFormHid(); if (!f) return;
+  // padrão do cadastro: letras, hífen e 3 dígitos ("hi 7" vira "HI-007")
+  const cod = $('hCod').value.trim().replace(/\s+/g, ' ').toUpperCase().replace(/^([A-Z]{1,6})[ -]?(\d{1,3})(?=\D|$)/, (m, a, n) => a + '-' + n.padStart(3, '0'));
+  if (!/^[A-Z]{1,6}[ -]?[0-9]{1,4}/.test(cod)) { toast('Código inválido. Ex.: HI-174 ou HE-145.'); return; }
+  const igual = [...S.hid.values()].find(h => normCod(h.codigo) === normCod(cod));
+  if (igual) { toast('Já existe o hidrante ' + igual.codigo + (igual.ativo === false ? ' (desativado)' : '') + '.'); return; }
+  if (!f.area || !f.localizacao) { toast('Preencha área e localização.'); return; }
+  const p = Object.assign({codigo: cod}, f, S.hf.gps || {});
+  if (S.hf.foto) p.foto = S.hf.foto;
+  ocupado(btn, true, 'Cadastrando…');
+  try {
+    const r = await rpc('criar_hidrante', {p_token: S.token, p}, 60000);
+    if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
+    S.hid.set(r.hidrante.codigo, r.hidrante);
+    if (p.foto) await kv.set('fh:' + r.hidrante.codigo, {em: r.hidrante.foto_em, foto: p.foto}).catch(() => {});
+    invalidarHid(); salvarHid(); S.hf = null;
+    fecharSheet(); render(); abrirHid(r.hidrante.codigo);
+    toast(r.hidrante.codigo + ' cadastrado.');
+  } catch (e) {
+    ocupado(btn, false);
+    toast(e instanceof ErroRede ? 'Sem sinal. Tente de novo quando a conexão voltar.' : /Could not find the function|schema cache/i.test(e.message) ? 'O banco ainda não tem a atualização dos hidrantes.' : msgErro(e.message));
+  }
+}
+
+/* Recebe os hidrantes do servidor (completo na 1ª vez, depois só o que mudou) */
+function receberHid(r, completo) {
+  if (r.hidrantes === undefined) { S.hidSemBanco = true; return; }
+  S.hidSemBanco = false;
+  const pendRec = new Set(S.fila.filter(f => f.tipo === 'recolh').map(f => f.dados.id));
+  const pendIrr = new Set(S.fila.filter(f => f.tipo === 'irreg').map(f => f.dados.id));
+  const resolvendo = new Set(S.fila.filter(f => f.tipo === 'irreg_ok').map(f => f.dados.id));
+  if (completo) {
+    S.hid = new Map();
+    for (const [id, x] of S.recolh) if (!x.pendente) S.recolh.delete(id);
+    for (const [id, x] of S.irreg) if (!x.pendente) S.irreg.delete(id);
+  }
+  if (r.hid_ciclo && r.hid_ciclo !== S.hidCiclo) {
+    S.hidCiclo = r.hid_ciclo;
+    for (const [id, x] of S.recolh) if (x.ciclo !== S.hidCiclo && !pendRec.has(id)) S.recolh.delete(id);
+  }
+  r.hidrantes.forEach(h => S.hid.set(h.codigo, h));
+  (r.recolhimentos || []).forEach(x => S.recolh.set(x.id, pendRec.has(x.id) ? Object.assign(x, {pendente: true}) : x));
+  (r.irregularidades || []).forEach(i => {
+    if (i.resolvida || resolvendo.has(i.id)) S.irreg.delete(i.id);
+    else S.irreg.set(i.id, pendIrr.has(i.id) ? Object.assign(i, {pendente: true}) : i);
+  });
+  if (r.hid_tipos) S.hidTipos = r.hid_tipos;
+  S.hidOk = true;
+  invalidarHid(); salvarHid();
 }
 
 /* ------------------------------------------------------------------ remessa para recarga */
@@ -971,14 +1351,16 @@ function vAdmin() {
   if (isAdmin()) {
     h += listaEditavel('nc_tipos', 'Tipos de não conformidade', 'Aparecem na inspeção, na ordem desta lista.', S.ncTipos);
     h += listaEditavel('motivos', 'Motivos de aguardando inspeção', 'Usados quando não é possível inspecionar o LE.', S.motivos);
+    h += listaEditavel('hid_tipos', 'Tipos de irregularidade de hidrante', 'Aparecem ao notificar irregularidade no hidrante.', S.hidTipos);
     const ds = S.destinatarios || [];
-    h += `<section><h3>Destinatários de e-mail</h3><p>Diário: resumo das 23h. Mensal: apuração do dia 1º. Remessa: aparece para escolha na nova remessa.</p>` +
-      ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Diário'], ['mensal', 'Mensal'], ['remessa', 'Remessa']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}<button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover">×</button></div></div>`).join('') +
+    h += `<section><h3>Destinatários de e-mail</h3><p>Diário: resumo das 23h. Mensal: apuração do dia 1º. Remessa: aparece para escolha na nova remessa. Hidrante: recebe na hora as irregularidades de hidrante.</p>` +
+      ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Diário'], ['mensal', 'Mensal'], ['remessa', 'Remessa'], ['hidrante', 'Hidrante']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}<button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover">×</button></div></div>`).join('') +
       `<form class="add" data-form="dest" onsubmit="return false"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
     h += secaoPrecos();
   }
   return h + '</div>';
 }
+const listaDe = k => (k === 'nc_tipos' ? S.ncTipos : k === 'hid_tipos' ? S.hidTipos : S.motivos);
 function listaEditavel(chave, titulo, desc, itens) {
   return `<section><h3>${titulo}</h3><p>${desc}</p>` +
     itens.map((t, i) => `<div class="it"><div>${esc(t)}</div><div class="r"><button class="ib" type="button" data-act="subirItem" data-lista="${chave}" data-i="${i}" aria-label="Subir"${i ? '' : ' disabled'}>↑</button><button class="ib" type="button" data-act="delItem" data-lista="${chave}" data-i="${i}" aria-label="Remover">×</button></div></div>`).join('') +
@@ -988,7 +1370,7 @@ async function salvarLista(chave, itens) {
   try {
     const r = await rpc('salvar_lista', {p_token: S.token, p_lista: chave, p_itens: itens});
     if (!r.ok) { toast(r.erro); return false; }
-    if (chave === 'nc_tipos') S.ncTipos = itens; else if (chave === 'motivos') S.motivos = itens; else { S.destinatarios = itens; S.remEm = 0; }
+    if (chave === 'nc_tipos') S.ncTipos = itens; else if (chave === 'motivos') S.motivos = itens; else if (chave === 'hid_tipos') { S.hidTipos = itens; salvarHid(); } else { S.destinatarios = itens; S.remEm = 0; }
     await kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos});
     render(); toast('Lista salva.');
     return true;
@@ -1061,6 +1443,10 @@ document.addEventListener('click', async e => {
   if (d.grp !== undefined && t.closest('.seg')) { S.grupo = d.grp; S.limite = PAGINA; render(); return; }
   if (d.parea !== undefined) { S.area = d.parea; S.limite = PAGINA; render(); return; }
   if (d.le && !d.act) { fecharSheet(); return abrirLe(+d.le); }
+  if (d.hid && !d.act) { fecharSheet(); return abrirHid(d.hid); }
+  if (d.hst !== undefined && t.closest('.seg')) { S.hst = d.hst; S.limite = PAGINA; render(); return; }
+  if (d.hgrp !== undefined && t.closest('.seg')) { S.hgrupo = d.hgrp; S.limite = PAGINA; render(); return; }
+  if (d.hparea !== undefined) { S.harea = d.hparea; S.limite = PAGINA; render(); return; }
   if (t.classList.contains('opt')) return detalhe(d.v);
   if (t.id === 'salvarInsp') return salvarInspecao(+d.n, t);
   switch (d.act) {
@@ -1079,8 +1465,8 @@ document.addEventListener('click', async e => {
     case 'novoUsuario': return formUsuario(null);
     case 'editarUsuario': return formUsuario((S.usuarios || []).find(u => u.email === d.email));
     case 'salvarUsuario': return salvarUsuario(d.novo === '1', t);
-    case 'subirItem': { const L = (d.lista === 'nc_tipos' ? S.ncTipos : S.motivos).slice(); const i = +d.i; [L[i - 1], L[i]] = [L[i], L[i - 1]]; return salvarLista(d.lista, L); }
-    case 'delItem': { const L = (d.lista === 'nc_tipos' ? S.ncTipos : S.motivos).slice(); if (L.length <= 1) return toast('A lista precisa ter ao menos um item.'); L.splice(+d.i, 1); return salvarLista(d.lista, L); }
+    case 'subirItem': { const L = listaDe(d.lista).slice(); const i = +d.i; [L[i - 1], L[i]] = [L[i], L[i - 1]]; return salvarLista(d.lista, L); }
+    case 'delItem': { const L = listaDe(d.lista).slice(); if (L.length <= 1) return toast('A lista precisa ter ao menos um item.'); L.splice(+d.i, 1); return salvarLista(d.lista, L); }
     case 'togDest': { const L = S.destinatarios.map(x => Object.assign({}, x)); L[+d.i][d.campo] = !L[+d.i][d.campo]; return salvarLista('destinatarios', L); }
     case 'delDest': { const L = S.destinatarios.slice(); L.splice(+d.i, 1); return salvarLista('destinatarios', L); }
     case 'novaRemessa': return novaRemessa();
@@ -1093,6 +1479,19 @@ document.addEventListener('click', async e => {
     case 'cancelarRem': return cancelarRem(d.id, t);
     case 'editarPreco': return editarPreco(d.pk);
     case 'salvarPreco': return salvarPreco(d.pk, t);
+    case 'novoHid': return novoHid();
+    case 'criarHid': return criarHid(t);
+    case 'editarHid': return editarHid(d.cod);
+    case 'salvarHid': return salvarHidForm(t);
+    case 'capturarGps': return capturarGps(t);
+    case 'recolherHid': return recolherHid(d.cod);
+    case 'rcMenos': return rcQtd(d.rk, (S.rc.q[d.rk] || 0) - 1);
+    case 'rcMais': return rcQtd(d.rk, (S.rc.q[d.rk] || 0) + 1);
+    case 'salvarRecolh': return salvarRecolh(t);
+    case 'irregHid': return irregHid(d.cod);
+    case 'salvarIrreg': return salvarIrreg(d.cod, t);
+    case 'resolverIrr': return resolverIrr(d.id, t);
+    case 'fotoIrr': return fotoIrr(d.id, t);
     case 'consulta': return abrirConsulta();
     case 'voltarLogin': return S.user ? (mostrar('app'), render()) : telaLogin(S.loginEmail);
     case 'consultar': return consultar();
@@ -1108,22 +1507,29 @@ document.addEventListener('submit', async e => {
   if (k === 'emailRem') return adicionarEmailRem(inp);
   if (k === 'dest') {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return toast('E-mail inválido.');
-    const L = (S.destinatarios || []).concat([{email: v.toLowerCase(), diario: true, mensal: true, remessa: false}]);
+    const L = (S.destinatarios || []).concat([{email: v.toLowerCase(), diario: true, mensal: true, remessa: false, hidrante: false}]);
     if (await salvarLista('destinatarios', L)) inp.value = '';
     return;
   }
-  const L = (k === 'nc_tipos' ? S.ncTipos : S.motivos).concat([v]);
+  const L = listaDe(k).concat([v]);
   if (await salvarLista(k, L)) inp.value = '';
 });
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'q') { S.q = t.value; S.limite = PAGINA; const pos = t.selectionStart; render(); const n = $('q'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} }
+  if (t.id === 'hq') { S.hq = t.value; S.limite = PAGINA; const pos = t.selectionStart; render(); const n = $('hq'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} return; }
+  if (t.dataset && t.dataset.rq !== undefined) { const v = t.value.replace(/\D/g, ''); if (v !== t.value) t.value = v; return rcQtd(t.dataset.rq, v); }
   if (t.dataset && t.dataset.qk !== undefined) { const v = t.value.replace(/\D/g, ''); if (v !== t.value) t.value = v; return nrQtd(t.dataset.qk, v); }
   if (t.id === 'loginEmail') { S.loginEmail = t.value.trim().toLowerCase(); document.querySelectorAll('[data-recent]').forEach(b => b.classList.toggle('on', b.dataset.recent === S.loginEmail)); }
 });
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'fArea') { S.area = t.value; S.limite = PAGINA; render(); }
+  if (t.id === 'hArea') { S.harea = t.value; S.limite = PAGINA; render(); }
+  if (t.id === 'hFotoCad' && t.files && t.files[0] && S.hf) {
+    try { S.hf.foto = await reduzirFoto(t.files[0], 1024, 0.6); $('hFotoPrev').innerHTML = `<img src="${S.hf.foto}" alt="Foto nova do hidrante">`; }
+    catch (_) { toast('Não foi possível ler a foto.'); }
+  }
   if (t.id === 'foto' && t.files && t.files[0]) {
     try { S.foto = await reduzirFoto(t.files[0]); $('fotoPrev').innerHTML = `<img src="${S.foto}" alt="Foto anexada">`; }
     catch (_) { toast('Não foi possível ler a foto.'); }
@@ -1170,13 +1576,19 @@ async function iniciar() {
   if (!temConfig()) { await splashMin; pularSplash(); mostrar('setup'); return; }
   try {
     await DB.abrir();
-    const [les, insp, fila, listas, reinc, ultima] = await Promise.all([DB.all('les'), DB.all('insp'), DB.all('fila'), kv.get('listas'), kv.get('reinc'), kv.get('ultimaSync')]);
+    const [les, insp, fila, listas, reinc, ultima, hid] = await Promise.all([DB.all('les'), DB.all('insp'), DB.all('fila'), kv.get('listas'), kv.get('reinc'), kv.get('ultimaSync'), kv.get('hid')]);
     les.forEach(l => S.les.set(l.numero, l));
     insp.forEach(i => S.insp.set(i.id, i));
     S.fila = fila.sort((a, b) => a.criado.localeCompare(b.criado));
     if (listas) { S.ncTipos = listas.ncTipos || []; S.motivos = listas.motivos || []; }
     S.reinc = reinc || {};
     S.ultimaSync = ultima || null;
+    if (hid) {
+      S.hidOk = !!hid.ok; S.hidCiclo = hid.ciclo || null; S.hidTipos = hid.tipos || [];
+      (hid.hidrantes || []).forEach(h => S.hid.set(h.codigo, h));
+      (hid.recolh || []).forEach(x => S.recolh.set(x.id, x));
+      (hid.irreg || []).forEach(i => S.irreg.set(i.id, i));
+    }
   } catch (e) {
     toast('Este navegador bloqueou o armazenamento local. Use o Chrome atualizado.', 8000);
   }
