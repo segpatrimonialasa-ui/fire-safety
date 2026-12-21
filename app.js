@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.1.0';
+const VERSAO = '1.2.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -111,6 +111,7 @@ const S = {
   pin: '', loginEmail: '', modoPin: 'entrar', novoPin: null,
   ultimoToque: Date.now(),
   idx: null,
+  rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
 };
 
 /* Índice do mês atual: status de cada LE, recalculado quando algo muda */
@@ -259,7 +260,7 @@ async function confirmarNovoPin(pin) {
 async function sair() {
   fecharSheet();
   const email = S.user ? S.user.email : '';
-  S.user = null; S.token = null;
+  S.user = null; S.token = null; S.rem = null; S.remEm = 0;
   await telaLogin(email);
 }
 
@@ -379,12 +380,13 @@ async function sincronizar() {
 const IC = {
   les: '<path d="M9 6h6v3a3 3 0 0 1 2 3v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a3 3 0 0 1 2-3z"/><path d="M10 6V3h4v3M14 4h4l2 3"/>',
   painel: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  remessas: '<path d="M2 7h12v10H2zM14 10h4l4 4v3h-8"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>',
   admin: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
 };
-const TITULOS = {les: 'Extintores', painel: 'Painel', admin: 'Administração'};
+const TITULOS = {les: 'Extintores', painel: 'Painel', remessas: 'Remessas', admin: 'Administração'};
 function rail() {
   const pend = lesAtivos().filter(l => status(l.numero) !== 'ok').length;
-  const it = [['les', 'Extintores', pend], ['painel', 'Painel']];
+  const it = [['les', 'Extintores', pend], ['painel', 'Painel'], ['remessas', 'Remessas']];
   if (podeUsuarios()) it.push(['admin', 'Admin']);
   $('rail').innerHTML = '<div class="brand">Fire Safety <b>2.0</b></div>' +
     it.map(([k, t, c]) => `<button class="nav${S.view === k ? ' on' : ''}" data-nav="${k}" type="button"${S.view === k ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>${t}${c ? `<span class="ct">${c}</span>` : ''}</button>`).join('') +
@@ -394,8 +396,10 @@ function render() {
   if (!S.user) return;
   rail(); pillSync();
   $('vTitle').textContent = TITULOS[S.view];
-  $('topExtra').innerHTML = S.view === 'les' ? '<button class="ghost" type="button" data-act="novoLe">Novo LE</button>' : '';
+  $('topExtra').innerHTML = S.view === 'les' ? '<button class="ghost" type="button" data-act="novoLe">Novo LE</button>'
+    : S.view === 'remessas' ? '<button class="ghost" type="button" data-act="novaRemessa">Nova remessa</button>' : '';
   const v = $('view');
+  if (S.view === 'remessas') { v.innerHTML = vRemessas(); return; }
   if (!S.les.size && S.view !== 'admin') {
     v.innerHTML = `<div class="empty">${S.sincronizando ? 'Baixando a base de LEs pela primeira vez…' : S.online ? 'Nenhum LE carregado ainda.' : 'Sem sinal. A base de LEs será baixada quando a conexão voltar.'}</div>`;
     return;
@@ -697,6 +701,262 @@ function vPainel() {
     `</div>`;
 }
 
+/* ------------------------------------------------------------------ remessa para recarga */
+// Regra (no banco também): CO2, cilindro e mangueira vão sozinhos; pó químico e água podem ir juntos.
+// Peso da nota fiscal = peso vazio × quantidade, item por item.
+const CATS = [['BAIXA', 'Pó químico e água'], ['CO2', 'CO2'], ['CILINDRO', 'Cilindros'], ['MANGUEIRA', 'Mangueiras']];
+const nomeCat = c => (CATS.find(x => x[0] === c) || [c, c])[1];
+const fMoeda = v => Number(v || 0).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+const fNum = v => Number(v || 0).toLocaleString('pt-BR', {maximumFractionDigits: 2});
+const fDia = s => s ? String(s).slice(8, 10) + '/' + String(s).slice(5, 7) + '/' + String(s).slice(0, 4) : '';
+const hojeIso = () => new Date().toLocaleDateString('en-CA', {timeZone: TZ});
+const nomeItem = i => i.tipo + (i.carga ? ' ' + i.carga : '');
+const totRem = itens => itens.reduce((a, i) => { a.qtd += i.qtd; a.peso += i.qtd * (+i.peso_unit || 0); a.valor += i.qtd * (+i.valor_unit || 0); return a; }, {qtd: 0, peso: 0, valor: 0});
+const remPorId = id => S.rem && S.rem.remessas.find(r => r.id === id);
+const precosAtivos = () => (S.rem ? S.rem.precos : []).map((p, k) => Object.assign({k}, p)).filter(p => p.ativo);
+function situacaoRem(r) {
+  if (r.cancelada) return ['pe', 'Cancelada'];
+  if (r.nf_retorno) return ['ok', 'Retornou'];
+  return ['ag', 'Aguardando retorno'];
+}
+function emailRem(r) {
+  if (r.cancelada) return '';
+  if (r.status_email === 'PENDENTE') return 'Na fila de envio (sai em até 5 minutos)';
+  if (r.status_email === 'ERRO') return 'Não foi enviado';
+  if (r.status_email === 'ENVIADO') return 'Enviado' + (r.email_enviado_em ? ' em ' + fDataHora(r.email_enviado_em) : '');
+  return '';
+}
+const REM_FILTROS = [
+  ['aberto', 'Aguardando retorno', r => !r.cancelada && !r.nf_retorno],
+  ['ret', 'Retornadas', r => !r.cancelada && !!r.nf_retorno],
+  ['todas', 'Todas', () => true],
+];
+async function carregarRemessas(forcar) {
+  if (S.remCarregando || !S.token) return;
+  if (!forcar && S.rem && Date.now() - S.remEm < 60000) return;
+  if (!S.rem) S.rem = await kv.get('remessas').catch(() => null);
+  if (!navigator.onLine) { S.remErro = 'Sem sinal.'; render(); return; }
+  S.remCarregando = true;
+  try {
+    const d = await rpc('remessa_dados', {p_token: S.token});
+    S.rem = d; S.remEm = Date.now(); S.remErro = null;
+    kv.set('remessas', d).catch(() => {});
+  } catch (e) {
+    S.remErro = e instanceof ErroRede ? 'Sem sinal.' : /Could not find the function|schema cache/i.test(e.message) ? 'O banco ainda não tem a atualização das remessas (rodar o schema.sql no Supabase).' : msgErro(e.message);
+    if (/SESSAO_INVALIDA/.test(e.message) && S.user) { S.remCarregando = false; toast(ERROS.SESSAO_INVALIDA); sair(); return; }
+  } finally { S.remCarregando = false; }
+  if (S.user && (S.view === 'remessas' || S.view === 'admin')) render();
+}
+function guardarRemessa(r) {
+  const L = S.rem.remessas, i = L.findIndex(x => x.id === r.id);
+  if (i >= 0) L[i] = r; else L.unshift(r);
+  kv.set('remessas', S.rem).catch(() => {});
+}
+function vRemessas() {
+  const D = S.rem;
+  if (!D) return `<div class="empty">${S.remErro ? esc(S.remErro) + (S.remErro === 'Sem sinal.' ? ' As remessas aparecem quando a conexão voltar.' : '') : 'Carregando remessas…'}</div>`;
+  const L = D.remessas || [];
+  const f = (REM_FILTROS.find(x => x[0] === S.remFiltro) || REM_FILTROS[0])[2];
+  const vis = L.filter(f);
+  let h = `<div class="filtros"><div class="seg" role="group" aria-label="Situação da remessa">${REM_FILTROS.map(([k, t, fn]) => `<button type="button" data-rf="${k}" class="${S.remFiltro === k ? 'on' : ''}"${S.remFiltro === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${L.filter(fn).length}</span></button>`).join('')}</div></div>`;
+  h += `<p class="count">${vis.length} remessa${vis.length === 1 ? '' : 's'}${S.remErro ? ' · ' + esc(S.remErro) + ' Mostrando a última cópia salva neste aparelho.' : ''}</p>`;
+  if (!vis.length) h += '<div class="empty">Nenhuma remessa nesta situação.</div>';
+  h += `<div class="list">${vis.slice(0, S.limite).map(linhaRem).join('')}</div>`;
+  if (vis.length > S.limite) h += `<button class="ghost more" type="button" data-act="mais">Mostrar mais ${Math.min(PAGINA, vis.length - S.limite)}</button>`;
+  return h;
+}
+function linhaRem(r) {
+  const t = totRem(r.itens), [k, tx] = situacaoRem(r);
+  const resumo = r.itens.map(i => i.qtd + '× ' + nomeItem(i)).join(', ');
+  const aviso = r.cancelada ? '' : r.status_email === 'ERRO' ? '<span class="q red">e-mail não enviado</span>' : r.status_email === 'PENDENTE' ? '<span class="q">e-mail na fila</span>' : '';
+  return `<button type="button" class="row" data-rem="${esc(r.id)}"><span class="le">${r.numero}</span><span><span class="t1">${fDia(r.data)} · ${t.qtd} un · ${fNum(t.peso)} kg</span><span class="sub">${esc(resumo)}${r.nf_aperam ? ' · NF ' + esc(r.nf_aperam) : ''}</span></span><span class="r"><span class="st ${k}" title="${tx}"><i>${k === 'ok' ? CK : ''}</i><span class="tx">${tx}</span></span>${aviso}</span></button>`;
+}
+function tabelaItens(itens) {
+  const t = totRem(itens);
+  return `<div class="tbw"><table class="tb"><thead><tr><th>Item</th><th>Descrição</th><th class="n">Qtd</th><th class="n">Peso</th><th class="n">Valor</th></tr></thead><tbody>` +
+    itens.map(i => `<tr><td>${esc(i.item ?? '—')}</td><td>${esc(nomeItem(i))}</td><td class="n">${i.qtd}</td><td class="n">${fNum(i.qtd * (+i.peso_unit || 0))} kg</td><td class="n">${fMoeda(i.qtd * (+i.valor_unit || 0))}</td></tr>`).join('') +
+    `</tbody><tfoot><tr><td></td><td>Total</td><td class="n">${t.qtd}</td><td class="n">${fNum(t.peso)} kg</td><td class="n">${fMoeda(t.valor)}</td></tr></tfoot></table></div>`;
+}
+const CAMPOS_REM = [['nf_aperam', 'NF Aperam'], ['nf_retorno', 'NF de retorno'], ['lote', 'Lote'], ['certificado', 'Certificado'], ['protocolo_baixa', 'Protocolo de baixa'], ['medicao', 'Medição'], ['cc', 'Centro de custo']];
+function abrirRemessa(id) {
+  const r = remPorId(id); if (!r) return;
+  const [k, tx] = situacaoRem(r);
+  const pedidos = [...new Set(r.itens.map(i => i.pedido).filter(Boolean))];
+  const em = emailRem(r);
+  const podeCancelar = podeUsuarios();
+  const podeReenviar = !r.cancelada && r.email_para && r.email_para.length && r.status_email !== 'PENDENTE';
+  sheet(cab('Remessa para recarga', 'Nº ' + r.numero) +
+    `<dl class="kv"><dt>Data</dt><dd>${fDia(r.data)}</dd>` +
+    `<dt>Conferido por</dt><dd>${esc(r.conferido_nome || r.conferido_por || 'Não informado')}</dd>` +
+    `<dt>Situação</dt><dd><span class="st ${k}"><i>${k === 'ok' ? CK : ''}</i><span class="tx">${tx}</span></span></dd>` +
+    (em ? `<dt>E-mail</dt><dd${r.status_email === 'ERRO' ? ' class="red"' : ''}>${esc(em)}${r.email_para && r.email_para.length ? `<br><span class="note">${esc(r.email_para.join(', '))}</span>` : ''}${r.status_email === 'ERRO' && r.email_erro ? `<br><span class="note">${esc(r.email_erro)}</span>` : ''}</dd>` : '') +
+    (pedidos.length ? `<dt>Pedido</dt><dd>${esc(pedidos.join(', '))}</dd>` : '') +
+    (r.qtd_baixa || r.qtd_alta ? `<dt>Extintores</dt><dd>${r.qtd_baixa} de baixa · ${r.qtd_alta} de alta</dd>` : '') + `</dl>` +
+    tabelaItens(r.itens) +
+    `<h3 class="sh3">Acompanhamento</h3><div class="grid2">` +
+    CAMPOS_REM.map(([c, t]) => `<div class="fld"><label for="rf_${c}">${t}</label><input class="in" id="rf_${c}" maxlength="120" value="${esc(r[c] || '')}"${r.cancelada ? ' disabled' : ''}></div>`).join('') + `</div>` +
+    `<div class="fld"><label for="rf_obs">Observação</label><textarea class="in" id="rf_obs" rows="2" maxlength="500"${r.cancelada ? ' disabled' : ''}>${esc(r.obs || '')}</textarea></div>` +
+    (r.cancelada ? '' : `<button class="pri" type="button" data-act="salvarRem" data-id="${esc(r.id)}">Salvar acompanhamento</button>`) +
+    (podeReenviar || podeCancelar ? `<div class="acts" style="margin-top:12px">${podeReenviar ? `<button class="sec" type="button" data-act="reenviarRem" data-id="${esc(r.id)}">Reenviar e-mail</button>` : ''}${podeCancelar ? `<button class="sec" type="button" data-act="cancelarRem" data-id="${esc(r.id)}">${r.cancelada ? 'Desfazer cancelamento' : 'Cancelar remessa'}</button>` : ''}</div>` : '') +
+    `<p class="note">${r.atualizado_por ? 'Última alteração: ' + esc(r.atualizado_por) + ' · ' + fDataHora(r.atualizado_em) + '. ' : ''}Os códigos, pesos e valores ficam guardados como estavam no dia da remessa.</p>`);
+}
+async function atualizarRem(id, p, btn, msg) {
+  if (!navigator.onLine) { toast('Precisa de sinal para salvar a remessa.'); return; }
+  ocupado(btn, true, 'Salvando…');
+  try {
+    const r = await rpc('atualizar_remessa', {p_token: S.token, p_id: id, p});
+    if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
+    guardarRemessa(r.remessa); render(); abrirRemessa(id); toast(msg);
+  } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal. Tente de novo.' : msgErro(e.message)); }
+}
+function salvarRem(id, btn) {
+  const r = remPorId(id); if (!r) return;
+  const p = {};
+  for (const [c] of CAMPOS_REM.concat([['obs']])) {
+    const v = $('rf_' + c).value.trim();
+    if (v !== (r[c] || '')) p[c] = v;
+  }
+  if (!Object.keys(p).length) { toast('Nada foi alterado.'); return; }
+  return atualizarRem(id, p, btn, 'Acompanhamento salvo.');
+}
+function cancelarRem(id, btn) {
+  const r = remPorId(id); if (!r) return;
+  if (!r.cancelada && S.confCancelar !== id) { S.confCancelar = id; toast('Toque de novo em Cancelar remessa para confirmar.', 4000); return; }
+  S.confCancelar = null;
+  return atualizarRem(id, {cancelada: !r.cancelada}, btn, r.cancelada ? 'Cancelamento desfeito.' : 'Remessa ' + r.numero + ' cancelada.');
+}
+
+/* Nova remessa */
+async function novaRemessa() {
+  if (!navigator.onLine) { toast('Criar remessa precisa de sinal, para garantir o número na sequência.'); return; }
+  if (!S.rem) { toast('Aguarde carregar as remessas.'); return; }
+  const ultimos = (await kv.get('remEmails').catch(() => null)) || [];
+  const disp = S.rem.emails || [];
+  let sel = ultimos.filter(e => disp.includes(e));
+  if (!sel.length) sel = disp.slice();
+  const cats = [...new Set(precosAtivos().map(p => p.cat))].sort((a, b) => { const i = c => { const n = CATS.findIndex(x => x[0] === c); return n < 0 ? 99 : n; }; return i(a) - i(b); });
+  S.nr = {id: uuid(), cat: cats[0] || null, qtd: {}, emails: new Set(sel)};
+  sheet(cab('Nova remessa', 'Remessa para recarga') +
+    `<p class="note" style="margin-top:-6px">CO2, cilindros e mangueiras vão sempre em remessa separada. Pó químico e água podem ir juntos.</p>` +
+    `<div class="seg" role="radiogroup" aria-label="Tipo da remessa" id="nrCats" style="margin-bottom:16px">${cats.map(c => `<button type="button" role="radio" data-cat="${esc(c)}">${esc(nomeCat(c))}</button>`).join('')}</div>` +
+    `<div id="nrItens"></div>` +
+    `<div class="grid2"><div class="fld"><label for="nrData">Data da remessa</label><input class="in" id="nrData" type="date" value="${hojeIso()}"></div></div>` +
+    `<div class="fld"><label for="nrObs">Observação (opcional)</label><textarea class="in" id="nrObs" rows="2" maxlength="500"></textarea></div>` +
+    `<span class="lb">Enviar e-mail para</span><div class="chips" id="nrEmails"></div>` +
+    `<form class="add" data-form="emailRem" onsubmit="return false" style="margin-bottom:20px"><input class="in" type="email" autocapitalize="off" placeholder="Cadastrar outro e-mail" aria-label="Cadastrar outro e-mail para remessa"><button type="submit">Adicionar</button></form>` +
+    `<div class="totbar" id="nrTot" aria-live="polite"></div>` +
+    `<button class="pri" type="button" data-act="criarRem" id="nrCriar" disabled>Criar remessa e enviar e-mail</button>` +
+    `<p class="note">O e-mail sai pela conta da Segurança Patrimonial em até 5 minutos, com código do item, peso e valor de cada linha para a nota fiscal.</p>`);
+  nrCategoria(S.nr.cat, true);
+  nrEmails();
+}
+function nrCategoria(cat, inicio) {
+  const n = S.nr; if (!n) return;
+  if (!inicio && Object.values(n.qtd).some(q => q > 0) && cat !== n.cat) toast('Quantidades zeradas ao trocar o tipo da remessa.');
+  if (cat !== n.cat) n.qtd = {};
+  n.cat = cat;
+  document.querySelectorAll('#nrCats button').forEach(b => { const on = b.dataset.cat === cat; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+  const P = precosAtivos().filter(p => p.cat === cat);
+  $('nrItens').innerHTML = `<div class="qlist">${P.map(p => `<div class="qi"><div><b>${esc(nomeItem(p))}</b><small>Item ${esc(p.item ?? '—')} · vazio ${fNum(p.peso_vazio)} kg · ${fMoeda(p.valor)}</small><small class="ql" id="nrL${p.k}"></small></div>` +
+    `<div class="stp"><button type="button" data-act="qMenos" data-pk="${p.k}" aria-label="Diminuir ${esc(nomeItem(p))}">−</button><input class="in" data-qk="${p.k}" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="0" aria-label="Quantidade de ${esc(nomeItem(p))}" value="${n.qtd[p.k] || ''}"><button type="button" data-act="qMais" data-pk="${p.k}" aria-label="Aumentar ${esc(nomeItem(p))}">+</button></div></div>`).join('')}</div>`;
+  nrTotais();
+}
+function nrQtd(k, q) {
+  const n = S.nr; if (!n) return;
+  q = Math.max(0, Math.min(99999, parseInt(q, 10) || 0));
+  if (q) n.qtd[k] = q; else delete n.qtd[k];
+  const inp = document.querySelector(`[data-qk="${k}"]`);
+  if (inp && inp.value !== (q ? String(q) : '')) inp.value = q || '';
+  nrTotais();
+}
+function nrSelecionados() {
+  const n = S.nr; const P = S.rem.precos;
+  return Object.entries(n.qtd).filter(([, q]) => q > 0).map(([k, q]) => { const p = P[+k]; return {tipo: p.tipo, carga: p.carga, qtd: q, item: p.item, peso_unit: p.peso_vazio, valor_unit: p.valor, k: +k}; });
+}
+function nrTotais() {
+  const n = S.nr; if (!n || !$('nrTot')) return;
+  const it = nrSelecionados();
+  precosAtivos().filter(p => p.cat === n.cat).forEach(p => { const e = $('nrL' + p.k); if (!e) return; const q = n.qtd[p.k] || 0; e.textContent = q ? q + ' × = ' + fNum(q * (+p.peso_vazio || 0)) + ' kg · ' + fMoeda(q * (+p.valor || 0)) : ''; });
+  const t = totRem(it);
+  $('nrTot').innerHTML = it.length ? `<b>${t.qtd}</b> unidade${t.qtd > 1 ? 's' : ''}<span>·</span><b>${fNum(t.peso)} kg</b><span>·</span><b>${fMoeda(t.valor)}</b>` : '<span class="note">Informe a quantidade de ao menos um item.</span>';
+  $('nrCriar').disabled = !it.length || !n.emails.size;
+}
+function nrEmails() {
+  const n = S.nr; if (!n || !$('nrEmails')) return;
+  const L = S.rem.emails || [];
+  $('nrEmails').innerHTML = L.length ? L.map(e => `<button type="button" class="chip${n.emails.has(e) ? ' on' : ''}" data-act="togEmailRem" data-email="${esc(e)}" aria-pressed="${n.emails.has(e)}">${esc(e)}</button>`).join('') : '<span class="note">Nenhum e-mail cadastrado. Cadastre abaixo.</span>';
+  nrTotais();
+}
+async function adicionarEmailRem(inp) {
+  const v = inp.value.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast('E-mail inválido.'); return; }
+  try {
+    const r = await rpc('adicionar_email_remessa', {p_token: S.token, p_email: v});
+    if (!r.ok) { toast(r.erro); return; }
+    S.rem.emails = r.emails; if (S.nr) S.nr.emails.add(v);
+    inp.value = ''; nrEmails(); toast('E-mail cadastrado para as remessas.');
+  } catch (e) { toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); }
+}
+async function criarRem(btn) {
+  const n = S.nr; if (!n) return;
+  const itens = nrSelecionados();
+  if (!itens.length) { toast('Informe a quantidade de ao menos um item.'); return; }
+  if (!n.emails.size) { toast('Escolha ao menos um e-mail.'); return; }
+  const p = {id: n.id, data: $('nrData').value || hojeIso(), obs: $('nrObs').value.trim(), emails: [...n.emails], itens: itens.map(i => ({tipo: i.tipo, carga: i.carga, qtd: i.qtd}))};
+  ocupado(btn, true, 'Criando…');
+  try {
+    const r = await rpc('criar_remessa', {p_token: S.token, p});
+    if (!r.ok) { ocupado(btn, false); toast(r.erro, 5000); return; }
+    kv.set('remEmails', p.emails).catch(() => {});
+    guardarRemessa(r.remessa); S.nr = null; S.remFiltro = 'aberto';
+    fecharSheet(); render(); abrirRemessa(r.remessa.id);
+    toast('Remessa nº ' + r.remessa.numero + ' criada. O e-mail sai em até 5 minutos.', 4000);
+  } catch (e) {
+    // o mesmo identificador é reaproveitado: tentar de novo não duplica a remessa
+    ocupado(btn, false);
+    toast(e instanceof ErroRede ? 'Sem sinal. Toque de novo quando a conexão voltar; a remessa não será duplicada.' : msgErro(e.message), 5000);
+  }
+}
+
+/* Tabela de preços e códigos (Admin) */
+function secaoPrecos() {
+  if (!S.rem) return `<section><h3>Tabela da remessa</h3><p>${S.remErro ? esc(S.remErro) : 'Carregando…'}</p></section>`;
+  return `<section><h3>Tabela da remessa</h3><p>Código do item, valor e peso vazio usados na nota fiscal. Mudanças valem para as próximas remessas.</p>` +
+    S.rem.precos.map((p, k) => `<div class="it"><div>${esc(nomeItem(p))}${p.ativo ? '' : ' <span class="tag">inativo</span>'}<small>Item ${esc(p.item ?? '—')} · ${fMoeda(p.valor)} · vazio ${fNum(p.peso_vazio)} kg${p.pedido ? ' · pedido ' + esc(p.pedido) : ''}</small></div><div class="r"><button class="ib" type="button" data-act="editarPreco" data-pk="${k}" aria-label="Editar ${esc(nomeItem(p))}">✎</button></div></div>`).join('') +
+    `<button class="sec" type="button" data-act="editarPreco" data-pk="" style="margin-top:12px">Novo item</button></section>`;
+}
+function editarPreco(k) {
+  const novo = k === '' || k == null; const p = novo ? {ativo: true, pedido: (S.rem.precos[0] || {}).pedido || ''} : S.rem.precos[+k];
+  const num = v => v == null ? '' : String(v).replace('.', ',');
+  sheet(cab('Tabela da remessa', novo ? 'Novo item' : nomeItem(p)) +
+    `<div class="grid2"><div class="fld"><label for="pTipo">Tipo</label><input class="in" id="pTipo" value="${esc(p.tipo || '')}" placeholder="Ex.: PQS ABC"${novo ? '' : ' disabled'}></div>` +
+    `<div class="fld"><label for="pCarga">Carga</label><input class="in" id="pCarga" value="${esc(p.carga || '')}" placeholder="Ex.: 6 KG"${novo ? '' : ' disabled'}></div></div>` +
+    `<div class="grid2"><div class="fld"><label for="pItem">Código do item</label><input class="in" id="pItem" inputmode="numeric" value="${esc(p.item ?? '')}"></div>` +
+    `<div class="fld"><label for="pValor">Valor unitário (R$)</label><input class="in" id="pValor" inputmode="decimal" value="${num(p.valor)}"></div></div>` +
+    `<div class="grid2"><div class="fld"><label for="pPeso">Peso vazio (kg)</label><input class="in" id="pPeso" inputmode="decimal" value="${num(p.peso_vazio)}"></div>` +
+    `<div class="fld"><label for="pPedido">Pedido</label><input class="in" id="pPedido" inputmode="numeric" value="${esc(p.pedido || '')}"></div></div>` +
+    `<label class="ck" style="margin-bottom:8px"><input type="checkbox" id="pTodos">Usar este pedido em todos os itens</label>` +
+    `<label class="ck" style="margin-bottom:16px"><input type="checkbox" id="pAtivo"${p.ativo ? ' checked' : ''}>Item ativo (aparece na nova remessa)</label>` +
+    (novo ? '<p class="note" style="margin-top:-6px">Tipos que começam com PQS ou H2O podem ir junto com pó químico e água. Qualquer outro tipo novo vai sempre sozinho.</p>' : '') +
+    `<button class="pri" type="button" data-act="salvarPreco" data-pk="${novo ? '' : k}">Salvar</button>` +
+    `<p class="note">As remessas já criadas guardam o código, o valor e o peso da época.</p>`);
+}
+async function salvarPreco(k, btn) {
+  const dec = v => { v = v.trim(); if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.'); return v; };
+  const p = {tipo: $('pTipo').value.trim(), carga: $('pCarga').value.trim(), item: $('pItem').value.trim(), valor: dec($('pValor').value), peso_vazio: dec($('pPeso').value), pedido: $('pPedido').value.trim(), ativo: $('pAtivo').checked, pedido_todos: $('pTodos').checked};
+  if (!p.tipo) { toast('Informe o tipo.'); return; }
+  if (!/^\d{1,6}$/.test(p.item)) { toast('Código do item: só números.'); return; }
+  if (!/^\d+(\.\d{1,2})?$/.test(p.valor)) { toast('Valor inválido. Ex.: 150 ou 1.500,00.'); return; }
+  if (!/^\d+(\.\d{1,2})?$/.test(p.peso_vazio)) { toast('Peso vazio inválido. Ex.: 6 ou 2,5.'); return; }
+  ocupado(btn, true, 'Salvando…');
+  try {
+    const r = await rpc('salvar_preco_remessa', {p_token: S.token, p});
+    if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
+    fecharSheet(); toast('Tabela da remessa atualizada.');
+    await carregarRemessas(true);
+  } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); }
+}
+
 /* ------------------------------------------------------------------ administração */
 function vAdmin() {
   if (!S.online) return '<div class="empty">A administração precisa de sinal.</div>';
@@ -712,9 +972,10 @@ function vAdmin() {
     h += listaEditavel('nc_tipos', 'Tipos de não conformidade', 'Aparecem na inspeção, na ordem desta lista.', S.ncTipos);
     h += listaEditavel('motivos', 'Motivos de aguardando inspeção', 'Usados quando não é possível inspecionar o LE.', S.motivos);
     const ds = S.destinatarios || [];
-    h += `<section><h3>Destinatários de e-mail</h3><p>Recebem o resumo diário das 23h e a apuração mensal.</p>` +
-      ds.map((d, i) => `<div class="it"><div>${esc(d.email)}</div><div class="r"><button class="tog${d.diario ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="diario" aria-pressed="${d.diario}">Diário</button><button class="tog${d.mensal ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="mensal" aria-pressed="${d.mensal}">Mensal</button><button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover">×</button></div></div>`).join('') +
+    h += `<section><h3>Destinatários de e-mail</h3><p>Diário: resumo das 23h. Mensal: apuração do dia 1º. Remessa: aparece para escolha na nova remessa.</p>` +
+      ds.map((d, i) => `<div class="it"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Diário'], ['mensal', 'Mensal'], ['remessa', 'Remessa']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}<button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover">×</button></div></div>`).join('') +
       `<form class="add" data-form="dest" onsubmit="return false"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
+    h += secaoPrecos();
   }
   return h + '</div>';
 }
@@ -727,7 +988,7 @@ async function salvarLista(chave, itens) {
   try {
     const r = await rpc('salvar_lista', {p_token: S.token, p_lista: chave, p_itens: itens});
     if (!r.ok) { toast(r.erro); return false; }
-    if (chave === 'nc_tipos') S.ncTipos = itens; else if (chave === 'motivos') S.motivos = itens; else S.destinatarios = itens;
+    if (chave === 'nc_tipos') S.ncTipos = itens; else if (chave === 'motivos') S.motivos = itens; else { S.destinatarios = itens; S.remEm = 0; }
     await kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos});
     render(); toast('Lista salva.');
     return true;
@@ -792,7 +1053,10 @@ document.addEventListener('click', async e => {
   const d = t.dataset;
   if (d.k) return tecla(d.k);
   if (d.recent) { $('loginEmail').value = d.recent; S.loginEmail = d.recent; S.pin = ''; pontos(); document.querySelectorAll('[data-recent]').forEach(b => b.classList.toggle('on', b === t)); $('lgErr').textContent = ''; return; }
-  if (d.nav) { S.view = d.nav; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
+  if (d.nav) { S.view = d.nav; S.limite = PAGINA; render(); window.scrollTo(0, 0); if (d.nav === 'remessas' || (d.nav === 'admin' && isAdmin())) carregarRemessas(); return; }
+  if (d.rf !== undefined && t.closest('.seg')) { S.remFiltro = d.rf; S.limite = PAGINA; render(); return; }
+  if (d.cat !== undefined && t.closest('#nrCats')) return nrCategoria(d.cat);
+  if (d.rem && !d.act) return abrirRemessa(d.rem);
   if (d.st !== undefined && t.closest('.seg')) { S.st = d.st; S.limite = PAGINA; render(); return; }
   if (d.grp !== undefined && t.closest('.seg')) { S.grupo = d.grp; S.limite = PAGINA; render(); return; }
   if (d.parea !== undefined) { S.area = d.parea; S.limite = PAGINA; render(); return; }
@@ -819,6 +1083,16 @@ document.addEventListener('click', async e => {
     case 'delItem': { const L = (d.lista === 'nc_tipos' ? S.ncTipos : S.motivos).slice(); if (L.length <= 1) return toast('A lista precisa ter ao menos um item.'); L.splice(+d.i, 1); return salvarLista(d.lista, L); }
     case 'togDest': { const L = S.destinatarios.map(x => Object.assign({}, x)); L[+d.i][d.campo] = !L[+d.i][d.campo]; return salvarLista('destinatarios', L); }
     case 'delDest': { const L = S.destinatarios.slice(); L.splice(+d.i, 1); return salvarLista('destinatarios', L); }
+    case 'novaRemessa': return novaRemessa();
+    case 'qMenos': return nrQtd(d.pk, (S.nr.qtd[d.pk] || 0) - 1);
+    case 'qMais': return nrQtd(d.pk, (S.nr.qtd[d.pk] || 0) + 1);
+    case 'togEmailRem': { const n = S.nr; if (n.emails.has(d.email)) n.emails.delete(d.email); else n.emails.add(d.email); return nrEmails(); }
+    case 'criarRem': return criarRem(t);
+    case 'salvarRem': return salvarRem(d.id, t);
+    case 'reenviarRem': return atualizarRem(d.id, {reenviar: true}, t, 'E-mail colocado na fila de novo.');
+    case 'cancelarRem': return cancelarRem(d.id, t);
+    case 'editarPreco': return editarPreco(d.pk);
+    case 'salvarPreco': return salvarPreco(d.pk, t);
     case 'consulta': return abrirConsulta();
     case 'voltarLogin': return S.user ? (mostrar('app'), render()) : telaLogin(S.loginEmail);
     case 'consultar': return consultar();
@@ -831,9 +1105,10 @@ document.addEventListener('submit', async e => {
   const k = f.dataset.form; if (!k) return;
   const inp = f.querySelector('input'); const v = inp.value.trim();
   if (!v) return;
+  if (k === 'emailRem') return adicionarEmailRem(inp);
   if (k === 'dest') {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return toast('E-mail inválido.');
-    const L = (S.destinatarios || []).concat([{email: v.toLowerCase(), diario: true, mensal: true}]);
+    const L = (S.destinatarios || []).concat([{email: v.toLowerCase(), diario: true, mensal: true, remessa: false}]);
     if (await salvarLista('destinatarios', L)) inp.value = '';
     return;
   }
@@ -843,6 +1118,7 @@ document.addEventListener('submit', async e => {
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'q') { S.q = t.value; S.limite = PAGINA; const pos = t.selectionStart; render(); const n = $('q'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} }
+  if (t.dataset && t.dataset.qk !== undefined) { const v = t.value.replace(/\D/g, ''); if (v !== t.value) t.value = v; return nrQtd(t.dataset.qk, v); }
   if (t.id === 'loginEmail') { S.loginEmail = t.value.trim().toLowerCase(); document.querySelectorAll('[data-recent]').forEach(b => b.classList.toggle('on', b.dataset.recent === S.loginEmail)); }
 });
 document.addEventListener('change', async e => {
@@ -913,6 +1189,7 @@ async function iniciar() {
     verificarInatividade();
     if (S.idx && S.idx.mes !== mesDe(Date.now())) { invalidar(); if (S.user && !sheetAberto()) render(); } // virada do mês
     if (S.user && navigator.onLine) sincronizar();
+    if (S.user && S.view === 'remessas' && navigator.onLine && S.rem && S.rem.remessas.some(r => r.status_email === 'PENDENTE' && !r.cancelada)) carregarRemessas(true);
   }, SYNC_MS);
 }
 iniciar();
