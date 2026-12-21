@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.4.0';
+const VERSAO = '1.5.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -162,7 +162,65 @@ function pillSync() {
   el.classList.toggle('off', !S.online);
   el.classList.toggle('bad', S.online && comErro > 0);
   el.classList.toggle('run', S.sincronizando);
-  $('syncTx').textContent = (S.sincronizando ? 'Sincronizando' : S.online ? 'Online' : 'Sem sinal') + ' · ' + (n ? n + ' na fila' : 'tudo enviado');
+  $('syncTx').textContent = (S.sincronizando ? 'Sincronizando' : S.online ? 'Online' : 'Sem sinal') + (n ? ' · ' + n + ' na fila' : '');
+}
+
+/* ------------------------------------------------------------------ aparência (tema e modo de cada usuário) */
+// A escolha fica salva na conta (vale em qualquer aparelho) e também neste aparelho, para abrir já no tema.
+const TEMAS = [['brigada', 'Brigada', 'Grafite, vermelho e branco'], ['aperam', 'Aperam', 'Roxo, laranja e branco'], ['aco', 'Aço', 'Azul-aço e cinza'], ['carvao', 'Carvão', 'Neutros quentes e vermelho'], ['neutro', 'Neutro', 'Preto, cinza e branco']];
+const MODOS = [['auto', 'Automático'], ['claro', 'Claro'], ['escuro', 'Escuro']];
+const APAR_PADRAO = {tema: 'brigada', modo: 'auto'};
+const aparValida = a => (a && TEMAS.some(t => t[0] === a.tema) && MODOS.some(m => m[0] === a.modo) ? {tema: a.tema, modo: a.modo} : null);
+const aparAtual = () => ({tema: document.documentElement.dataset.tema, modo: document.documentElement.dataset.modo});
+function aplicarAparencia(a, animar) {
+  a = aparValida(a) || APAR_PADRAO;
+  const h = document.documentElement;
+  try { localStorage.setItem('fs-aparencia', JSON.stringify(a)); } catch (_) {}
+  if (h.dataset.tema === a.tema && h.dataset.modo === a.modo) return;
+  const trocar = () => {
+    h.dataset.tema = a.tema; h.dataset.modo = a.modo;
+    const m = document.querySelector('meta[name=theme-color]'), t = document.createElement('i');
+    t.style.color = 'var(--rail1)'; document.body.appendChild(t);
+    if (m) m.content = getComputedStyle(t).color; t.remove();
+  };
+  if (animar && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(trocar);
+  else trocar();
+}
+async function aparenciaDaConta() {
+  const p = await kv.get('apar:' + S.user.email).catch(() => null);
+  aplicarAparencia((p && p.pend ? p.a : aparValida(S.user.aparencia)) || (p && p.a) || APAR_PADRAO);
+}
+async function escolherAparencia(a) {
+  aplicarAparencia(a, true);
+  S.user.aparencia = a;
+  await kv.set('apar:' + S.user.email, {a, pend: true});
+  document.querySelectorAll('[data-tema-op]').forEach(b => b.setAttribute('aria-checked', b.dataset.temaOp === a.tema));
+  document.querySelectorAll('[data-modo-op]').forEach(b => { b.classList.toggle('on', b.dataset.modoOp === a.modo); b.setAttribute('aria-checked', b.dataset.modoOp === a.modo); });
+  enviarAparencia();
+}
+async function enviarAparencia() {
+  if (!S.user || !S.token) return;
+  const k = 'apar:' + S.user.email, p = await kv.get(k);
+  if (!p || !p.pend) return;
+  try {
+    const r = await rpc('salvar_aparencia', {p_token: S.token, p_tema: p.a.tema, p_modo: p.a.modo}, 15000);
+    const agora = await kv.get(k);
+    if (r && r.ok && agora && agora.a.tema === p.a.tema && agora.a.modo === p.a.modo) await kv.set(k, {a: p.a, pend: false});
+  } catch (_) { /* sem sinal ou banco ainda sem a função: tenta de novo na próxima sincronização */ }
+}
+async function receberAparencia(a) {
+  const k = 'apar:' + S.user.email, p = await kv.get(k);
+  if (p && p.pend) return; // escolha feita neste aparelho e ainda não enviada vale mais
+  a = aparValida(a); if (!a) return;
+  await kv.set(k, {a, pend: false});
+  aplicarAparencia(a, false);
+}
+function abrirAparencia() {
+  const a = aparAtual();
+  sheet(cab('Sua conta', 'Aparência') +
+    `<span class="lb">Tema</span><div class="temas" role="radiogroup" aria-label="Tema">${TEMAS.map(([k, t, d]) => `<button type="button" class="tema-op" data-tema-op="${k}" role="radio" aria-checked="${a.tema === k}"><span class="tema-am" data-tema="${k}" aria-hidden="true"><b></b><i></i><em></em></span><span>${t}<small>${d}</small></span></button>`).join('')}</div>` +
+    `<span class="lb">Modo</span><div class="seg" role="radiogroup" aria-label="Modo">${MODOS.map(([k, t]) => `<button type="button" data-modo-op="${k}" role="radio" class="${a.modo === k ? 'on' : ''}" aria-checked="${a.modo === k}">${t}</button>`).join('')}</div>` +
+    `<p class="note" style="margin-top:12px">Automático segue o claro ou escuro do aparelho.</p>`);
 }
 
 /* ------------------------------------------------------------------ PIN local (login sem sinal) */
@@ -186,7 +244,7 @@ async function telaLogin(email) {
   $('loginEmail').value = S.loginEmail;
   $('lgTitle').textContent = 'Entrar';
   $('lgEmailBox').classList.remove('hide');
-  $('pinLabel').textContent = 'PIN de 4 dígitos';
+  $('pinLabel').textContent = 'PIN';
   $('lgConsulta').classList.remove('hide');
   $('lgErr').textContent = '';
   const r = await recentes();
@@ -197,7 +255,7 @@ async function telaLogin(email) {
 }
 function pontos() { [...$('dots').children].forEach((d, i) => d.classList.toggle('on', i < S.pin.length)); }
 function montarTeclado() {
-  $('pad').innerHTML = ['1','2','3','4','5','6','7','8','9','','0','⌫'].map(k => k ? `<button type="button" data-k="${k}" aria-label="${k === '⌫' ? 'Apagar' : k}">${k}</button>` : '<span></span>').join('');
+  $('pad').innerHTML = ['1','2','3','4','5','6','7','8','9','','0','⌫'].map(k => k ? `<button type="button" data-k="${k}" aria-label="${k === '⌫' ? 'Apagar' : k}">${k === '⌫' ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h11v14H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/></svg>' : k}</button>` : '<span></span>').join('');
 }
 function erroLogin(m) { $('lgErr').textContent = m; $('dots').classList.remove('shake'); void $('dots').offsetWidth; $('dots').classList.add('shake'); S.pin = ''; pontos(); }
 async function tecla(k) {
@@ -241,11 +299,11 @@ function pedirNovoPin() {
   S.modoPin = 'novo1'; S.pin = ''; pontos();
   $('lgTitle').textContent = 'Crie seu PIN';
   $('lgEmailBox').classList.add('hide'); $('recentBox').classList.add('hide'); $('lgConsulta').classList.add('hide');
-  $('pinLabel').textContent = 'Novo PIN de 4 dígitos (só você deve saber)';
-  $('lgErr').textContent = 'Seu PIN atual é provisório. Crie um PIN pessoal para continuar.';
+  $('pinLabel').textContent = 'Novo PIN, só seu';
+  $('lgErr').textContent = 'PIN provisório. Crie o seu para continuar.';
 }
 async function confirmarNovoPin(pin) {
-  if (pin !== S.novoPin) { S.modoPin = 'novo1'; S.novoPin = null; $('pinLabel').textContent = 'Novo PIN de 4 dígitos (só você deve saber)'; erroLogin('Os PINs não conferem. Digite de novo.'); return; }
+  if (pin !== S.novoPin) { S.modoPin = 'novo1'; S.novoPin = null; $('pinLabel').textContent = 'Novo PIN, só seu'; erroLogin('Os PINs não conferem. Digite de novo.'); return; }
   $('lgErr').textContent = 'Salvando…';
   try {
     const r = await rpc('alterar_pin', {p_token: S.token, p_atual: S.pinAtual, p_novo: pin});
@@ -268,7 +326,8 @@ async function sair() {
 
 /* ------------------------------------------------------------------ sessão */
 function iniciarSessao() {
-  S.ultimoToque = Date.now();
+  S.ultimoToque = Date.now(); S.vAnim = null;
+  aparenciaDaConta().catch(() => {});
   S.view = 'les'; S.q = ''; S.area = ''; S.grupo = ''; S.st = ''; S.limite = PAGINA;
   S.hq = ''; S.harea = ''; S.hgrupo = ''; S.hst = 'pe';
   mostrar('app');
@@ -357,7 +416,7 @@ async function baixar() {
   S.ncTipos = r.nc_tipos || S.ncTipos; S.motivos = r.motivos || S.motivos;
   if (r.usuarios) S.usuarios = r.usuarios;
   if (r.destinatarios) S.destinatarios = r.destinatarios;
-  if (r.usuario) { S.user = Object.assign(S.user || {}, r.usuario); await kv.set('usr:' + r.usuario.email, r.usuario); }
+  if (r.usuario) { S.user = Object.assign(S.user || {}, r.usuario); await kv.set('usr:' + r.usuario.email, r.usuario); await receberAparencia(r.usuario.aparencia); }
   await kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos});
   S.ultimaSync = r.agora; await kv.set('ultimaSync', r.agora);
   // guarda só o mês atual e o anterior
@@ -376,6 +435,7 @@ async function sincronizar() {
   S.sincronizando = true; pillSync();
   try {
     await enviarFila();
+    await enviarAparencia();
     await baixar();
     S.online = true; S.ultimoErro = null;
   } catch (e) {
@@ -398,6 +458,7 @@ const IC = {
   remessas: '<path d="M2 7h12v10H2zM14 10h4l4 4v3h-8"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>',
   checklist: '<path d="M9 4h6v3H9zM7 5H5v16h14V5h-2"/><path d="M8.5 13.5l2.5 2.5 4.5-5"/>',
   admin: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  aparencia: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.6-9-7.6z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>',
 };
 const TITULOS = {les: 'Extintores', hid: 'Hidrantes', painel: 'Painel', remessas: 'Remessas', checklist: 'Checklist veicular', admin: 'Administração'};
 function rail() {
@@ -405,9 +466,9 @@ function rail() {
   const pendH = S.hid.size ? hidsAtivos().filter(h => hidStatus(h) === 'pe').length : 0;
   const it = [['les', 'Extintores', pend], ['hid', 'Hidrantes', pendH], ['painel', 'Painel'], ['remessas', 'Remessas'], ['checklist', 'Checklist']];
   if (podeUsuarios()) it.push(['admin', 'Admin']);
-  $('rail').innerHTML = '<div class="brand">Fire Safety <b>2.0</b></div>' +
+  $('rail').innerHTML = '<div class="brand"><img src="emblema.webp" alt="" width="40" height="40"><div><b>FIRE SAFETY</b><small>Segurança Patrimonial</small></div></div>' +
     it.map(([k, t, c]) => `<button class="nav${S.view === k ? ' on' : ''}" data-nav="${k}" type="button"${S.view === k ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>${t}${c ? `<span class="ct">${c}</span>` : ''}</button>`).join('') +
-    `<div class="who"><b>${esc(S.user.nome)}</b>${esc(S.user.perfil)}${S.user.grupo ? ' · ' + esc(S.user.grupo) : ''}</div>`;
+    `<div class="rf"><button class="nav" type="button" data-act="aparencia"><svg viewBox="0 0 24 24" aria-hidden="true">${IC.aparencia}</svg>Aparência</button><div class="who"><b>${esc(S.user.nome)}</b>${esc(S.user.perfil)}${S.user.grupo ? ' · ' + esc(S.user.grupo) : ''}</div></div>`;
 }
 function render() {
   if (!S.user) return;
@@ -416,17 +477,21 @@ function render() {
   $('topExtra').innerHTML = S.view === 'les' ? '<button class="ghost" type="button" data-act="novoLe">Novo LE</button>'
     : S.view === 'remessas' ? '<button class="ghost" type="button" data-act="novaRemessa">Nova remessa</button>'
     : S.view === 'hid' && S.hid.size ? '<button class="ghost" type="button" data-act="novoHid">Novo hidrante</button>' : '';
-  const v = $('view');
-  if (S.view === 'remessas') { v.innerHTML = vRemessas(); return; }
-  if (S.view === 'hid') { v.innerHTML = vHid(); return; }
-  if (S.view === 'checklist') { v.innerHTML = '<div class="empty">Em definição.</div>'; return; }
-  if (!S.les.size && S.view !== 'admin') {
-    v.innerHTML = `<div class="empty">${S.sincronizando ? 'Baixando a base de LEs pela primeira vez…' : S.online ? 'Nenhum LE carregado ainda.' : 'Sem sinal. A base de LEs será baixada quando a conexão voltar.'}</div>`;
-    return;
-  }
-  if (S.view === 'les') v.innerHTML = vLes();
-  else if (S.view === 'painel') v.innerHTML = vPainel();
-  else if (S.view === 'admin') v.innerHTML = vAdmin();
+  const v = $('view'), nova = S.vAnim !== S.view;
+  S.vAnim = S.view; S.sub = '';
+  v.classList.toggle('entra', nova);
+  v.innerHTML = conteudo();
+  $('vSub').textContent = S.sub;
+}
+function conteudo() {
+  if (S.view === 'remessas') return vRemessas();
+  if (S.view === 'hid') return vHid();
+  if (S.view === 'checklist') return '<div class="empty">Em definição.</div>';
+  if (!S.les.size && S.view !== 'admin') return `<div class="empty">${S.sincronizando ? 'Baixando a base de LEs pela primeira vez…' : S.online ? 'Nenhum LE carregado ainda.' : 'Sem sinal. A base de LEs será baixada quando a conexão voltar.'}</div>`;
+  if (S.view === 'les') return vLes();
+  if (S.view === 'painel') return vPainel();
+  if (S.view === 'admin') return vAdmin();
+  return '';
 }
 
 /* ------------------------------------------------------------------ lista de LEs */
@@ -470,7 +535,7 @@ function vLes() {
     `<select class="in" id="fArea" aria-label="Área"><option value="">Todas as áreas</option>${areas().map(a => `<option${S.area === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
   h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${SITUACOES.map(([k, t], i) => `<button type="button" data-st="${k}" class="${S.st === k ? 'on' : ''}"${S.st === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nSit[i]}</span></button>`).join('')}</div>` +
     `<div class="seg" role="group" aria-label="Grupo"><button type="button" data-grp="" class="${!S.grupo ? 'on' : ''}">Todos os grupos</button>${gs.map((g, i) => `<button type="button" data-grp="${esc(g)}" class="${S.grupo === g ? 'on' : ''}">${esc(g)}<span class="n">${nGr[i]}</span></button>`).join('')}</div></div>`;
-  h += `<p class="count">${L.length} LE${L.length === 1 ? '' : 's'} · situação de ${nomeMes(indice().mes)}${S.st === 'venc' ? ' · validade contada por mês' : ''}</p>`;
+  h += `<p class="count">${L.length} LE${L.length === 1 ? '' : 's'} · situação de ${nomeMes(indice().mes)}</p>`;
   if (S.st === 'pe' && !S.area) {
     const by = {}; L.forEach(l => { const a = l.area || 'Área não informada'; by[a] = (by[a] || 0) + 1; });
     const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 8);
@@ -510,7 +575,7 @@ function abrirLe(n) {
     `<h3 style="font-size:18px;margin-bottom:10px">Registrar inspeção</h3>` +
     `<div class="opts" role="radiogroup" aria-label="Resultado">${[['ok', 'Conforme'], ['nc', 'Não conforme'], ['ag', 'Aguardando inspeção']].map(([v, t]) => `<button type="button" class="opt" data-v="${v}" role="radio" aria-checked="false">${t}</button>`).join('')}</div>` +
     `<div id="det"></div><button class="pri" id="salvarInsp" type="button" disabled data-n="${n}">Salvar inspeção</button>` +
-    `<p class="note">Data e hora gravadas no tablet no momento do registro. Responsável: ${esc(S.user.nome)}.</p>`);
+    `<p class="note">Responsável: ${esc(S.user.nome)}</p>`);
   S.sel = null; S.foto = null;
 }
 function detalhe(v) {
@@ -518,8 +583,8 @@ function detalhe(v) {
   document.querySelectorAll('.opt').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-checked', b.dataset.v === v); });
   let h = '';
   if (v === 'nc') {
-    h += `<span class="lb">Tipos de não conformidade (pode marcar mais de um)</span><div class="checks">${S.ncTipos.map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
-    h += `<span class="lb">Foto (opcional; vai no resumo de e-mail e depois é apagada)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>`;
+    h += `<span class="lb">Não conformidades</span><div class="checks">${S.ncTipos.map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
+    h += `<span class="lb">Foto (opcional)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>`;
   }
   if (v === 'ag') h += `<span class="lb">Motivo</span><div class="checks">${S.motivos.map(t => `<label class="ck"><input type="radio" name="mot" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
   h += `<div class="fld"><label for="obs">Observação (opcional)</label><textarea class="in" id="obs" rows="2" maxlength="500"></textarea></div>`;
@@ -590,7 +655,7 @@ const lerAtivo = () => $('eAtivo') ? $('eAtivo').checked : undefined;
 function editarLe(n) {
   const l = S.les.get(n);
   sheet(cab('Editar dados', 'LE ' + n) + formLe(l) +
-    `<button class="pri" type="button" data-act="salvarLe" data-n="${n}">Salvar alterações</button><p class="note">O número do LE nunca muda. Toda alteração fica registrada com seu nome, a data e o valor anterior.</p>`);
+    `<button class="pri" type="button" data-act="salvarLe" data-n="${n}">Salvar alterações</button><p class="note">Alterações ficam registradas com seu nome.</p>`);
 }
 async function salvarLe(n, btn) {
   const l = S.les.get(n); const f = lerFormLe(); if (!f) return;
@@ -617,7 +682,7 @@ async function salvarLe(n, btn) {
 }
 function novoLe() {
   if (!S.online) { toast('Criar LE precisa de sinal, para garantir o número na sequência.'); return; }
-  sheet(cab('Cadastro', 'Novo LE') + '<p class="note" style="margin-top:-6px">O número é gerado automaticamente: o maior LE existente + 1.</p>' + formLe({unidade: 'KG'}) +
+  sheet(cab('Cadastro', 'Novo LE') + '<p class="note" style="margin-top:-6px">Número gerado automaticamente.</p>' + formLe({unidade: 'KG'}) +
     `<button class="pri" type="button" data-act="criarLe">Criar LE</button>`);
 }
 async function criarLe(btn) {
@@ -664,6 +729,11 @@ function abrirFila() {
 }
 
 /* ------------------------------------------------------------------ painel */
+const nf = n => Number(n || 0).toLocaleString('pt-BR');
+const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+// percentual que só chega a 100% quando está tudo feito
+const pctInt = (f, t) => { if (!t) return 0; const p = Math.round(f / t * 100); return p === 100 && f < t ? 99 : p; };
+const kpiH = (v, rot, sub, red) => `<div><b class="kv1${red ? ' red' : ''}">${v}</b><span class="kl">${rot}</span>${sub ? `<span class="ks">${sub}</span>` : ''}</div>`;
 function vPainel() {
   const L = lesAtivos(), ix = indice(), hoje = new Date(), mes = ix.mes;
   const tot = L.length;
@@ -684,41 +754,61 @@ function vPainel() {
   const pe = tot - insp;
   const venc = L.filter(l => mesValidade(l.validade) && mesValidade(l.validade) < mes).length;
   const venceMes = L.filter(l => mesValidade(l.validade) === mes).length;
-  const pct = tot ? Math.round(insp / tot * 100) : 0;
   const [yy, mm] = mes.split('-').map(Number);
-  const diasMes = new Date(yy, mm, 0).getDate(), restam = diasMes - hoje.getDate();
-  const hb = (e, max, r) => e.map(([k, n]) => `<div class="hb${r ? ' r' : ''}"><span title="${esc(k)}">${esc(k)}</span><span class="tr"><i style="width:${max ? n / max * 100 : 0}%"></i></span><b>${n}</b></div>`).join('') || '<p class="note">Nada a mostrar.</p>';
+  const diasMes = new Date(yy, mm, 0).getDate(), dHoje = hoje.getDate(), restam = diasMes - dHoje;
+  S.sub = cap(nomeMes(mes)) + ' · ' + (pe ? (restam > 0 ? `faltam ${restam} dia${restam > 1 ? 's' : ''}` : 'último dia') : 'todos inspecionados');
   const tE = Object.entries(byT).sort((a, b) => b[1] - a[1]);
-  const aE = Object.entries(byA).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  // faixa de números principais
+  let h = `<section class="kband"><div><div class="kh"><b>${pctInt(insp, tot)}%</b><span>dos LEs inspecionados</span></div><div class="prog"><i style="width:${tot ? insp / tot * 100 : 0}%"></i></div><span class="note">${nf(insp)} de ${nf(tot)}</span></div>` +
+    kpiH(nf(nc), 'Não conformes', tE.length ? `${nf(tE[0][1])} por ${esc(tE[0][0].toLowerCase())}` : '', nc > 0) +
+    kpiH(nf(venc), 'Extintores vencidos', `${nf(venceMes)} vencem este mês`, venc > 0) +
+    kpiH(nf(pe), 'Pendentes', `${nf(ag)} aguardando · ${nf(pe - ag)} sem registro`) + `</section>`;
+  // andamento por grupo
   const gE = Object.entries(byG).sort();
-  // mapa de calor do mês
+  const sGrupo = `<section><h3>Andamento por grupo</h3><div class="gbs">${gE.map(([g, [f, t]]) => `<span>${esc(g)}</span><span class="tr" title="${esc(g)}: ${nf(f)} de ${nf(t)}"><i style="width:${t ? f / t * 100 : 0}%"></i></span><b>${pctInt(f, t)}%</b>`).join('')}</div>` +
+    `<p class="note" style="margin:12px 0 0">${gE.map(([g, [f, t]]) => `${esc(g)} ${nf(f)} de ${nf(t)}`).join(' · ')}</p></section>`;
+  // não conformidade por tipo
+  const mT = Math.max(1, ...tE.map(e => e[1]));
+  const sTipo = `<section><h3>Não conformidade por tipo</h3>${tE.length ? tE.map(([k, n]) => `<div class="tt"><span title="${esc(k)}">${esc(k)}</span><b>${nf(n)}</b><span class="tr"><i style="width:${n / mT * 100}%"></i></span></div>`).join('') : '<p class="note">Nenhuma neste mês.</p>'}</section>`;
+  // registros por dia
   const dM = Math.max(1, ...ix.dias);
-  const prim = new Date(yy, mm - 1, 1).getDay();
-  let hm = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(d => `<div class="wd">${d}</div>`).join('') + '<div></div>'.repeat(prim);
+  let pico = 0, dPico = 0, cols = '';
   for (let d = 1; d <= diasMes; d++) {
-    if (d > hoje.getDate()) { hm += `<div class="fut">${d}</div>`; continue; }
-    const k = ix.dias[d] / dM;
-    hm += `<div style="background:color-mix(in srgb,var(--red) ${ix.dias[d] ? Math.round(10 + k * 80) : 0}%,var(--pan));color:${k > .55 ? '#fff' : 'var(--ink)'}" title="${ix.dias[d]} registros em ${d}/${mm}">${d}</div>`;
+    const n = ix.dias[d] || 0;
+    if (n > pico) { pico = n; dPico = d; }
+    cols += d > dHoje ? '<i class="fut"></i>' : `<i style="height:${n / dM * 100}%" data-tip="Dia ${d}: ${nf(n)} registro${n === 1 ? '' : 's'}"></i>`;
   }
-  // vencimentos: vencidos + próximos 6 meses
-  const proj = [['Já vencidos', venc]];
+  const pos = d => ((d - .5) / diasMes * 100).toFixed(2) + '%';
+  const ax = [1, 8, 15, 22, 29].filter(d => d <= diasMes && Math.abs(d - dHoje) >= 3).map(d => `<span style="left:${pos(d)}">${d}</span>`).join('') + `<span style="left:${pos(dHoje)}">hoje</span>`;
+  const sDias = `<section><h3>Registros por dia</h3><p class="psub">${pico ? `Pico de ${nf(pico)} no dia ${dPico}` : 'Nenhum registro neste mês'}</p>` +
+    `<div class="cols" role="img" aria-label="Registros por dia em ${nomeMes(mes)}">${cols}</div><div class="ax" aria-hidden="true">${ax}</div></section>`;
+  // vencimentos: já vencidos + próximos 6 meses
+  const proj = [];
   for (let k = 0; k < 6; k++) {
     const m = new Date(yy, mm - 1 + k, 1), ym = mesDe(m);
-    proj.push([m.toLocaleDateString('pt-BR', {month: 'short', year: '2-digit'}).replace('.', ''), L.filter(l => mesValidade(l.validade) === ym).length]);
+    proj.push([m.toLocaleDateString('pt-BR', {month: 'short'}).replace('.', ''), nomeMes(ym), L.filter(l => mesValidade(l.validade) === ym).length]);
   }
-  const pM = Math.max(1, ...proj.map(p => p[1]));
+  const pM = Math.max(1, ...proj.map(p => p[2]));
+  const sVenc = `<section><h3>Vencimentos</h3><p class="psub"><b>${nf(venc)}</b> já vencidos · próximos 6 meses</p>` +
+    `<div class="vcols">${proj.map(([, ml, n]) => `<div class="vc" title="${nf(n)} em ${ml}"><b>${nf(n)}</b><i style="height:${n / pM * 78}%"></i></div>`).join('')}</div>` +
+    `<div class="vax" aria-hidden="true">${proj.map(([m]) => `<span>${m}</span>`).join('')}</div></section>`;
+  // áreas com mais pendentes (abre a lista filtrada)
+  const aE = Object.entries(byA).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const sArea = `<section><h3>Áreas com mais pendentes</h3>${aE.length ? aE.map(([a, n]) => `<button type="button" class="prow" data-irarea="${esc(a)}"><span>${esc(a)}</span><b>${nf(n)}</b></button>`).join('') : '<p class="note">Nenhuma pendência.</p>'}</section>`;
   // maior reincidência
-  const reinc = Object.entries(S.reinc).map(([le, c]) => [le, Object.values(c).reduce((a, b) => a + b, 0), c]).filter(r => S.les.has(+r[0])).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  return `<p class="lead">${pct}% dos LEs inspecionados em ${nomeMes(mes)}. ${pe ? `Faltam <b>${pe}</b>${restam > 0 ? ` a ${restam} dia${restam > 1 ? 's' : ''} do fim do mês` : ' no último dia do mês'}.` : 'Todos inspecionados.'}</p>` +
-    `<div class="kpis"><div class="kpi"><b>${tot}</b><span>LEs cadastrados</span></div><div class="kpi"><b>${insp}</b><span>Inspecionados no mês</span></div><div class="kpi red"><b>${nc}</b><span>Não conformes</span></div><div class="kpi"><b>${ag}</b><span>Aguardando inspeção</span></div><div class="kpi"><b>${pe - ag}</b><span>Sem registro no mês</span></div><div class="kpi red"><b>${venc}</b><span>Extintores vencidos</span></div><div class="kpi"><b>${venceMes}</b><span>Vencem este mês</span></div></div>` +
-    `<div class="cards">` +
-    `<div class="card"><h3>Andamento por grupo</h3>${gE.map(([g, [f, t]]) => `<div class="hb"><span>${esc(g)}</span><span class="tr"><i style="width:${t ? f / t * 100 : 0}%"></i></span><b>${t ? Math.round(f / t * 100) : 0}%</b></div>`).join('')}<p class="note">${gE.map(([g, [f, t]]) => `${esc(g)}: ${f} de ${t}`).join(' · ')}</p></div>` +
-    `<div class="card"><h3>Não conformidade por tipo</h3>${hb(tE, Math.max(1, ...tE.map(e => e[1])), 1)}</div>` +
-    `<div class="card"><h3>Registros por dia em ${nomeMes(mes).split(' ')[0]}</h3><div class="heat">${hm}</div><p class="note">Quanto mais escuro, mais registros no dia. Dias claros mostram onde o ritmo caiu.</p></div>` +
-    `<div class="card"><h3>Vencimentos</h3>${hb(proj, pM)}<p class="note">Validade contada por mês: vence no fim do mês informado.</p></div>` +
-    `<div class="card"><h3>Áreas com mais pendentes</h3>${hb(aE, Math.max(1, ...aE.map(e => e[1])))}</div>` +
-    `<div class="card"><h3>Maior reincidência (12 meses)</h3>${reinc.length ? reinc.map(([le, t, c]) => { const it = Object.entries(c).sort((a, b) => b[1] - a[1]); const tx = it.slice(0, 2).map(([k, v]) => `${esc(k)} ${v}x`).join(' · ') + (it.length > 2 ? ` · +${it.length - 2}` : ''); return `<button type="button" class="rc" data-le="${le}" title="${esc(it.map(([k, v]) => k + ' ' + v + 'x').join(' · '))}"><span class="le">${le}</span><span class="sub">${tx}</span><b>${t}</b></button>`; }).join('') + '<p class="note">Total de ocorrências por LE. Toque para abrir a ficha.</p>' : '<p class="note">Será calculada na próxima sincronização.</p>'}</div>` +
-    `</div>`;
+  const reinc = Object.entries(S.reinc).map(([le, c]) => [le, Object.values(c).reduce((a, b) => a + b, 0), c]).filter(r => S.les.has(+r[0])).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const sReinc = `<section><h3>Maior reincidência · 12 meses</h3>${reinc.length ? reinc.map(([le, t, c]) => { const it = Object.entries(c).sort((a, b) => b[1] - a[1]); const tx = it.slice(0, 2).map(([k, v]) => `${esc(k)} ${v}x`).join(' · ') + (it.length > 2 ? ` · +${it.length - 2}` : ''); return `<button type="button" class="rc" data-le="${le}" title="${esc(it.map(([k, v]) => k + ' ' + v + 'x').join(' · '))}"><span class="le">${le}</span><span class="sub">${tx}</span><b>${t}</b></button>`; }).join('') : '<p class="note">Calculada na próxima sincronização.</p>'}</section>`;
+  // hidrantes
+  let sHid = '';
+  if (S.hid.size) {
+    const hs = hidsAtivos(), comM = hs.filter(x => x.mangueiras > 0);
+    const feitos = comM.filter(x => hidStatus(x) === 'ok').length;
+    const irr = hs.reduce((a, x) => a + hidE(x.codigo).irreg.length, 0);
+    const mang = hs.reduce((a, x) => a + hidE(x.codigo).rec, 0);
+    sHid = `<section class="pfull"><h3>Hidrantes · teste hidrostático ${cicloHid().slice(0, 4)}</h3><div class="kband sm"><div><div class="kh"><b>${nf(feitos)}</b><span>de ${nf(comM.length)} recolhidos</span></div><div class="prog"><i style="width:${comM.length ? feitos / comM.length * 100 : 0}%"></i></div></div>` +
+      kpiH(nf(comM.length - feitos), 'Pendentes') + kpiH(nf(irr), 'Irregularidades abertas', '', irr > 0) + kpiH(nf(mang), 'Mangueiras recolhidas') + `</div></section>`;
+  }
+  return h + `<div class="pgrid">${sGrupo}${sTipo}${sDias}${sVenc}${sArea}${sReinc}</div>` + sHid;
 }
 
 /* ------------------------------------------------------------------ hidrantes e mangueiras */
@@ -1068,7 +1158,7 @@ function editarHid(c) {
   const h = S.hid.get(c); if (!h) return;
   S.hf = {cod: c, gps: null, foto: null};
   sheet(cab('Editar cadastro', h.codigo) + formHid(h, false) +
-    `<button class="pri" type="button" data-act="salvarHid">Salvar alterações</button><p class="note">O código do hidrante não muda. A alteração fica registrada com seu nome.</p>`);
+    `<button class="pri" type="button" data-act="salvarHid">Salvar alterações</button><p class="note">Alterações ficam registradas com seu nome.</p>`);
 }
 function novoHid() {
   if (!S.online) { toast('Cadastrar hidrante precisa de sinal, para não repetir o código.'); return; }
@@ -1266,7 +1356,7 @@ function abrirRemessa(id) {
     `<div class="fld"><label for="rf_obs">Observação</label><textarea class="in" id="rf_obs" rows="2" maxlength="500"${r.cancelada ? ' disabled' : ''}>${esc(r.obs || '')}</textarea></div>` +
     (r.cancelada ? '' : `<button class="pri" type="button" data-act="salvarRem" data-id="${esc(r.id)}">Salvar acompanhamento</button>`) +
     (podeReenviar || podeCancelar ? `<div class="acts" style="margin-top:12px">${podeReenviar ? `<button class="sec" type="button" data-act="reenviarRem" data-id="${esc(r.id)}">Reenviar e-mail</button>` : ''}${podeCancelar ? `<button class="sec" type="button" data-act="cancelarRem" data-id="${esc(r.id)}">${r.cancelada ? 'Desfazer cancelamento' : 'Cancelar remessa'}</button>` : ''}</div>` : '') +
-    `<p class="note">${r.atualizado_por ? 'Última alteração: ' + esc(r.atualizado_por) + ' · ' + fDataHora(r.atualizado_em) + '. ' : ''}Os códigos, pesos e valores ficam guardados como estavam no dia da remessa.</p>`);
+    `<p class="note">${r.atualizado_por ? 'Última alteração: ' + esc(r.atualizado_por) + ' · ' + fDataHora(r.atualizado_em) + '. ' : ''}</p>`);
 }
 async function atualizarRem(id, p, btn, msg) {
   if (!navigator.onLine) { toast('Precisa de sinal para salvar a remessa.'); return; }
@@ -1314,7 +1404,7 @@ async function novaRemessa() {
     `<form class="add" data-form="emailRem" onsubmit="return false" style="margin-bottom:20px"><input class="in" type="email" autocapitalize="off" placeholder="Cadastrar outro e-mail" aria-label="Cadastrar outro e-mail para remessa"><button type="submit">Adicionar</button></form>` +
     `<div class="totbar" id="nrTot" aria-live="polite"></div>` +
     `<button class="pri" type="button" data-act="criarRem" id="nrCriar" disabled>Criar remessa e enviar e-mail</button>` +
-    `<p class="note">O e-mail sai pela conta da Segurança Patrimonial em até 5 minutos, com código do item, peso e valor de cada linha para a nota fiscal.</p>`);
+    `<p class="note">O e-mail sai em até 5 minutos.</p>`);
   nrCategoria(S.nr.cat, true);
   nrEmails();
 }
@@ -1407,7 +1497,7 @@ function editarPreco(k) {
     `<label class="ck" style="margin-bottom:16px"><input type="checkbox" id="pAtivo"${p.ativo ? ' checked' : ''}>Item ativo (aparece na nova remessa)</label>` +
     (novo ? '<p class="note" style="margin-top:-6px">Tipos que começam com PQS ou H2O podem ir junto com pó químico e água. Qualquer outro tipo novo vai sempre sozinho.</p>' : '') +
     `<button class="pri" type="button" data-act="salvarPreco" data-pk="${novo ? '' : k}">Salvar</button>` +
-    `<p class="note">As remessas já criadas guardam o código, o valor e o peso da época.</p>`);
+    `<p class="note">Remessas já criadas não mudam.</p>`);
 }
 async function salvarPreco(k, btn) {
   const dec = v => { v = v.trim(); if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.'); return v; };
@@ -1430,18 +1520,18 @@ function vAdmin() {
   if (!S.online) return '<div class="empty">A administração precisa de sinal.</div>';
   const us = S.usuarios || [];
   let h = '<div class="adm">';
-  h += `<section><h3>Usuários</h3><p>${isAdmin() ? 'Admin cadastra qualquer perfil.' : 'Líder cadastra Líderes e Operacionais.'} Novo usuário entra com PIN provisório e cria o seu no primeiro acesso.</p>` +
-    us.map(u => `<div class="it"><div>${esc(u.nome)}${u.ativo ? '' : ' <span class="tag">desativado</span>'}<small>${esc(u.email)} · ${esc(u.perfil)}${u.grupo ? ' · ' + esc(u.grupo) : ''}</small></div><div class="r"><button class="ib" type="button" data-act="editarUsuario" data-email="${esc(u.email)}" aria-label="Editar ${esc(u.nome)}">✎</button></div></div>`).join('') +
+  h += `<section><h3>Usuários</h3><p>${isAdmin() ? '' : 'Você cadastra Líderes e Operacionais. '}Novo usuário cria o PIN no primeiro acesso.</p>` +
+    us.map(u => `<div class="it"><div>${esc(u.nome)}${u.ativo ? '' : ' <span class="tag">desativado</span>'}<small>${esc(u.email)} · ${esc(u.perfil)}${u.grupo ? ' · ' + esc(u.grupo) : ''}</small></div><div class="r"><button class="ib" type="button" data-act="editarUsuario" data-email="${esc(u.email)}" aria-label="Editar ${esc(u.nome)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div></div>`).join('') +
     `<button class="sec" type="button" data-act="novoUsuario" style="margin-top:12px">Novo usuário</button></section>`;
   const inativos = [...S.les.values()].filter(l => l.ativo === false).sort((a, b) => a.numero - b.numero);
-  if (inativos.length) h += `<section><h3>LEs desativados</h3><p>Não aparecem nas listas nem contam no painel. Reative se foi engano.</p>` +
+  if (inativos.length) h += `<section><h3>LEs desativados</h3><p>Fora das listas e do painel.</p>` +
     inativos.map(l => `<div class="it"><div>LE ${l.numero}<small>${esc(l.area || '')} · ${esc(l.localizacao || '')}</small></div><div class="r"><button class="tog" type="button" data-act="reativar" data-n="${l.numero}">Reativar</button></div></div>`).join('') + '</section>';
   if (isAdmin()) {
-    h += listaEditavel('nc_tipos', 'Tipos de não conformidade', 'Aparecem na inspeção, na ordem desta lista.', S.ncTipos);
-    h += listaEditavel('motivos', 'Motivos de aguardando inspeção', 'Usados quando não é possível inspecionar o LE.', S.motivos);
-    h += listaEditavel('hid_tipos', 'Tipos de irregularidade de hidrante', 'Aparecem ao notificar irregularidade no hidrante.', S.hidTipos);
+    h += listaEditavel('nc_tipos', 'Tipos de não conformidade', '', S.ncTipos);
+    h += listaEditavel('motivos', 'Motivos de aguardando inspeção', '', S.motivos);
+    h += listaEditavel('hid_tipos', 'Tipos de irregularidade de hidrante', '', S.hidTipos);
     const ds = S.destinatarios || [];
-    h += `<section><h3>Destinatários de e-mail</h3><p>Semanal: resumo dos extintores no sábado. Mensal: apuração do dia 1º. Remessa: opção na nova remessa. Hidrante: resumo dos hidrantes no sábado. TH: alerta para programar o teste hidrostático (01/05, 01/06 e 01/07).</p>` +
+    h += `<section><h3>Destinatários de e-mail</h3><p>Semanal e Hidrante: sábado. Mensal: dia 1º. TH: 01/05, 01/06 e 01/07. Remessa: escolha na nova remessa.</p>` +
       ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Semanal'], ['mensal', 'Mensal'], ['remessa', 'Remessa'], ['hidrante', 'Hidrante'], ['teste', 'TH']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}</div><button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover ${esc(d.email)}">×</button></div>`).join('') +
       `<form class="add" data-form="dest" onsubmit="return false"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
     h += secaoPrecos();
@@ -1450,7 +1540,7 @@ function vAdmin() {
 }
 const listaDe = k => (k === 'nc_tipos' ? S.ncTipos : k === 'hid_tipos' ? S.hidTipos : S.motivos);
 function listaEditavel(chave, titulo, desc, itens) {
-  return `<section><h3>${titulo}</h3><p>${desc}</p>` +
+  return `<section><h3>${titulo}</h3>${desc ? `<p>${desc}</p>` : ''}` +
     itens.map((t, i) => `<div class="it"><div>${esc(t)}</div><div class="r"><button class="ib" type="button" data-act="subirItem" data-lista="${chave}" data-i="${i}" aria-label="Subir"${i ? '' : ' disabled'}>↑</button><button class="ib" type="button" data-act="delItem" data-lista="${chave}" data-i="${i}" aria-label="Remover">×</button></div></div>`).join('') +
     `<form class="add" data-form="${chave}" onsubmit="return false"><input class="in" placeholder="Novo item" aria-label="Novo item em ${titulo}"><button type="submit">Adicionar</button></form></section>`;
 }
@@ -1530,6 +1620,9 @@ document.addEventListener('click', async e => {
   if (d.st !== undefined && t.closest('.seg')) { S.st = d.st; S.limite = PAGINA; render(); return; }
   if (d.grp !== undefined && t.closest('.seg')) { S.grupo = d.grp; S.limite = PAGINA; render(); return; }
   if (d.parea !== undefined) { S.area = d.parea; S.limite = PAGINA; render(); return; }
+  if (d.irarea !== undefined) { S.view = 'les'; S.st = 'pe'; S.area = d.irarea; S.q = ''; S.grupo = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
+  if (d.temaOp) return escolherAparencia({tema: d.temaOp, modo: aparAtual().modo});
+  if (d.modoOp) return escolherAparencia({tema: aparAtual().tema, modo: d.modoOp});
   if (d.le && !d.act) { fecharSheet(); return abrirLe(+d.le); }
   if (d.hid && !d.act) { fecharSheet(); return abrirHid(d.hid); }
   if (d.hst !== undefined && t.closest('.seg')) { S.hst = d.hst; S.limite = PAGINA; render(); return; }
@@ -1540,6 +1633,7 @@ document.addEventListener('click', async e => {
   if (t.id === 'salvarInsp') return salvarInspecao(+d.n, t);
   switch (d.act) {
     case 'fechar': return fecharSheet();
+    case 'aparencia': return abrirAparencia();
     case 'logout': return sair();
     case 'mais': S.limite += PAGINA; return render();
     case 'fila': return abrirFila();
@@ -1659,14 +1753,13 @@ function registrarSW() {
 
 /* ------------------------------------------------------------------ início */
 async function iniciar() {
-  const splashMin = new Promise(r => setTimeout(r, 1500));
-  const pularSplash = () => { const s = $('splash'); s.classList.add('out'); setTimeout(() => s.remove(), 450); };
-  $('skip').addEventListener('click', pularSplash);
+  try { aplicarAparencia(JSON.parse(localStorage.getItem('fs-aparencia'))); } catch (_) {}
+  const pularSplash = () => { const s = $('splash'); if (!s) return; s.classList.add('out'); setTimeout(() => s.remove(), 350); };
   montarTeclado();
   registrarSW();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const params = new URLSearchParams(location.search);
-  if (!temConfig()) { await splashMin; pularSplash(); mostrar('setup'); return; }
+  if (!temConfig()) { pularSplash(); mostrar('setup'); return; }
   try {
     await DB.abrir();
     const [les, insp, fila, listas, reinc, ultima, hid] = await Promise.all([DB.all('les'), DB.all('insp'), DB.all('fila'), kv.get('listas'), kv.get('reinc'), kv.get('ultimaSync'), kv.get('hid')]);
@@ -1685,7 +1778,6 @@ async function iniciar() {
   } catch (e) {
     toast('Este navegador bloqueou o armazenamento local. Use o Chrome atualizado.', 8000);
   }
-  await splashMin;
   pularSplash();
   if (location.hash === '#consulta' || params.get('le')) { abrirConsulta(params.get('le')); return; }
   const r = await recentes().catch(() => []);
