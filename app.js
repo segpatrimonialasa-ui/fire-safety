@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.3.1';
+const VERSAO = '1.3.2';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -748,7 +748,8 @@ const VAZIO_HID = {rec: 0, rep: 0, visitas: [], irreg: []};
 const hidE = c => hidIndice().get(c) || VAZIO_HID;
 // ok = recolhido neste ciclo; pe = pendente; na = sem mangueiras previstas
 const hidStatus = h => (hidE(h.codigo).visitas.length ? 'ok' : h.mangueiras > 0 ? 'pe' : 'na');
-const faltaHid = h => { const e = hidE(h.codigo); return e.visitas.length ? Math.max(h.mangueiras - e.rec, 0) : 0; };
+// regra do Samuel: recolhidas + repostas no ciclo não passam das mangueiras do cadastro (HE 4, HI 2)
+const faltaHid = h => { const e = hidE(h.codigo); return e.visitas.length ? Math.max(h.mangueiras - e.rec - e.rep, 0) : 0; };
 const HST = {ok: 'Recolhido', pe: 'Pendente', na: 'Sem mangueiras'};
 const hStH = s => `<span class="st ${s === 'ok' ? 'ok' : 'pe'}" title="${HST[s]}"><i>${s === 'ok' ? CK : ''}</i><span class="tx">${HST[s]}</span></span>`;
 const HID_SIT = [
@@ -815,7 +816,7 @@ function textoVisita(x) {
 function abrirHid(c) {
   const h = S.hid.get(c); if (!h) return;
   const e = hidE(c), s = hidStatus(h), falta = faltaHid(h);
-  const sit = s === 'ok' ? `${e.rec} de ${qtdM(h.mangueiras)} recolhida${e.rec === 1 ? '' : 's'} neste ciclo${falta ? ` · <span class="red">faltam ${falta}</span>` : ''}`
+  const sit = s === 'ok' ? `${e.rec} recolhida${e.rec === 1 ? '' : 's'}${e.rep ? ` e ${e.rep} reposta${e.rep === 1 ? '' : 's'}` : ''} · ${e.rec + e.rep} de ${h.mangueiras} neste ciclo${falta ? ` · <span class="red">faltam ${falta}</span>` : ''}`
     : s === 'pe' ? 'Ainda sem recolhimento neste ciclo' : 'Sem mangueiras previstas no cadastro';
   const gps = h.lat != null ? `${fCoord(h.lat)}, ${fCoord(h.lng)}${h.precisao_m ? ' · ±' + h.precisao_m + ' m' : ''}<br><a class="link" href="https://www.google.com/maps?q=${encodeURIComponent(h.lat + ',' + h.lng)}" target="_blank" rel="noopener">Abrir no mapa</a>`
     : '<span class="red">Não registrado</span>';
@@ -875,9 +876,11 @@ const CAMPOS_RECOLH = [['rec_25', 'Recolhidas 2½"'], ['rec_15', 'Recolhidas 1½
 function recolherHid(c) {
   const h = S.hid.get(c); if (!h) return;
   const e = hidE(c);
-  S.rc = {cod: c, q: {rec_15: 0, rec_25: 0, rep_15: 0, rep_25: 0}, antes: e.rec};
+  const antes = e.rec + e.rep;
+  S.rc = {cod: c, q: {rec_15: 0, rec_25: 0, rep_15: 0, rep_25: 0}, antes};
   sheet(cab('Recolhimento para teste hidrostático', h.codigo) +
-    `<p class="note" style="margin-top:-6px">${qtdM(h.mangueiras)} no cadastro${e.rec ? ` · ${e.rec} já recolhida${e.rec === 1 ? '' : 's'} neste ciclo` : ''}. Informe o que foi retirado e o que foi reposto agora.</p>` +
+    `<p class="note" style="margin-top:-6px">${qtdM(h.mangueiras)} no cadastro${antes ? ` · ${antes} já registrada${antes === 1 ? '' : 's'} neste ciclo` : ''}. Recolhidas e repostas somadas não passam de ${h.mangueiras}.</p>` +
+    (antes >= h.mangueiras ? `<div class="warnbox">Este hidrante já está completo neste ciclo.</div>` : '') +
     `<div class="qlist">${CAMPOS_RECOLH.map(([k, t]) => `<div class="qi"><div><b>${t}</b></div><div class="stp"><button type="button" data-act="rcMenos" data-rk="${k}" aria-label="Diminuir ${t}">−</button><input class="in" data-rq="${k}" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="0" aria-label="${t}"><button type="button" data-act="rcMais" data-rk="${k}" aria-label="Aumentar ${t}">+</button></div></div>`).join('')}</div>` +
     `<div class="totbar" id="rcTot" aria-live="polite" style="margin-top:14px"></div>` +
     `<div id="rcFalta" class="hide"><div class="warnbox" id="rcFaltaTx"></div><div class="fld"><label for="rcJust">Justificativa da falta (obrigatória)</label><textarea class="in" id="rcJust" rows="2" maxlength="500"></textarea></div></div>` +
@@ -888,29 +891,33 @@ function recolherHid(c) {
 }
 function rcQtd(k, v) {
   const r = S.rc; if (!r) return;
-  r.q[k] = Math.max(0, Math.min(50, parseInt(v, 10) || 0));
+  const h = S.hid.get(r.cod);
+  const outros = Object.entries(r.q).filter(([c]) => c !== k).reduce((a, [, n]) => a + n, 0);
+  const max = Math.max(0, h.mangueiras - r.antes - outros);
+  const pedido = Math.max(0, parseInt(v, 10) || 0);
+  if (pedido > max) toast(`O ${h.codigo} tem ${qtdM(h.mangueiras)} no cadastro. Recolhidas e repostas somadas não passam disso.`, 4000);
+  r.q[k] = Math.min(pedido, max);
   const inp = document.querySelector(`[data-rq="${k}"]`);
   if (inp && inp.value !== (r.q[k] ? String(r.q[k]) : '')) inp.value = r.q[k] || '';
   rcAtualizar();
 }
 function rcFalta() {
   const r = S.rc, h = S.hid.get(r.cod);
-  return Math.max(h.mangueiras - r.antes - r.q.rec_15 - r.q.rec_25, 0);
+  return Math.max(h.mangueiras - r.antes - r.q.rec_15 - r.q.rec_25 - r.q.rep_15 - r.q.rep_25, 0);
 }
 function rcAtualizar() {
   const r = S.rc; if (!r || !$('rcTot')) return;
   const h = S.hid.get(r.cod), rec = r.q.rec_15 + r.q.rec_25, rep = r.q.rep_15 + r.q.rep_25, falta = rcFalta();
-  const total = r.antes + rec;
+  const total = r.antes + rec + rep;
   $('rcTot').innerHTML = `<b>${rec}</b> recolhida${rec === 1 ? '' : 's'}<span>·</span><b>${rep}</b> reposta${rep === 1 ? '' : 's'}<span>·</span>${total} de ${h.mangueiras} no ciclo`;
   $('rcFalta').classList.toggle('hide', !falta);
   if (falta) $('rcFaltaTx').textContent = `Faltam ${qtdM(falta)} para completar o hidrante. A falta entra como não conformidade no resumo das 23h.`;
-  else if (total > h.mangueiras) { $('rcFalta').classList.remove('hide'); $('rcFaltaTx').textContent = `Mais mangueiras do que o cadastro (${h.mangueiras}). Confira a quantidade ou corrija o cadastro.`; }
-  const j = $('rcJust'); if (j) j.closest('.fld').classList.toggle('hide', !falta);
 }
 async function salvarRecolh(btn) {
   const r = S.rc; if (!r) return;
   const h = S.hid.get(r.cod), falta = rcFalta();
   const just = ($('rcJust').value || '').trim(), obs = ($('rcObs').value || '').trim();
+  if (!falta && !Object.values(r.q).some(Boolean)) { toast('Nada a registrar: o hidrante já está completo neste ciclo.'); return; }
   if (falta && !just) { toast('Faltam ' + qtdM(falta) + '. Escreva a justificativa.'); $('rcJust').focus(); return; }
   ocupado(btn, true, 'Salvando…');
   const agora = new Date().toISOString();
