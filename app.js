@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.0.0';
+const VERSAO = '1.1.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -108,7 +108,6 @@ const S = {
   reinc: {}, ncTipos: [], motivos: [], usuarios: null, destinatarios: null,
   ultimaSync: null,
   view: 'les', q: '', area: '', grupo: '', st: '', limite: PAGINA,
-  pArea: '', pGrupo: '',
   pin: '', loginEmail: '', modoPin: 'entrar', novoPin: null,
   ultimoToque: Date.now(),
   idx: null,
@@ -379,14 +378,13 @@ async function sincronizar() {
 /* ------------------------------------------------------------------ navegação */
 const IC = {
   les: '<path d="M9 6h6v3a3 3 0 0 1 2 3v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a3 3 0 0 1 2-3z"/><path d="M10 6V3h4v3M14 4h4l2 3"/>',
-  pend: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   painel: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   admin: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
 };
-const TITULOS = {les: 'Extintores', pend: 'Pendentes', painel: 'Painel', admin: 'Administração'};
+const TITULOS = {les: 'Extintores', painel: 'Painel', admin: 'Administração'};
 function rail() {
   const pend = lesAtivos().filter(l => status(l.numero) !== 'ok').length;
-  const it = [['les', 'Extintores'], ['pend', 'Pendentes', pend], ['painel', 'Painel']];
+  const it = [['les', 'Extintores', pend], ['painel', 'Painel']];
   if (podeUsuarios()) it.push(['admin', 'Admin']);
   $('rail').innerHTML = '<div class="brand">Fire Safety <b>2.0</b></div>' +
     it.map(([k, t, c]) => `<button class="nav${S.view === k ? ' on' : ''}" data-nav="${k}" type="button"${S.view === k ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>${t}${c ? `<span class="ct">${c}</span>` : ''}</button>`).join('') +
@@ -402,8 +400,7 @@ function render() {
     v.innerHTML = `<div class="empty">${S.sincronizando ? 'Baixando a base de LEs pela primeira vez…' : S.online ? 'Nenhum LE carregado ainda.' : 'Sem sinal. A base de LEs será baixada quando a conexão voltar.'}</div>`;
     return;
   }
-  if (S.view === 'les') v.innerHTML = vLes(false);
-  else if (S.view === 'pend') v.innerHTML = vLes(true);
+  if (S.view === 'les') v.innerHTML = vLes();
   else if (S.view === 'painel') v.innerHTML = vPainel();
   else if (S.view === 'admin') v.innerHTML = vAdmin();
 }
@@ -411,35 +408,51 @@ function render() {
 /* ------------------------------------------------------------------ lista de LEs */
 const areas = () => [...new Set(lesAtivos().map(l => l.area).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 const grupos = () => [...new Set(lesAtivos().map(l => l.grupo).filter(Boolean))].sort();
-function filtrar(pend) {
-  const q = S.q.replace(/\D/g, '');
-  const area = pend ? S.pArea : S.area, grupo = pend ? S.pGrupo : S.grupo;
-  let L = lesAtivos().filter(l => (!q || String(l.numero).startsWith(q)) && (!area || l.area === area) && (!grupo || l.grupo === grupo));
-  if (pend) L = L.filter(l => status(l.numero) !== 'ok');
-  else if (S.st) L = L.filter(l => status(l.numero) === S.st);
-  return L.sort((a, b) => a.numero - b.numero);
+const ultimaDoMes = n => { const e = indice().porLe.get(n); return e && e.ultima; };
+const vencido = l => { const v = mesValidade(l.validade); return !!v && v < indice().mes; };
+// Situações da lista. "Pendentes" inclui os que estão aguardando, como manda a regra do mês.
+const SITUACOES = [
+  ['', 'Todos', () => true],
+  ['pe', 'Pendentes', l => status(l.numero) !== 'ok'],
+  ['ag', 'Aguardando', l => status(l.numero) === 'ag'],
+  ['ok', 'Inspecionados', l => status(l.numero) === 'ok'],
+  ['nc', 'Não conformes', l => { const u = ultimaDoMes(l.numero); return !!u && u.status === 'nc'; }],
+  ['venc', 'Vencidos', vencido],
+];
+const filtroSit = k => (SITUACOES.find(x => x[0] === k) || SITUACOES[0])[2];
+function filtrar(opts) {
+  const o = Object.assign({q: S.q, area: S.area, grupo: S.grupo, st: S.st}, opts);
+  const q = (o.q || '').replace(/\D/g, '');
+  const f = filtroSit(o.st);
+  return lesAtivos().filter(l => (!q || String(l.numero).startsWith(q)) && (!o.area || l.area === o.area) && (!o.grupo || (o.grupo === 'Sem grupo' ? !l.grupo : l.grupo === o.grupo)) && f(l));
 }
 function linha(l) {
-  const s = status(l.numero);
+  let s = stH(status(l.numero));
+  const u = ultimaDoMes(l.numero);
+  if (S.st === 'nc' && u) s = `<span class="st nc" title="Não conforme"><i>!</i><span class="tx">Não conforme</span></span>`;
   const pendFila = S.fila.some(f => f.tipo === 'insp' && f.dados.le === l.numero);
-  return `<button type="button" class="row" data-le="${l.numero}"><span class="le">${l.numero}</span><span><span class="t1">${esc(l.area || 'Área não informada')}${l.grupo ? ' · ' + esc(l.grupo) : ''}</span><span class="sub">${esc(l.localizacao || 'Localização não informada')}${l.tipo ? ' · ' + esc(l.tipo) + ' ' + esc(fCarga(l)) : ''}</span></span>${stH(s, pendFila ? ' <span class="q">· na fila</span>' : '')}</button>`;
+  let sub = esc(l.localizacao || 'Localização não informada') + (l.tipo ? ' · ' + esc(l.tipo) + ' ' + esc(fCarga(l)) : '');
+  if (S.st === 'nc' && u && u.tipos && u.tipos.length) sub = `<span class="red">${esc(u.tipos.join(', '))}</span> · ` + sub;
+  if (S.st === 'venc' || (vencido(l) && S.st !== '')) sub = `<span class="red">Validade ${fValidade(l.validade)}</span> · ` + sub;
+  return `<button type="button" class="row" data-le="${l.numero}"><span class="le">${l.numero}</span><span><span class="t1">${esc(l.area || 'Área não informada')}${l.grupo ? ' · ' + esc(l.grupo) : ''}</span><span class="sub">${sub}</span></span><span class="r">${s}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
 }
-function vLes(pend) {
-  const L = filtrar(pend);
-  const area = pend ? S.pArea : S.area, grupo = pend ? S.pGrupo : S.grupo;
+function vLes() {
+  const L = filtrar().sort((a, b) => a.numero - b.numero);
+  // contagens de cada situação respeitam busca, área e grupo; as de grupo respeitam busca, área e situação
+  const nSit = SITUACOES.map(([k]) => filtrar({st: k}).length);
+  const gs = grupos(); if (lesAtivos().some(l => !l.grupo)) gs.push('Sem grupo');
+  const nGr = gs.map(g => filtrar({grupo: g}).length);
   let h = `<div class="bar"><input class="in" id="q" inputmode="numeric" pattern="[0-9]*" placeholder="Nº do LE" value="${esc(S.q)}" aria-label="Buscar pelo número do LE">` +
-    `<select class="in" id="fArea" aria-label="Área"><option value="">Todas as áreas</option>${areas().map(a => `<option${area === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select>` +
-    `<select class="in" id="fGrupo" aria-label="Grupo" style="flex:0 1 160px"><option value="">Grupos</option>${grupos().map(g => `<option${grupo === g ? ' selected' : ''}>${esc(g)}</option>`).join('')}</select>`;
-  if (!pend) h += `<div class="seg" role="group" aria-label="Situação">${[['', 'Todos'], ['ok', 'Inspecionados'], ['pe', 'Pendentes'], ['ag', 'Aguardando']].map(([k, t]) => `<button type="button" data-st="${k}" class="${S.st === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
-  h += `</div><p class="count">${L.length} LE${L.length === 1 ? '' : 's'} · situação de ${nomeMes(indice().mes)}</p>`;
-  if (pend) {
-    const base = lesAtivos().filter(l => status(l.numero) !== 'ok' && (!S.pGrupo || l.grupo === S.pGrupo));
-    const by = {}; base.forEach(l => { const a = l.area || 'Área não informada'; by[a] = (by[a] || 0) + 1; });
-    const bg = {}; lesAtivos().filter(l => status(l.numero) !== 'ok').forEach(l => { const g = l.grupo || 'Sem grupo'; bg[g] = (bg[g] || 0) + 1; });
-    h += `<div class="chips" style="margin-bottom:10px">${Object.entries(bg).sort().map(([g, n]) => `<button type="button" class="chip${S.pGrupo === g ? ' on' : ''}" data-pgrupo="${esc(g)}">${esc(g)} · ${n}</button>`).join('')}</div>`;
-    h += `<div class="chips" style="margin-bottom:16px">${Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([a, n]) => `<button type="button" class="chip${S.pArea === a ? ' on' : ''}" data-parea="${esc(a)}">${esc(a)} · ${n}</button>`).join('')}</div>`;
+    `<select class="in" id="fArea" aria-label="Área"><option value="">Todas as áreas</option>${areas().map(a => `<option${S.area === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
+  h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${SITUACOES.map(([k, t], i) => `<button type="button" data-st="${k}" class="${S.st === k ? 'on' : ''}"${S.st === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nSit[i]}</span></button>`).join('')}</div>` +
+    `<div class="seg" role="group" aria-label="Grupo"><button type="button" data-grp="" class="${!S.grupo ? 'on' : ''}">Todos os grupos</button>${gs.map((g, i) => `<button type="button" data-grp="${esc(g)}" class="${S.grupo === g ? 'on' : ''}">${esc(g)}<span class="n">${nGr[i]}</span></button>`).join('')}</div></div>`;
+  h += `<p class="count">${L.length} LE${L.length === 1 ? '' : 's'} · situação de ${nomeMes(indice().mes)}${S.st === 'venc' ? ' · validade contada por mês' : ''}</p>`;
+  if (S.st === 'pe' && !S.area) {
+    const by = {}; L.forEach(l => { const a = l.area || 'Área não informada'; by[a] = (by[a] || 0) + 1; });
+    const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    if (top.length > 1) h += `<div class="chips atalho" style="margin-bottom:16px" aria-label="Atalho por área">${top.map(([a, n]) => `<button type="button" class="chip" data-parea="${esc(a)}">${esc(a)} · ${n}</button>`).join('')}</div>`;
   }
-  if (!L.length) h += `<div class="empty">${pend ? 'Nenhum LE pendente com estes filtros.' : 'Nenhum LE encontrado.'}</div>`;
+  if (!L.length) h += `<div class="empty">Nenhum LE com estes filtros.</div>`;
   h += `<div class="list">${L.slice(0, S.limite).map(linha).join('')}</div>`;
   if (L.length > S.limite) h += `<button class="ghost more" type="button" data-act="mais">Mostrar mais ${Math.min(PAGINA, L.length - S.limite)}</button>`;
   return h;
@@ -779,10 +792,10 @@ document.addEventListener('click', async e => {
   const d = t.dataset;
   if (d.k) return tecla(d.k);
   if (d.recent) { $('loginEmail').value = d.recent; S.loginEmail = d.recent; S.pin = ''; pontos(); document.querySelectorAll('[data-recent]').forEach(b => b.classList.toggle('on', b === t)); $('lgErr').textContent = ''; return; }
-  if (d.nav) { S.view = d.nav; S.limite = PAGINA; S.q = ''; render(); window.scrollTo(0, 0); return; }
+  if (d.nav) { S.view = d.nav; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
   if (d.st !== undefined && t.closest('.seg')) { S.st = d.st; S.limite = PAGINA; render(); return; }
-  if (d.parea !== undefined) { S.pArea = S.pArea === d.parea ? '' : d.parea; S.limite = PAGINA; render(); return; }
-  if (d.pgrupo !== undefined) { S.pGrupo = S.pGrupo === d.pgrupo ? '' : d.pgrupo; S.pArea = ''; S.limite = PAGINA; render(); return; }
+  if (d.grp !== undefined && t.closest('.seg')) { S.grupo = d.grp; S.limite = PAGINA; render(); return; }
+  if (d.parea !== undefined) { S.area = d.parea; S.limite = PAGINA; render(); return; }
   if (d.le && !d.act) { fecharSheet(); return abrirLe(+d.le); }
   if (t.classList.contains('opt')) return detalhe(d.v);
   if (t.id === 'salvarInsp') return salvarInspecao(+d.n, t);
@@ -834,8 +847,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', async e => {
   const t = e.target;
-  if (t.id === 'fArea') { if (S.view === 'pend') S.pArea = t.value; else S.area = t.value; S.limite = PAGINA; render(); }
-  if (t.id === 'fGrupo') { if (S.view === 'pend') S.pGrupo = t.value; else S.grupo = t.value; S.limite = PAGINA; render(); }
+  if (t.id === 'fArea') { S.area = t.value; S.limite = PAGINA; render(); }
   if (t.id === 'foto' && t.files && t.files[0]) {
     try { S.foto = await reduzirFoto(t.files[0]); $('fotoPrev').innerHTML = `<img src="${S.foto}" alt="Foto anexada">`; }
     catch (_) { toast('Não foi possível ler a foto.'); }
