@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.2.0';
+const VERSAO = '1.2.1';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -973,7 +973,7 @@ function vAdmin() {
     h += listaEditavel('motivos', 'Motivos de aguardando inspeção', 'Usados quando não é possível inspecionar o LE.', S.motivos);
     const ds = S.destinatarios || [];
     h += `<section><h3>Destinatários de e-mail</h3><p>Diário: resumo das 23h. Mensal: apuração do dia 1º. Remessa: aparece para escolha na nova remessa.</p>` +
-      ds.map((d, i) => `<div class="it"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Diário'], ['mensal', 'Mensal'], ['remessa', 'Remessa']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}<button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover">×</button></div></div>`).join('') +
+      ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Diário'], ['mensal', 'Mensal'], ['remessa', 'Remessa']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}<button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover">×</button></div></div>`).join('') +
       `<form class="add" data-form="dest" onsubmit="return false"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
     h += secaoPrecos();
   }
