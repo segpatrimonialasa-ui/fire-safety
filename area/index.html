@@ -12,28 +12,31 @@
 <title>Extintores e hidrantes</title>
 <link rel="icon" href="../icon-192.png" type="image/png">
 <link rel="preload" href="../fontes/inter.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="area.css?v=1.12.1">
+<link rel="stylesheet" href="area.css?v=1.12.2">
 </head>
 <body>
-<header><img src="../emblema.webp" alt="" width="40" height="40"><div><b>Segurança Patrimonial</b><small>Extintores e hidrantes</small></div></header>
+<header><img src="../emblema.webp" alt="" width="40" height="40"><div><b>Segurança Patrimonial</b><small>Extintores e hidrantes</small></div><button type="button" id="casa" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.5 12 4l8.5 7.5M6 9.6V20h4.5v-5.5h3V20H18V9.6"/></svg>Menu</button></header>
 <main>
   <a class="voltar" id="voltar" href="../" hidden>Voltar</a>
-  <nav class="abas" aria-label="O que você quer fazer"><button type="button" data-aba="con">Consultar</button><button type="button" data-aba="rel">Relatar problema</button><button type="button" data-aba="tro">Pedir troca</button></nav>
+
+  <section id="menu" hidden>
+    <h1 tabindex="-1">O que você precisa fazer?</h1>
+    <nav class="menu"><button type="button" data-ir="con">Consultar inspeção de extintor</button><button type="button" data-ir="rel" data-tipo="LE">Relatar irregularidade em extintor</button><button type="button" data-ir="rel" data-tipo="HID">Relatar irregularidade em hidrante</button><button type="button" data-ir="tro">Solicitar troca de extintor</button></nav>
+  </section>
 
   <section id="con" hidden>
-    <h1>Consultar extintor</h1>
+    <h1 tabindex="-1">Consultar inspeção</h1>
     <div class="busca aberta" data-busca="con"></div>
     <div id="res" aria-live="polite" hidden>
       <p class="num" id="resNum"></p><p class="sit" id="resSit"></p><p id="resLoc"></p><p class="nota" id="resUlt"></p>
-      <div class="acoes"><button type="button" class="sec" data-ir="rel">Relatar problema</button><button type="button" class="sec" data-ir="tro">Pedir troca</button></div>
+      <div class="acoes"><button type="button" class="sec" data-levar="rel">Relatar irregularidade</button><button type="button" class="sec" data-levar="tro">Solicitar troca</button></div>
     </div>
   </section>
 
   <section id="rel" hidden>
-    <h1>Relatar problema</h1>
+    <h1 tabindex="-1" id="relTit"></h1>
     <div class="aviso" hidden></div>
     <form id="fRel" autocomplete="off" novalidate>
-      <div class="onde" role="group" aria-label="Onde está o problema"><button type="button" data-onde="LE">Extintor</button><button type="button" data-onde="HID">Hidrante</button></div>
       <div class="busca" data-busca="rel"></div>
       <fieldset><legend>O que você viu</legend><div id="probs"></div></fieldset>
       <div class="campo"><label for="relDet" id="relDetLb">Detalhe (opcional)</label><textarea id="relDet" rows="3" maxlength="300"></textarea></div>
@@ -45,7 +48,7 @@
   </section>
 
   <section id="tro" hidden>
-    <h1>Pedir troca de extintor</h1>
+    <h1 tabindex="-1">Solicitar troca de extintor</h1>
     <div class="aviso" hidden></div>
     <form id="fTro" autocomplete="off" novalidate>
       <div class="busca" data-busca="tro"></div>
@@ -53,19 +56,19 @@
       <div class="campo area" hidden><label for="troSig">Sua área (opcional)</label><select id="troSig"><option value="">Selecione a sigla</option></select></div>
       <div class="campo"><label for="troCon">Seu nome e ramal (opcional)</label><input id="troCon" maxlength="80"></div>
       <p class="erro" role="alert"></p>
-      <button class="pri" type="submit">Pedir troca</button>
+      <button class="pri" type="submit">Solicitar troca</button>
     </form>
   </section>
 
   <section id="fim" hidden>
     <h1 id="fimTit" tabindex="-1"></h1><p id="fimTx"></p>
-    <button type="button" class="sec" data-ir="con">Voltar à consulta</button>
+    <button type="button" class="sec" data-ir="menu">Voltar ao menu</button>
   </section>
 
   <footer><p id="priv" hidden>Nome e ramal só aparecem para a liderança da brigada e são apagados 90 dias depois do atendimento.</p><p>Troca de extintor ou dúvida: ramal 7222</p></footer>
 </main>
 <noscript><p>Ative o JavaScript para usar esta página, ou ligue para o ramal 7222.</p></noscript>
 <script src="../config.js"></script>
-<script src="area.js?v=1.12.1"></script>
+<script src="area.js?v=1.12.2"></script>
 </body>
 </html>
