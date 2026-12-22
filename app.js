@@ -2,9 +2,10 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.11.0';
+const VERSAO = '1.11.1';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
+const PIN_TAM = 6, PIN_ANTIGO = 4;
 const INATIVIDADE_MS = 30 * 60 * 1000;
 const SYNC_MS = 60 * 1000;
 const REINC_MS = 6 * 60 * 60 * 1000;
@@ -29,7 +30,7 @@ const ultimoDia = ym => { const [y, m] = ym.split('-').map(Number); return ym + 
 const fCarga = l => l.carga != null ? String(l.carga).replace('.', ',') + ' ' + (l.unidade || '').toLowerCase() : '';
 const temConfig = () => CFG.url && CFG.chave && !/COLE_AQUI/.test(CFG.url + CFG.chave);
 const ERROS = {
-  LOGIN_INVALIDO: 'E-mail ou PIN incorretos.',
+  LOGIN_INVALIDO: 'E-mail ou PIN incorretos. Se o PIN novo não chegou a ser salvo, use o antigo.',
   BLOQUEADO: 'Muitas tentativas. Aguarde ou peça ao líder para redefinir o PIN.',
   PIN_INVALIDO: 'PIN recusado. Crie outro, diferente do atual.',
   SESSAO_INVALIDA: 'Sessão expirada. Entre novamente com seu PIN.',
@@ -114,7 +115,7 @@ const S = {
   reinc: {}, ncTipos: [], motivos: [], usuarios: null, destinatarios: null,
   ultimaSync: null,
   view: 'les', q: '', area: '', grupo: '', st: '', limite: PAGINA,
-  pin: '', pinTam: 4, pinOcupado: false, loginEmail: '', modoPin: 'entrar', novoPin: null,
+  pin: '', pinOcupado: false, loginEmail: '', modoPin: 'entrar', novoPin: null,
   ultimoToque: Date.now(),
   idx: null,
   rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
@@ -159,10 +160,8 @@ const isAdmin = () => S.user && S.user.perfil === 'Admin';
 const banco17 = () => S.bancoV >= '1.7';
 // envio das mangueiras para teste: só Admin e Líder, e só com o banco 1.7
 const podeMang = () => banco17() && podeUsuarios();
-// banco 1.11 (PIN de 6 números): Operacional não altera validade e CII no cadastro nem o acompanhamento da remessa
-const banco111 = () => S.pinTam === 6;
-const podeCarga = () => podeUsuarios() || !banco111();
-const podeAcompanhar = () => podeUsuarios() || !banco111();
+// Operacional não altera validade e CII no cadastro nem o acompanhamento da remessa (vale também no banco 1.11)
+const podeCarga = podeUsuarios, podeAcompanhar = podeUsuarios;
 
 /* ------------------------------------------------------------------ interface básica */
 /* relógio do aparelho diferente do servidor: avisa uma vez por sessão (o servidor corrige o horário dos registros) */
@@ -176,7 +175,7 @@ function avisarRelogio(desvio) {
 const atraso = x => x && x.recebido_em && x.inspetor !== 'planilha' && Date.parse(x.recebido_em) - Date.parse(x.feito_em) > 3600e3 ? ' · enviado em ' + fDataHora(x.recebido_em) : '';
 function toast(t, ms = 2800) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
 function mostrar(id) { ['setup', 'login', 'app', 'consulta'].forEach(s => $(s).classList.toggle('hide', s !== id)); }
-function sheet(html) { fecharSheet(); const d = document.createElement('div'); d.className = 'sheet'; d.innerHTML = '<div role="dialog" aria-modal="true">' + html + '</div>'; d.addEventListener('click', e => { if (e.target === d) fecharSheet(); }); document.body.appendChild(d); const f = d.querySelector('.x'); if (f) f.focus(); return d; }
+function sheet(html, fixa) { fecharSheet(); const d = document.createElement('div'); d.className = 'sheet'; d.innerHTML = '<div role="dialog" aria-modal="true">' + html + '</div>'; d.addEventListener('click', e => { if (e.target === d && !fixa) fecharSheet(); }); document.body.appendChild(d); const f = d.querySelector('.x'); if (f) f.focus(); return d; }
 function fecharSheet() { document.querySelectorAll('.sheet').forEach(s => s.remove()); }
 const sheetAberto = () => !!document.querySelector('.sheet');
 const cab = (sub, titulo) => `<div class="sh-h"><div><p class="note" style="margin:0">${esc(sub)}</p><h3>${esc(titulo)}</h3></div><button class="x" type="button" data-act="fechar" aria-label="Fechar">×</button></div>`;
@@ -276,36 +275,39 @@ async function telaLogin(email) {
   $('lgEmailBox').classList.remove('hide');
   $('pinLabel').textContent = 'PIN';
   $('lgConsulta').classList.remove('hide');
-  $('lgErr').textContent = '';
+  avisoLogin('');
   const r = await recentes();
   $('recentBox').classList.toggle('hide', !r.length);
   $('recent').innerHTML = r.map(u => `<button type="button" class="chip${u.email === S.loginEmail ? ' on' : ''}" data-recent="${esc(u.email)}">${esc(u.nome)}</button>`).join('');
   pontos();
   mostrar('login');
 }
-// tamanho do PIN: 4 até o banco 1.11, 6 depois dele. O aparelho aprende na resposta do login.
-async function definirPinTam(n) { if (n !== S.pinTam) { S.pinTam = n; await kv.set('pinTam', n); } }
 function pontos() {
-  const d = $('dots');
-  while (d.children.length < S.pinTam) d.appendChild(document.createElement('i'));
-  while (d.children.length > S.pinTam) d.lastElementChild.remove();
-  [...d.children].forEach((x, i) => x.classList.toggle('on', i < S.pin.length));
+  [...$('dots').children].forEach((x, i) => x.classList.toggle('on', i < S.pin.length));
   $('pinIr').classList.toggle('on', podeEntrar());
+  // parou no 4º número: explica a tecla Entrar (quem digita os 6 direto não vê)
+  clearTimeout(S.dicaPin);
+  if (podeEntrar()) S.dicaPin = setTimeout(() => { if (podeEntrar() && !S.pinOcupado) avisoLogin('PIN antigo, de 4 números? Toque em Entrar.', true); }, 700);
+  else if (S.modoPin === 'entrar' && S.pin) avisoLogin('');
 }
-// quem ainda tem PIN de 4 entra pelo botão; com 6 números entra sozinho
-const podeEntrar = () => S.modoPin === 'entrar' && S.pin.length >= 4 && S.pin.length < S.pinTam;
+// quem ainda tem o PIN antigo, de 4, entra pelo botão; com 6 números entra sozinho
+const podeEntrar = () => S.modoPin === 'entrar' && S.pin.length === PIN_ANTIGO;
 function montarTeclado() {
   $('pad').innerHTML = ['1','2','3','4','5','6','7','8','9','','0','⌫'].map(k => k ? `<button type="button" data-k="${k}" aria-label="${k === '⌫' ? 'Apagar' : k}">${k === '⌫' ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h11v14H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/></svg>' : k}</button>` : '<button type="button" class="ir" id="pinIr" data-k="ir">Entrar</button>').join('');
 }
-function erroLogin(m) { $('lgErr').textContent = m; $('dots').classList.remove('shake'); void $('dots').offsetWidth; $('dots').classList.add('shake'); S.pin = ''; pontos(); }
+function avisoLogin(t, neutro) { const e = $('lgErr'); e.textContent = t; e.classList.toggle('neutro', !!neutro); }
+// nada é salvo até repetir o PIN: a tela diz qual vale, para quem fechar o app no meio
+const PIN_VALE = 'O PIN antigo vale até aparecer “PIN criado”.';
+function reiniciarNovoPin(m) { S.modoPin = 'novo1'; S.novoPin = null; $('pinLabel').textContent = 'Digite o PIN novo'; erroLogin(m); }
+function erroLogin(m) { avisoLogin(m); $('dots').classList.remove('shake'); void $('dots').offsetWidth; $('dots').classList.add('shake'); S.pin = ''; pontos(); }
 async function tecla(k) {
   if (S.pinOcupado) return;
   if (k === '⌫') { S.pin = S.pin.slice(0, -1); pontos(); return; }
   if (k === 'ir') { if (!podeEntrar()) return; }
   else {
-    if (S.pin.length >= S.pinTam) return;
+    if (S.pin.length >= PIN_TAM) return;
     S.pin += k; pontos();
-    if (S.pin.length < S.pinTam) return;
+    if (S.pin.length < PIN_TAM) return;
   }
   const pin = S.pin;
   S.pinOcupado = true;
@@ -318,20 +320,18 @@ async function tecla(k) {
 function novoPinDigitado(pin) {
   if (pin === S.pinAtual) { erroLogin('Crie um PIN diferente do atual.'); return; }
   S.novoPin = pin; S.modoPin = 'novo2'; S.pin = ''; pontos();
-  $('pinLabel').textContent = 'Repita o novo PIN'; $('lgErr').textContent = '';
+  $('pinLabel').textContent = 'Repita para salvar'; avisoLogin(PIN_VALE, true);
 }
 async function entrar(pin) {
   const email = $('loginEmail').value.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { erroLogin('Digite o e-mail cadastrado.'); return; }
-  $('lgErr').textContent = 'Verificando…';
+  avisoLogin('Verificando…', true);
   try {
     const r = await rpc('login', {p_email: email, p_pin: pin}, 15000);
     S.online = true;
-    const tamAntes = S.pinTam;
-    if (r.pin_tam || r.erro === 'LOGIN_INVALIDO') await definirPinTam(r.pin_tam || 6);
     if (!r.ok) {
       erroLogin(r.erro === 'BLOQUEADO' && r.ate ? `Muitas tentativas. Bloqueado até ${fHora(r.ate)}. O líder pode redefinir o PIN.`
-        : msgErro(r.erro) + (S.pinTam > tamAntes ? ' Se o seu PIN já tem 6 números, digite os 6.' : ''));
+        : msgErro(r.erro));
       return;
     }
     await kv.set('tok:' + email, r.token);
@@ -355,28 +355,25 @@ async function entrar(pin) {
 }
 function pedirNovoPin() {
   S.modoPin = 'novo1'; S.pin = ''; pontos();
-  $('lgTitle').textContent = `Crie seu PIN de ${S.pinTam} números`;
+  $('lgTitle').textContent = `Crie seu PIN de ${PIN_TAM} números`;
   $('lgEmailBox').classList.add('hide'); $('recentBox').classList.add('hide'); $('lgConsulta').classList.add('hide');
-  $('pinLabel').textContent = 'Novo PIN, só seu';
-  $('lgErr').textContent = '';
+  $('pinLabel').textContent = 'Digite o PIN novo';
+  avisoLogin(PIN_VALE, true);
 }
 async function confirmarNovoPin(pin) {
-  if (pin !== S.novoPin) { S.modoPin = 'novo1'; S.novoPin = null; $('pinLabel').textContent = 'Novo PIN, só seu'; erroLogin('Os PINs não conferem. Digite de novo.'); return; }
-  $('lgErr').textContent = 'Salvando…';
+  if (pin !== S.novoPin) { reiniciarNovoPin('Os PINs não conferem. Digite o PIN novo outra vez.'); return; }
+  avisoLogin('Salvando…', true);
   try {
     const r = await rpc('alterar_pin', {p_token: S.token, p_atual: S.pinAtual, p_novo: pin});
-    if (!r.ok) {
-      // banco já no PIN de 6 e este aparelho ainda não sabia: pede de novo com 6
-      if (r.erro === 'PIN_INVALIDO' && S.pinTam === 4) { await definirPinTam(6); pedirNovoPin(); erroLogin('O PIN agora tem 6 números. Crie o seu.'); return; }
-      S.modoPin = 'novo1'; S.novoPin = null; $('pinLabel').textContent = 'Novo PIN, só seu'; erroLogin(msgErro(r.erro)); return;
-    }
+    // o servidor salvou e a resposta se perdeu (ou a troca foi feita em outro aparelho)
+    if (r.erro === 'PIN_INCORRETO') { await sair(); avisoLogin('O PIN já foi trocado. Entre com o novo.'); return; }
+    if (!r.ok) { reiniciarNovoPin(msgErro(r.erro)); return; }
     await kv.set('pin:' + S.user.email, await hashPin(S.user.email, pin));
     S.pinAtual = null;
-    toast('PIN criado.');
+    toast('PIN criado. Entre sempre com os 6 números.', 5000);
     iniciarSessao();
   } catch (e) {
-    S.modoPin = 'novo1'; S.novoPin = null; $('pinLabel').textContent = 'Novo PIN, só seu';
-    erroLogin(e instanceof ErroRede ? 'Sem sinal. Criar o PIN precisa de internet.' : msgErro(e.message));
+    reiniciarNovoPin(e instanceof ErroRede ? 'Sem sinal. Digite o PIN novo outra vez quando a internet voltar.' : msgErro(e.message));
   }
 }
 async function sair() {
@@ -484,7 +481,6 @@ async function baixar() {
     novos.forEach(i => S.insp.set(i.id, i));
     await DB.putMany('insp', novos);
   }
-  if (r.pin_tam) await definirPinTam(r.pin_tam);
   receberHid(r, completoHid);
   S.ncTipos = r.nc_tipos || S.ncTipos; S.motivos = r.motivos || S.motivos;
   if (r.usuarios) S.usuarios = r.usuarios;
@@ -2174,7 +2170,7 @@ function vAdmin() {
   if (!S.online) return '<div class="empty">A administração precisa de sinal.</div>';
   const us = S.usuarios || [];
   let h = '<div class="adm">';
-  h += `<section><h3>Usuários</h3><p>${isAdmin() ? '' : 'Você cadastra Líderes e Operacionais. '}Novo usuário cria o PIN no primeiro acesso.</p>` +
+  h += `<section><h3>Usuários</h3><p>${isAdmin() ? '' : 'Você cadastra Líderes e Operacionais. '}O app sorteia um PIN provisório, e a pessoa cria o dela na primeira entrada.</p>` +
     us.map(u => `<div class="it"><div>${esc(u.nome)}${u.ativo ? '' : ' <span class="tag">desativado</span>'}<small>${esc(u.email)} · ${esc(u.perfil)}${u.grupo ? ' · ' + esc(u.grupo) : ''}</small></div><div class="r"><button class="ib" type="button" data-act="editarUsuario" data-email="${esc(u.email)}" aria-label="Editar ${esc(u.nome)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div></div>`).join('') +
     `<button class="sec" type="button" data-act="novoUsuario" style="margin-top:12px">Novo usuário</button></section>`;
   const inativos = [...S.les.values()].filter(l => l.ativo === false).sort((a, b) => a.numero - b.numero);
@@ -2216,27 +2212,60 @@ function formUsuario(u) {
     `<div class="fld"><label for="uEmail">E-mail</label><input class="in" id="uEmail" type="email" autocapitalize="off" value="${esc(u.email || '')}"${novo ? '' : ' disabled'}></div>` +
     `<div class="grid2"><div class="fld"><label for="uPerfil">Perfil</label><select class="in" id="uPerfil">${perfis.map(p => `<option${u.perfil === p ? ' selected' : ''}>${p}</option>`).join('')}</select></div>` +
     `<div class="fld"><label for="uGrupo">Grupo</label><select class="in" id="uGrupo"><option value="">Sem grupo</option>${['G1', 'G2', 'G3', 'G4'].map(g => `<option${u.grupo === g ? ' selected' : ''}>${g}</option>`).join('')}</select></div></div>` +
-    `<div class="fld"><label for="uPin">${novo ? 'PIN provisório' : 'Redefinir PIN'} (${S.pinTam} números${novo ? '' : '; vazio mantém o atual'})</label><input class="in" id="uPin" inputmode="numeric" pattern="[0-9]*" maxlength="${S.pinTam}" autocomplete="off"></div>` +
     (novo ? '' : `<label class="ck" style="margin-bottom:16px"><input type="checkbox" id="uAtivo"${u.ativo ? ' checked' : ''}>Usuário ativo</label>`) +
-    `<button class="pri" type="button" data-act="salvarUsuario" data-novo="${novo ? 1 : 0}">${novo ? 'Cadastrar' : 'Salvar'}</button>`);
+    `<button class="pri" type="button" data-act="salvarUsuario" data-novo="${novo ? 1 : 0}">${novo ? 'Cadastrar' : 'Salvar'}</button>` +
+    (!novo && u.ativo ? `<button class="sec" type="button" data-act="redefinirPin" data-email="${esc(u.email)}" style="width:100%;margin-top:10px">Redefinir PIN</button>` : ''));
+}
+/* PIN provisório: sempre sorteado e mostrado uma vez só; um PIN padrão deixaria qualquer um entrar na conta de outro */
+function sortearPin() {
+  const a = new Uint32Array(1), n = 10 ** PIN_TAM, lim = Math.floor(2 ** 32 / n) * n;
+  do crypto.getRandomValues(a); while (a[0] >= lim);
+  return String(a[0] % n).padStart(PIN_TAM, '0');
+}
+function mostrarPin(u, pin, novo) {
+  const msg = `Fire Safety: seu acesso\n\n1. Abra ${new URL('./', location.href).href}\n2. E-mail: ${u.email}\n3. PIN provisório: ${pin}\n\nNa primeira entrada, crie o seu PIN de ${PIN_TAM} números e espere aparecer “PIN criado”.`;
+  const d = sheet(cab(novo ? 'Usuário cadastrado' : 'PIN redefinido', u.nome) +
+    `<div class="pinp"><small>PIN provisório</small><b>${pin.slice(0, 3)} ${pin.slice(3)}</b></div>` +
+    `<label class="lb" for="pinMsg">Mensagem para enviar</label><textarea class="in" id="pinMsg" rows="9" readonly></textarea>` +
+    `<button class="pri" type="button" data-act="copiarPin">Copiar mensagem</button>` +
+    `<p class="note" style="margin:12px 0 0">Envie só para ${esc(u.nome)}. Este PIN não aparece de novo.</p>`, true);
+  d.querySelector('#pinMsg').value = msg;
+}
+async function copiarPin(btn) {
+  const c = $('pinMsg');
+  try { await navigator.clipboard.writeText(c.value); } catch (e) { c.focus(); c.select(); toast('Texto selecionado. Copie pelo menu do aparelho.', 4000); return; }
+  btn.textContent = 'Mensagem copiada'; setTimeout(() => { btn.textContent = 'Copiar mensagem'; }, 2500);
+}
+async function redefinirPin(email, btn) {
+  const u = (S.usuarios || []).find(x => x.email === email); if (!u) return;
+  if (btn.dataset.conf !== '1') { btn.dataset.conf = '1'; btn.textContent = 'Confirmar: o PIN atual deixa de valer'; return; }
+  const pin = sortearPin();
+  ocupado(btn, true, 'Redefinindo…');
+  try {
+    const r = await rpc('salvar_usuario', {p_token: S.token, p: {nome: u.nome, email: u.email, perfil: u.perfil, grupo: u.grupo || '', ativo: true, pin}});
+    if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
+    mostrarPin(u, pin, false);
+  } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal. Redefina outra vez quando a internet voltar.' : msgErro(e.message), 4000); }
 }
 async function salvarUsuario(novo, btn) {
-  const p = {nome: $('uNome').value.trim(), email: $('uEmail').value.trim().toLowerCase(), perfil: $('uPerfil').value, grupo: $('uGrupo').value, pin: $('uPin').value.trim()};
+  const p = {nome: $('uNome').value.trim(), email: $('uEmail').value.trim().toLowerCase(), perfil: $('uPerfil').value, grupo: $('uGrupo').value};
   if (!novo) p.ativo = $('uAtivo').checked;
   if (!p.nome) { toast('Preencha o nome.'); return; }
-  if ((novo || p.pin) && !(/^\d+$/.test(p.pin) && p.pin.length === S.pinTam)) { toast(`O PIN precisa ter ${S.pinTam} números.`); return; }
+  if (novo) {
+    if ((S.usuarios || []).some(u => u.email === p.email)) { toast('Este e-mail já está cadastrado.'); return; }
+    p.pin = sortearPin();
+  }
   ocupado(btn, true, 'Salvando…');
   try {
     const r = await rpc('salvar_usuario', {p_token: S.token, p});
-    if (!r.ok) {
-      ocupado(btn, false); toast(r.erro);
-      if (S.pinTam === 4 && /PIN.*6 números/.test(r.erro)) { await definirPinTam(6); $('uPin').maxLength = 6; $('uPin').focus(); }
-      return;
-    }
-    const d = await rpc('dados', {p_token: S.token, p_desde: new Date().toISOString()});
+    if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
+    // o PIN aparece antes de qualquer outra consulta: se a internet cair agora, ele não se perde
+    if (novo) mostrarPin(p, p.pin, true);
+    const d = await rpc('dados', {p_token: S.token, p_desde: new Date().toISOString()}).catch(e => { if (novo) return {}; throw e; });
     if (d.usuarios) S.usuarios = d.usuarios;
-    fecharSheet(); render();
-    toast(novo ? 'Usuário cadastrado. Informe a ele o PIN provisório.' : 'Usuário atualizado.');
+    if (!novo) fecharSheet();
+    render();
+    if (!novo) toast('Usuário atualizado.');
   } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); }
 }
 
@@ -2269,7 +2298,7 @@ document.addEventListener('click', async e => {
   if (!t) return;
   const d = t.dataset;
   if (d.k) return tecla(d.k);
-  if (d.recent) { $('loginEmail').value = d.recent; S.loginEmail = d.recent; S.pin = ''; pontos(); document.querySelectorAll('[data-recent]').forEach(b => b.classList.toggle('on', b === t)); $('lgErr').textContent = ''; return; }
+  if (d.recent) { $('loginEmail').value = d.recent; S.loginEmail = d.recent; S.pin = ''; pontos(); document.querySelectorAll('[data-recent]').forEach(b => b.classList.toggle('on', b === t)); avisoLogin(''); t.blur(); return; }
   if (d.nav) { S.view = d.nav; S.limite = PAGINA; render(); window.scrollTo(0, 0); if (d.nav === 'remessas' || (d.nav === 'admin' && isAdmin())) carregarRemessas(); return; }
   if (d.rf !== undefined && t.closest('.seg')) { S.remFiltro = d.rf; S.limite = PAGINA; render(); return; }
   if (d.cat !== undefined && t.closest('#nrCats')) return nrCategoria(d.cat);
@@ -2319,6 +2348,8 @@ document.addEventListener('click', async e => {
     case 'criarLe': return criarLe(t);
     case 'novoUsuario': return formUsuario(null);
     case 'editarUsuario': return formUsuario((S.usuarios || []).find(u => u.email === d.email));
+    case 'redefinirPin': return redefinirPin(d.email, t);
+    case 'copiarPin': return copiarPin(t);
     case 'salvarUsuario': return salvarUsuario(d.novo === '1', t);
     case 'subirItem': { const L = listaDe(d.lista).slice(); const i = +d.i; [L[i - 1], L[i]] = [L[i], L[i - 1]]; return salvarLista(d.lista, L); }
     case 'delItem': { const L = listaDe(d.lista).slice(); if (L.length <= 1) return toast('A lista precisa ter ao menos um item.'); L.splice(+d.i, 1); return salvarLista(d.lista, L); }
@@ -2360,6 +2391,7 @@ document.addEventListener('submit', async e => {
   e.preventDefault(); // nenhum formulário sai da página
   const f = e.target;
   if (f.id === 'cForm') return consultar();
+  if (f.id === 'lgForm') { $('loginEmail').blur(); return; } // Enter no e-mail: o teclado passa a digitar o PIN
   const k = f.dataset.form; if (!k) return;
   const inp = f.querySelector('input'); const v = inp.value.trim();
   if (!v) return;
@@ -2407,7 +2439,8 @@ document.addEventListener('keydown', e => {
   if (!$('login').classList.contains('hide') && document.activeElement !== $('loginEmail')) {
     if (/^\d$/.test(e.key)) tecla(e.key);
     else if (e.key === 'Backspace') tecla('⌫');
-    else if (e.key === 'Enter' && document.activeElement.tagName !== 'BUTTON') tecla('ir');
+    else if (e.key === 'Enter' && podeEntrar()) { e.preventDefault(); tecla('ir'); }
+    else if (e.key === 'Enter' && document.activeElement.dataset.k) e.preventDefault(); // não repete o número clicado com o mouse
   }
 });
 document.addEventListener('pointerdown', () => { S.ultimoToque = Date.now(); }, {passive: true});
@@ -2464,7 +2497,6 @@ async function iniciar() {
       (hid.irreg || []).forEach(i => S.irreg.set(i.id, i));
     }
     S.thCiclos = await kv.get('thCiclos').catch(() => null) || null;
-    S.pinTam = await kv.get('pinTam').catch(() => null) || 4;
   } catch (e) {
     toast('Este navegador bloqueou o armazenamento local. Use o Chrome atualizado.', 8000);
   }

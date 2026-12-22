@@ -96,6 +96,7 @@ textarea.in{resize:vertical;min-height:72px}
 .pad button:active{transform:scale(.95);background:var(--pan)}
 .pad svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .err{color:var(--red);font-size:14px;min-height:20px;margin:0;text-align:center}
+.err.neutro{color:var(--mut)}
 .link{background:none;border:0;color:var(--ac);padding:0;font-weight:600;text-align:left;min-height:44px;transition:opacity .15s}
 .link:hover{opacity:.75}
 .lg-form .link{align-self:center}
@@ -224,6 +225,8 @@ main{padding:36px clamp(16px,4vw,56px) 96px;max-width:1240px;width:100%}
 .ck:hover{border-color:var(--mut)}
 .ck:has(input:checked){border-color:var(--ink);background:var(--pan)}
 .ck input{width:20px;height:20px;accent-color:var(--ac);flex:none}
+.pinp{border:1px solid var(--line);border-radius:var(--r);padding:16px;margin:0 0 16px;text-align:center}.pinp small{display:block;color:var(--mut);font-size:14px}.pinp b{display:block;margin-top:4px;font:700 34px/1.1 Archivo,Inter,sans-serif;letter-spacing:.06em;font-variant-numeric:tabular-nums}
+#pinMsg{font-size:15px;line-height:1.45;resize:none;margin:6px 0 12px}
 .pri{background:var(--ac);color:var(--onAc);border:0;border-radius:var(--r);padding:14px 18px;min-height:52px;font-weight:600;width:100%;font-size:16px;transition:filter .15s,transform .15s}
 .pri:hover{filter:brightness(1.1)}
 .pri:active{transform:scale(.98)}
@@ -510,7 +513,7 @@ main{padding:36px clamp(16px,4vw,56px) 96px;max-width:1240px;width:100%}
     <h2 id="lgTitle">Entrar</h2>
     <div id="lgEmailBox"><label for="loginEmail">E-mail</label><input class="in" id="loginEmail" type="email" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="nome@aperam.com"></div>
     <div id="recentBox" class="hide"><span class="lb">Recentes</span><div class="chips" id="recent"></div></div>
-    <div class="pinbox"><span class="lb" id="pinLabel">PIN</span><div class="dots" id="dots"><i></i><i></i><i></i><i></i></div></div>
+    <div class="pinbox"><span class="lb" id="pinLabel">PIN</span><div class="dots" id="dots"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
     <div class="pad" id="pad"></div>
     <p class="err" id="lgErr" role="alert"></p>
     <button type="button" class="link" data-act="consulta" id="lgConsulta">Consultar um LE</button>
