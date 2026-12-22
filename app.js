@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.7.0';
+const VERSAO = '1.8.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -148,6 +148,15 @@ const banco17 = () => S.bancoV >= '1.7';
 const podeMang = () => banco17() && podeUsuarios();
 
 /* ------------------------------------------------------------------ interface básica */
+/* relógio do aparelho diferente do servidor: avisa uma vez por sessão (o servidor corrige o horário dos registros) */
+function avisarRelogio(desvio) {
+  if (!(Math.abs(desvio) > 5 * 60e3) || S.avisoRelogio) return;
+  S.avisoRelogio = true;
+  const m = Math.round(Math.abs(desvio) / 60e3), q = m >= 2880 ? Math.round(m / 1440) + ' dias' : m >= 120 ? Math.round(m / 60) + ' h' : m + ' min';
+  setTimeout(() => toast(`Relógio do aparelho ${q} ${desvio > 0 ? 'atrasado' : 'adiantado'}. Ative data e hora automáticas.`, 6000), 1200);
+}
+/* registro que chegou ao servidor bem depois de feito (sem internet ou relógio mexido) */
+const atraso = x => x && x.recebido_em && x.inspetor !== 'planilha' && Date.parse(x.recebido_em) - Date.parse(x.feito_em) > 3600e3 ? ' · enviado em ' + fDataHora(x.recebido_em) : '';
 function toast(t, ms = 2800) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
 function mostrar(id) { ['setup', 'login', 'app', 'consulta'].forEach(s => $(s).classList.toggle('hide', s !== id)); }
 function sheet(html) { fecharSheet(); const d = document.createElement('div'); d.className = 'sheet'; d.innerHTML = '<div role="dialog" aria-modal="true">' + html + '</div>'; d.addEventListener('click', e => { if (e.target === d) fecharSheet(); }); document.body.appendChild(d); const f = d.querySelector('.x'); if (f) f.focus(); return d; }
@@ -371,7 +380,8 @@ async function enviarFila() {
     for (const lote of lotes) {
       let r;
       try {
-        r = await rpc('sincronizar', {p_token: token, p_itens: lote.map(i => ({chave: i.chave, tipo: i.tipo, dados: i.dados}))}, 60000);
+        const relogio = new Date().toISOString(); // o servidor compara com a hora dele e corrige o horário se o relógio do aparelho estiver errado
+        r = await rpc('sincronizar', {p_token: token, p_itens: lote.map(i => ({chave: i.chave, tipo: i.tipo, dados: Object.assign({}, i.dados, {relogio})}))}, 60000);
       } catch (e) {
         if (e instanceof ErroRede) throw e;
         if (/SESSAO_INVALIDA/.test(e.message)) { for (const i of lote) { i.erro = 'SESSAO_INVALIDA'; await DB.put('fila', i); } break; }
@@ -423,6 +433,7 @@ async function baixar() {
   if (r.usuario) { S.user = Object.assign(S.user || {}, r.usuario); await kv.set('usr:' + r.usuario.email, r.usuario); await receberAparencia(r.usuario.aparencia); }
   await kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos});
   S.ultimaSync = r.agora; await kv.set('ultimaSync', r.agora);
+  avisarRelogio(Date.parse(r.agora) - Date.now());
   // guarda só o mês atual e o anterior
   const lim = new Date(); lim.setDate(1); lim.setMonth(lim.getMonth() - 1); const limYm = mesDe(lim);
   const velhos = [...S.insp.values()].filter(i => !i.pendente && mesDe(i.feito_em) < limYm).map(i => i.id);
@@ -719,7 +730,7 @@ async function historico(n) {
     const nomeSt = {ok: 'Conforme', nc: 'Não conforme', ag: 'Aguardando inspeção'};
     d.firstChild.innerHTML = cab('Histórico', 'LE ' + n) +
       `<div class="rec"><b>Reincidência (12 meses)</b><br>${textoReinc(n)}</div>` +
-      `<h3 style="font-size:18px;margin-bottom:6px">Inspeções</h3><ul class="tl">${(r.inspecoes || []).map(i => `<li><b>${nomeSt[i.status]}</b>${i.tipos && i.tipos.length ? ' · ' + esc(i.tipos.join(', ')) : ''}${i.motivo ? ' · ' + esc(i.motivo) : ''}${i.obs ? '<br>' + esc(i.obs) : ''}<small>${fDataHora(i.feito_em)} · ${esc(i.inspetor)}</small></li>`).join('') || '<li>Nenhuma inspeção registrada.</li>'}</ul>` +
+      `<h3 style="font-size:18px;margin-bottom:6px">Inspeções</h3><ul class="tl">${(r.inspecoes || []).map(i => `<li><b>${nomeSt[i.status]}</b>${i.tipos && i.tipos.length ? ' · ' + esc(i.tipos.join(', ')) : ''}${i.motivo ? ' · ' + esc(i.motivo) : ''}${i.obs ? '<br>' + esc(i.obs) : ''}<small>${fDataHora(i.feito_em)} · ${esc(i.inspetor)}${atraso(i)}</small></li>`).join('') || '<li>Nenhuma inspeção registrada.</li>'}</ul>` +
       `<h3 style="font-size:18px;margin-bottom:6px">Alterações de cadastro</h3><ul class="tl">${(r.alteracoes || []).map(a => `<li><b>${esc(a.campo)}</b>: ${esc(a.antes ?? 'vazio')} → ${esc(a.depois ?? 'vazio')}<small>${fDataHora(a.em)} · ${esc(a.por)}</small></li>`).join('') || '<li>Nenhuma alteração registrada.</li>'}</ul>`;
   } catch (e) {
     if (d.isConnected) d.firstChild.innerHTML = cab('Histórico', 'LE ' + n) + `<p class="err">${e instanceof ErroRede ? 'Sem sinal.' : esc(msgErro(e.message))}</p>`;
@@ -1002,8 +1013,8 @@ async function historicoHid(c) {
     const env = e => e ? `<br><span class="fz ${e.sit === 'ok' ? 'ok' : 'warn'}">${nomeFarol(e.sit)}</span> · NF ${esc(e.nf || '—')}${e.nf_retorno ? ' · retorno ' + esc(e.nf_retorno) : ''}${e.lote ? ' · lote ' + esc(e.lote) : ''}${e.certificado ? ' · certificado ' + esc(e.certificado) : ''}${e.protocolo_baixa ? ' · baixa ' + esc(e.protocolo_baixa) : ''}` : '';
     const ano = x => String(x.ciclo || '').slice(0, 4);
     d.firstChild.innerHTML = cab('Histórico', c) +
-      `<h3 class="sh3">Teste hidrostático</h3><ul class="tl">${(r.recolhimentos || []).map(x => `<li><b>${ano(x)} · ${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.conforme === false ? '<br><span class="red">Não conforme na conferência</span>' : ''}${x.obs ? '<br>' + esc(x.obs) : ''}${(x.rec_15 + x.rec_25) && !x.envio ? '<br><span class="fz red">Pendente envio para teste</span>' : env(x.envio)}<small>${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(x.inspetor)}</small></li>`).join('') || '<li>Nenhum recolhimento registrado.</li>'}</ul>` +
-      `<h3 class="sh3">Irregularidades</h3><ul class="tl">${(r.irregularidades || []).map(i => `<li><b class="${i.resolvida ? '' : 'red'}">${esc((i.tipos || []).join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}<br>${i.resolvida ? `<span class="fz ok">Resolvida</span>${i.resolvida_em ? ' em ' + fDataHora(i.resolvida_em) : ''}${i.resolvida_por ? ' · ' + esc(i.resolvida_por) : ''}` : '<span class="fz red">Aberta</span>'}<small>${i.inspetor === 'planilha' ? 'Registrada no AppSheet' : fDataHora(i.feito_em) + ' · ' + esc(i.inspetor)}</small></li>`).join('') || '<li>Nenhuma irregularidade registrada.</li>'}</ul>` +
+      `<h3 class="sh3">Teste hidrostático</h3><ul class="tl">${(r.recolhimentos || []).map(x => `<li><b>${ano(x)} · ${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.conforme === false ? '<br><span class="red">Não conforme na conferência</span>' : ''}${x.obs ? '<br>' + esc(x.obs) : ''}${(x.rec_15 + x.rec_25) && !x.envio ? '<br><span class="fz red">Pendente envio para teste</span>' : env(x.envio)}<small>${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(x.inspetor)}${atraso(x)}</small></li>`).join('') || '<li>Nenhum recolhimento registrado.</li>'}</ul>` +
+      `<h3 class="sh3">Irregularidades</h3><ul class="tl">${(r.irregularidades || []).map(i => `<li><b class="${i.resolvida ? '' : 'red'}">${esc((i.tipos || []).join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}<br>${i.resolvida ? `<span class="fz ok">Resolvida</span>${i.resolvida_em ? ' em ' + fDataHora(i.resolvida_em) : ''}${i.resolvida_por ? ' · ' + esc(i.resolvida_por) : ''}` : '<span class="fz red">Aberta</span>'}<small>${i.inspetor === 'planilha' ? 'Registrada no AppSheet' : fDataHora(i.feito_em) + ' · ' + esc(i.inspetor) + atraso(i)}</small></li>`).join('') || '<li>Nenhuma irregularidade registrada.</li>'}</ul>` +
       `<h3 class="sh3">Alterações de cadastro</h3><ul class="tl">${(r.alteracoes || []).map(a => `<li><b>${esc(a.campo)}</b>: ${esc(a.antes ?? 'vazio')} → ${esc(a.depois ?? 'vazio')}<small>${fDataHora(a.em)} · ${esc(a.por)}</small></li>`).join('') || '<li>Nenhuma alteração registrada.</li>'}</ul>`;
   } catch (e) {
     if (d.isConnected) d.firstChild.innerHTML = cab('Histórico', c) + `<p class="err">${e instanceof ErroRede ? 'Sem sinal.' : esc(msgErro(e.message))}</p>`;
