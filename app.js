@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.9.0';
+const VERSAO = '1.10.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -114,25 +114,31 @@ const S = {
   rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
   hid: new Map(), recolh: new Map(), irreg: new Map(), hidCiclo: null, hidTipos: [], hidLim: null, pview: 'ext', bancoV: '', rview: 'ext', mfar: 'envio', msel: new Set(), hidOk: false, hidSemBanco: false, hidx: null,
   hq: '', hst: 'pe', hgrupo: '', harea: '', hview: '', rc: null, hf: null,
-  pano: {}, panoCarr: {}, panoErr: {}, panoSem: false, thCiclos: null, hano: null, eano: null, mano: null, hcobTodas: false, lc: {}, lcOn: null, remTent: 0,
+  pano: {}, panoCarr: {}, panoErr: {}, panoSem: {}, pmes: null, thCiclos: null, hano: null, eano: null, mano: null, hcobTodas: false, lc: {}, lcOn: null, remTent: 0,
 };
 
 /* Índice do mês atual: status de cada LE, recalculado quando algo muda */
 function indice() {
-  if (S.idx) return S.idx;
-  const mes = mesDe(Date.now());
+  if (!S.idx) S.idx = indiceDe(S.insp.values(), mesDe(Date.now()));
+  return S.idx;
+}
+// por LE no mês: último registro, aguardando, nº de registros (reinspeções à parte) e não conformidades do mês
+function indiceDe(lista, mes) {
   const porLe = new Map();
   const dias = new Array(32).fill(0);
-  for (const i of S.insp.values()) {
+  for (const i of lista) {
     if (mesDe(i.feito_em) !== mes) continue;
     dias[diaDe(i.feito_em)]++;
     let e = porLe.get(i.le);
-    if (!e) { e = {ultima: null, ag: null}; porLe.set(i.le, e); }
+    if (!e) { e = {ultima: null, ag: null, n: 0, nc: null, tnc: new Set()}; porLe.set(i.le, e); }
     if (i.status === 'ag') { if (!e.ag || i.feito_em > e.ag.feito_em) e.ag = i; }
-    else if (!e.ultima || i.feito_em > e.ultima.feito_em) e.ultima = i;
+    else {
+      e.n++;
+      if (i.status === 'nc') { if (!e.nc || i.feito_em < e.nc.feito_em) e.nc = i; (i.tipos || []).forEach(t => e.tnc.add(t)); }
+      if (!e.ultima || i.feito_em > e.ultima.feito_em) e.ultima = i;
+    }
   }
-  S.idx = {mes, porLe, dias};
-  return S.idx;
+  return {mes, porLe, dias};
 }
 const invalidar = () => { S.idx = null; };
 function status(numero) {
@@ -497,6 +503,7 @@ function render() {
   S.vAnim = S.view; S.sub = '';
   v.classList.toggle('entra', nova);
   v.innerHTML = conteudo();
+  v.querySelectorAll('.seg > .on').forEach(b => { const s = b.parentElement; if (s.scrollWidth > s.clientWidth) s.scrollLeft = b.getBoundingClientRect().left - s.getBoundingClientRect().left - (s.clientWidth - b.offsetWidth) / 2; }); // filtro ativo sempre à vista no celular
   $('vSub').textContent = S.sub;
 }
 function conteudo() {
@@ -523,7 +530,12 @@ const SITUACOES = [
   ['ok', 'Inspecionados', l => status(l.numero) === 'ok'],
   ['nc', 'Não conformes', l => { const u = ultimaDoMes(l.numero); return !!u && u.status === 'nc'; }],
   ['venc', 'Vencidos', vencido],
+  ['rc', 'Reincidentes', l => reincNc(l.numero).some(([, v]) => v >= 2)],
 ];
+// reincidência de não conformidade (12 meses): a mesma falha conta uma vez por mês (banco 1.10)
+const FALHA_NI = new Set(['Não inspecionado', 'Aguardando sem inspeção']);
+const reincNc = n => Object.entries(S.reinc[String(n)] || {}).filter(([k]) => !FALHA_NI.has(k)).sort((a, b) => b[1] - a[1]);
+const somaReinc = n => reincNc(n).reduce((a, [, v]) => a + v, 0);
 const filtroSit = k => (SITUACOES.find(x => x[0] === k) || SITUACOES[0])[2];
 function filtrar(opts) {
   const o = Object.assign({q: S.q, area: S.area, grupo: S.grupo, st: S.st}, opts);
@@ -539,10 +551,11 @@ function linha(l) {
   let sub = esc(l.localizacao || 'Localização não informada') + (l.tipo ? ' · ' + esc(l.tipo) + ' ' + esc(fCarga(l)) : '');
   if (S.st === 'nc' && u && u.tipos && u.tipos.length) sub = `<span class="red">${esc(u.tipos.join(', '))}</span> · ` + sub;
   if (S.st === 'venc' || (vencido(l) && S.st !== '')) sub = `<span class="red">Validade ${fValidade(l.validade)}</span> · ` + sub;
+  if (S.st === 'rc') sub = `<span class="red">${reincNc(l.numero).filter(([, v]) => v >= 2).map(([k, v]) => `${esc(k)} ${v}x`).join(' · ')}</span> · ` + sub;
   return `<button type="button" class="row" data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.area || 'Área não informada')}${l.grupo ? ' · ' + esc(l.grupo) : ''}</span><span class="sub">${sub}</span></span><span class="r">${s}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
 }
 function vLes() {
-  const L = filtrar().sort((a, b) => a.numero - b.numero);
+  const L = filtrar().sort(S.st === 'rc' ? (a, b) => somaReinc(b.numero) - somaReinc(a.numero) || a.numero - b.numero : (a, b) => a.numero - b.numero);
   // contagens de cada situação respeitam busca, área e grupo; as de grupo respeitam busca, área e situação
   const nSit = SITUACOES.map(([k]) => filtrar({st: k}).length);
   const gs = grupos(); if (lesAtivos().some(l => !l.grupo)) gs.push('Sem grupo');
@@ -551,7 +564,7 @@ function vLes() {
     `<select class="in" id="fArea" aria-label="Área"><option value="">Todas as áreas</option>${areas().map(a => `<option${S.area === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
   h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${SITUACOES.map(([k, t], i) => `<button type="button" data-st="${k}" class="${S.st === k ? 'on' : ''}"${S.st === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nSit[i]}</span></button>`).join('')}</div>` +
     `<div class="seg" role="group" aria-label="Grupo"><button type="button" data-grp="" class="${!S.grupo ? 'on' : ''}">Todos os grupos</button>${gs.map((g, i) => `<button type="button" data-grp="${esc(g)}" class="${S.grupo === g ? 'on' : ''}">${esc(g)}<span class="n">${nGr[i]}</span></button>`).join('')}</div></div>`;
-  h += `<p class="count">${L.length} LE${L.length === 1 ? '' : 's'} · situação de ${nomeMes(indice().mes)}</p>`;
+  h += `<p class="count">${L.length} LE${L.length === 1 ? '' : 's'} · ${S.st === 'rc' ? 'mesma não conformidade em 2 meses ou mais, nos últimos 12 meses' : 'situação de ' + nomeMes(indice().mes)}</p>`;
   if (S.st === 'pe' && !S.area) {
     const by = {}; L.forEach(l => { const a = l.area || 'Área não informada'; by[a] = (by[a] || 0) + 1; });
     const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 8);
@@ -569,16 +582,30 @@ function textoReinc(n) {
   if (!r || !Object.keys(r).length) return 'Sem ocorrências nos últimos 12 meses';
   return Object.entries(r).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)} <b>${v}x</b>`).join(' · ');
 }
+// Não conforme só vira conforme com a correção registrada (regra do Samuel, 22/12; vale também no banco 1.10).
+// Vencido ou usado: extintor trocado (CII e validade novos) ou recarregado (validade nova). Outros motivos: marcar o que foi corrigido.
+const CARGA_NC = t => /^extintor (vencido|usado)$/i.test(String(t).trim());
+// último registro conforme/não conforme do LE desde o mês anterior (mesma janela da regra no banco)
+function ultimoRegistro(n) {
+  const desde = mesMais(mesDe(Date.now()), -1);
+  let u = null;
+  for (const i of S.insp.values()) if (i.le === n && i.status !== 'ag' && mesDe(i.feito_em) >= desde && (!u || i.feito_em > u.feito_em)) u = i;
+  return u;
+}
+const nomeSit = st => (st === 'nc' ? 'Não conforme' : st === 'ok' ? 'Conforme' : 'Aguardando inspeção');
 function abrirLe(n) {
   const l = S.les.get(n); if (!l) return;
   const s = status(n);
   const e = indice().porLe.get(n);
   let sit;
-  if (e && e.ultima) sit = `${e.ultima.status === 'nc' ? 'Não conforme' : 'Conforme'} em ${fDataHora(e.ultima.feito_em)}${e.ultima.tipos && e.ultima.tipos.length ? ' · ' + esc(e.ultima.tipos.join(', ')) : ''}`;
+  if (e && e.ultima) sit = `${nomeSit(e.ultima.status)} em ${fDataHora(e.ultima.feito_em)}${e.ultima.tipos && e.ultima.tipos.length ? ' · ' + esc(e.ultima.tipos.join(', ')) : ''}${e.n > 1 ? ` · ${e.n - 1} reinspeç${e.n > 2 ? 'ões' : 'ão'}` : ''}`;
   else if (e && e.ag) sit = `Aguardando inspeção desde ${fData(e.ag.feito_em)}${e.ag.motivo ? ' · ' + esc(e.ag.motivo) : ''}`;
   else sit = 'Pendente neste mês';
+  const ult = ultimoRegistro(n), prevNc = ult && ult.status === 'nc' ? ult : null, reinsp = !!(e && e.ultima);
+  if (ult && !reinsp) sit = (e && e.ag ? sit + '<br>' : '') + `Último registro: ${nomeSit(ult.status)} em ${fData(ult.feito_em)}${ult.tipos && ult.tipos.length ? ' · ' + esc(ult.tipos.join(', ')) : ''}`;
   const vm = mesValidade(l.validade), hoje = mesDe(Date.now());
   const venc = vm && vm < hoje, vence = vm === hoje;
+  const aviso = [venc ? `Carga vencida no cadastro (${fValidade(l.validade)}).` : '', prevNc ? `Não conforme em ${fData(prevNc.feito_em)}: ${esc(prevNc.tipos.join(', '))}.` : ''].filter(Boolean).join(' ');
   sheet(cab('Local de extintor', 'LE ' + l.numero) +
     `<dl class="kv"><dt>Área</dt><dd>${esc(l.area || 'Não informada')}${l.grupo ? ' · ' + esc(l.grupo) : ''}</dd>` +
     `<dt>Localização</dt><dd>${esc(l.localizacao || 'Não informada')}</dd>` +
@@ -587,29 +614,46 @@ function abrirLe(n) {
     `<dt>Validade</dt><dd style="${venc ? 'color:var(--red);font-weight:600' : vence ? 'color:var(--warn);font-weight:600' : ''}">${fValidade(l.validade)}${venc ? ' · vencido' : vence ? ' · vence este mês' : ''}</dd>` +
     `<dt>Situação</dt><dd>${stH(s)}<br><span class="note">${sit}</span></dd></dl>` +
     `<div class="rec"><b>Reincidência (12 meses)</b><br>${textoReinc(n)}</div>` +
-    `<h3 class="sh3">Registrar inspeção</h3>` +
-    (venc ? `<div class="warnbox">Carga vencida no cadastro (${fValidade(l.validade)}): não pode ser registrado como conforme. Se o extintor foi recarregado ou trocado, atualize a validade em Editar dados.</div>` : '') +
-    `<div class="opts" role="radiogroup" aria-label="Resultado">${[['ok', 'Conforme'], ['nc', 'Não conforme'], ['ag', 'Aguardando inspeção']].map(([v, t]) => `<button type="button" class="opt${v === 'ok' && venc ? ' off' : ''}" data-v="${v}" role="radio" aria-checked="false"${v === 'ok' && venc ? ' aria-disabled="true"' : ''}>${t}</button>`).join('')}</div>` +
+    `<h3 class="sh3">${reinsp ? 'Reinspeção' : 'Registrar inspeção'}</h3>` +
+    (reinsp ? '<p class="note" style="margin:-6px 0 12px">Fica no histórico e não conta de novo no percentual do mês.</p>' : '') +
+    (aviso ? `<div class="warnbox">${aviso} Para registrar como conforme, informe a correção.</div>` : '') +
+    `<div class="opts" role="radiogroup" aria-label="Resultado">${[['ok', 'Conforme'], ['nc', 'Não conforme'], ['ag', 'Aguardando inspeção']].map(([v, t]) => `<button type="button" class="opt" data-v="${v}" role="radio" aria-checked="false">${t}${ult && ult.status === v ? '<small>último registro</small>' : ''}</button>`).join('')}</div>` +
     `<div id="det"></div><button class="pri" id="salvarInsp" type="button" disabled data-n="${n}">Salvar inspeção</button>` +
     `<p class="note">Responsável: ${esc(S.user.nome)}</p>` +
     `<div class="mais"><button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button><button class="sec" type="button" data-act="historico" data-n="${n}">Histórico</button></div>`);
-  S.sel = null; S.foto = null; S.selVenc = venc;
+  S.sel = null; S.foto = null; S.selVenc = venc; S.prevNc = prevNc;
 }
 const TIPO_VENCIDO = () => S.ncTipos.find(t => t.trim().toLowerCase() === 'extintor vencido');
+// o que a correção exige para este LE: carga (trocado/recarregado) e/ou itens corrigidos
+const exigeCorrecao = () => ({carga: S.selVenc || !!(S.prevNc && S.prevNc.tipos.some(CARGA_NC)), itens: S.prevNc ? S.prevNc.tipos.filter(t => !CARGA_NC(t)) : []});
 function detalhe(v) {
-  if (v === 'ok' && S.selVenc) { toast('Extintor com carga vencida no cadastro não pode ser conforme. Registre como não conforme ou atualize a validade em Editar dados.', 5000); return; }
   S.sel = v;
   document.querySelectorAll('.opt').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-checked', b.dataset.v === v); });
   let h = '';
+  if (v === 'ok') {
+    const x = exigeCorrecao();
+    if (x.carga) {
+      h += `<span class="lb">Carga do extintor</span><div class="checks"><label class="ck"><input type="radio" name="cg" value="trocado">Trocado: CII e validade novos</label><label class="ck"><input type="radio" name="cg" value="recarregado">Recarregado: mesmo CII, validade nova</label></div>` +
+        `<div class="grid2"><div class="fld"><label for="cgCii">CII</label><input class="in" id="cgCii" autocomplete="off" disabled></div><div class="fld"><label for="cgVal">Validade nova</label><input class="in" id="cgVal" type="month" min="${mesDe(Date.now())}"></div></div>`;
+    }
+    if (x.itens.length) h += `<span class="lb">O que foi corrigido</span><div class="checks">${x.itens.map(t => `<label class="ck"><input type="checkbox" name="corr" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
+  }
   if (v === 'nc') {
-    const tv = S.selVenc ? TIPO_VENCIDO() : null;
-    h += `<span class="lb">Não conformidades</span><div class="checks">${S.ncTipos.map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}"${t === tv ? ' checked' : ''}>${esc(t)}</label>`).join('')}</div>`;
+    const marcados = new Set(S.prevNc ? S.prevNc.tipos : []);
+    const tv = S.selVenc ? TIPO_VENCIDO() : null; if (tv) marcados.add(tv);
+    h += `<span class="lb">Não conformidades</span><div class="checks">${S.ncTipos.map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}"${marcados.has(t) ? ' checked' : ''}>${esc(t)}</label>`).join('')}</div>`;
     h += `<span class="lb">Foto (opcional)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>`;
   }
   if (v === 'ag') h += `<span class="lb">Motivo</span><div class="checks">${S.motivos.map(t => `<label class="ck"><input type="radio" name="mot" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
   h += `<div class="fld"><label for="obs">Observação (opcional)</label><textarea class="in" id="obs" rows="2" maxlength="500"></textarea></div>`;
   $('det').innerHTML = h;
   $('salvarInsp').disabled = false;
+}
+// trocado: CII em branco para o novo; recarregado: mostra o CII atual, sem editar
+function cargaMudou(modo) {
+  const l = S.les.get(+$('salvarInsp').dataset.n), c = $('cgCii'); if (!c) return;
+  c.disabled = modo !== 'trocado'; c.value = modo === 'trocado' ? '' : (l && l.cii) || '';
+  if (modo === 'trocado') c.focus();
 }
 async function reduzirFoto(file, max = 1280, qual = 0.7) {
   const img = await createImageBitmap(file);
@@ -621,16 +665,36 @@ async function reduzirFoto(file, max = 1280, qual = 0.7) {
 async function salvarInspecao(n, btn) {
   if (!S.sel) return;
   const lv = S.les.get(n);
-  if (S.sel === 'ok' && lv && vencido(lv)) { toast('Extintor com carga vencida no cadastro não pode ser conforme.'); return; }
-  let tipos = [], motivo = null;
+  let tipos = [], motivo = null, troca = null, corrigidos = [], auto = '';
+  if (S.sel === 'ok') {
+    const x = exigeCorrecao();
+    if (x.carga) {
+      const r = document.querySelector('#det input[name=cg]:checked'), val = $('cgVal').value, cii = ($('cgCii').value || '').trim();
+      if (!r) { toast('Informe se o extintor foi trocado ou recarregado.'); return; }
+      if (!val) { toast('Informe a validade nova da carga.'); return; }
+      if (val < mesDe(Date.now())) { toast('A validade nova precisa ser deste mês em diante.'); return; }
+      if (r.value === 'trocado' && (!cii || (lv && cii === String(lv.cii || '')))) { toast('Informe o CII do extintor novo.'); return; }
+      troca = r.value === 'trocado' ? {modo: 'trocado', cii: cii.slice(0, 60), validade: ultimoDia(val)} : {modo: 'recarregado', validade: ultimoDia(val)};
+    }
+    corrigidos = [...document.querySelectorAll('#det input[name=corr]:checked')].map(i => i.value);
+    const falta = x.itens.filter(t => !corrigidos.includes(t));
+    if (falta.length) { toast('Marque cada item corrigido ou registre como não conforme. Falta: ' + falta.join(', ') + '.', 5000); return; }
+    auto = [troca ? (troca.modo === 'trocado' ? `Extintor trocado: CII ${troca.cii}, validade ${fValidade(troca.validade)}` : `Extintor recarregado: validade ${fValidade(troca.validade)}`) : '', corrigidos.length ? 'Corrigido: ' + corrigidos.join(', ') : ''].filter(Boolean).join(' · ');
+  }
   if (S.sel === 'nc') { tipos = [...document.querySelectorAll('#det input[type=checkbox]:checked')].map(i => i.value); if (!tipos.length) { toast('Marque ao menos um tipo de não conformidade.'); return; } }
   if (S.sel === 'ag') { const r = document.querySelector('#det input[name=mot]:checked'); if (!r) { toast('Escolha o motivo.'); return; } motivo = r.value; }
   ocupado(btn, true, 'Salvando…');
-  const insp = {id: uuid(), le: n, status: S.sel, tipos, motivo, obs: ($('obs').value || '').trim() || null, inspetor: S.user.email, feito_em: new Date().toISOString(), pendente: true};
+  const obs = [auto, ($('obs').value || '').trim()].filter(Boolean).join(' · ').slice(0, 500) || null;
+  const insp = {id: uuid(), le: n, status: S.sel, tipos, motivo, obs, inspetor: S.user.email, feito_em: new Date().toISOString(), pendente: true};
+  const env = {id: insp.id, le: n, status: insp.status, tipos, motivo, obs, feito_em: insp.feito_em};
+  if (troca) env.troca = troca;
+  if (corrigidos.length) env.corrigidos = corrigidos;
+  if (S.sel === 'ok' && S.prevNc) env.corrige = S.prevNc.id;
   try {
     await DB.put('insp', insp);
     S.insp.set(insp.id, insp); invalidar();
-    await enfileirar('insp', {id: insp.id, le: n, status: insp.status, tipos, motivo, obs: insp.obs, feito_em: insp.feito_em});
+    if (troca && lv) { lv.validade = troca.validade; if (troca.cii) lv.cii = troca.cii; await DB.put('les', lv); }
+    await enfileirar('insp', env);
     if (S.foto && S.sel === 'nc') await enfileirar('foto', {id: insp.id, dados: S.foto});
   } catch (e) {
     ocupado(btn, false); toast('Não foi possível salvar no tablet: ' + e.message); return;
@@ -761,7 +825,10 @@ function vPainel() {
   if (!S.hid.size) S.pview = 'ext';
   const seg = S.hid.size ? `<div class="seg pseg" role="group" aria-label="Painel">${[['ext', 'Extintores'], ['hid', 'Hidrantes']].map(([k, t]) => `<button type="button" data-pview="${k}" class="${S.pview === k ? 'on' : ''}"${S.pview === k ? ' aria-pressed="true"' : ''}>${t}</button>`).join('')}</div>` : '';
   if (!S.rem || Date.now() - S.remEm > 60000) { if (Date.now() - (S.remTent || 0) > 60000) { S.remTent = Date.now(); carregarRemessas(); } }
-  return seg + (S.pview === 'hid' ? vPainelHid() : vPainelExt());
+  if (S.pview === 'hid') return seg + vPainelHid();
+  const ms = mesesPainel(), sel = S.pmes && ms.includes(S.pmes) ? S.pmes : ms[0];
+  const selMes = `<select class="in pmes" id="pMes" aria-label="Mês do painel">${ms.map(m => `<option value="${m}"${m === sel ? ' selected' : ''}>${cap(nomeMes(m))}</option>`).join('')}</select>`;
+  return `<div class="ptop">${seg}${selMes}</div>` + vPainelExt();
 }
 
 /* ---- peças dos gráficos (sem biblioteca: HTML + SVG, cores do tema) */
@@ -779,6 +846,12 @@ function gCols(itens, m12) {
   const mx = Math.max(1, ...itens.map(x => x.v || 0));
   return `<div class="vcols${m12 ? ' m12' : ''}">${itens.map(x => `<div class="vc${x.c ? ' ' + x.c : ''}"${x.tip ? ` data-tip="${esc(x.tip)}"` : ''}><b>${x.v ? (x.l || nf(x.v)) : ''}</b><i style="height:${(x.v || 0) / mx * 78}%"></i></div>`).join('')}</div>` +
     `<div class="vax${m12 ? ' m12' : ''}" aria-hidden="true">${itens.map(x => `<span>${x.r}</span>`).join('')}</div>`;
+}
+// colunas em par por mês: a = ano escolhido (cor do tema), b = ano comparado (cinza)
+function gPares(a, b, nA, nB, un) {
+  const mx = Math.max(1, ...a, ...b);
+  return `<div class="lleg par"><span><i class="s-a"></i>${nA}</span><span><i class="s-b"></i>${nB}</span></div><div class="vcols m12">${MESES.map((r, i) => `<div class="vc par" data-tip="${r}: ${nf(a[i])} em ${nA}, ${nf(b[i])} em ${nB} (${un})"><i class="s-a" style="height:${a[i] / mx * 90}%"></i><i class="s-b" style="height:${b[i] / mx * 90}%"></i></div>`).join('')}</div>` +
+    `<div class="vax m12" aria-hidden="true">${MESES.map(r => `<span>${r}</span>`).join('')}</div>`;
 }
 // lista ordenada com barra fina: [rótulo, valor exibido, largura %, dica]
 const gLista = (itens, vazio) => itens.length ? itens.map(([r, v, w, tip]) => `<div class="tt"${tip ? ` title="${esc(tip)}"` : ''}><span>${esc(r)}</span><b>${v}</b><span class="tr"><i style="width:${Math.max(0, Math.min(100, w))}%"></i></span></div>`).join('') : `<p class="note">${vazio}</p>`;
@@ -826,22 +899,22 @@ document.addEventListener('pointerdown', lcMover);
 
 /* ---- dados do banco para o painel (atualização 1.9): evolução no ano e ciclos anteriores do TH.
    Sem a atualização ou sem sinal, o painel usa só o que já está no aparelho. */
-async function carregarPainelAno(tipo, ano) {
-  const k = tipo + (ano || 'c');
-  if (S.panoSem || S.panoCarr[k] || !S.token || Date.now() - (S.panoErr[k] || 0) < 60e3) return;
+const carregarPainelAno = (tipo, ano) => carregarPainel(tipo + (ano || 'c'), tipo === 'ext' ? 'painel_ext_ano' : 'painel_hid_ano', {p_ano: ano || null});
+async function carregarPainel(k, fn, args) {
+  if (S.panoSem[fn] || S.panoCarr[k] || !S.token || Date.now() - (S.panoErr[k] || 0) < 60e3) return;
   if (S.pano[k] && Date.now() - S.pano[k].em < 10 * 60e3) return;
   S.panoCarr[k] = true;
   try {
     if (!S.pano[k]) { const g = await kv.get('pano:' + k).catch(() => null); if (g) S.pano[k] = g; }
     if (!navigator.onLine) { S.panoErr[k] = Date.now(); if (S.pano[k]) render(); return; }
-    const d = await rpc(tipo === 'ext' ? 'painel_ext_ano' : 'painel_hid_ano', {p_token: S.token, p_ano: ano || null});
+    const d = await rpc(fn, Object.assign({p_token: S.token}, args));
     S.pano[k] = {em: Date.now(), d};
     kv.set('pano:' + k, S.pano[k]).catch(() => {});
     if (d.ciclos) { S.thCiclos = d.ciclos; kv.set('thCiclos', d.ciclos).catch(() => {}); }
     if (S.user && (S.view === 'painel' || S.view === 'hid')) render();
   } catch (e) {
     S.panoErr[k] = Date.now();
-    if (/Could not find the function|schema cache|PGRST202|does not exist/i.test(e.message)) S.panoSem = true;
+    if (/Could not find the function|schema cache|PGRST202|does not exist/i.test(e.message)) { S.panoSem[fn] = true; if (S.user && S.view === 'painel') render(); }
   } finally { S.panoCarr[k] = false; }
 }
 const panoD = k => S.pano[k] && S.pano[k].d;
@@ -890,7 +963,7 @@ function vPainelHid() {
     irregs = [...S.irreg.values()].filter(i => !i.resolvida);
   } else {
     const d = panoD('hid' + ano);
-    if (!d) return seg + `<div class="empty">${S.panoSem ? 'Os anos anteriores aparecem depois da atualização 1.9 do banco.' : S.panoErr['hid' + ano] ? 'Não foi possível carregar ' + ano + ' agora.' : navigator.onLine ? 'Carregando ' + ano + '…' : 'Sem sinal. O ano ' + ano + ' aparece quando a conexão voltar.'}</div>`;
+    if (!d) return seg + `<div class="empty">${S.panoSem.painel_hid_ano ? 'Os anos anteriores aparecem depois da atualização 1.9 do banco.' : S.panoErr['hid' + ano] ? 'Não foi possível carregar ' + ano + ' agora.' : navigator.onLine ? 'Carregando ' + ano + '…' : 'Sem sinal. O ano ' + ano + ' aparece quando a conexão voltar.'}</div>`;
     rows = d.recolh; irregs = d.irreg;
   }
   const hs = hidsAtivos(), comM = hs.filter(x => x.mangueiras > 0);
@@ -964,11 +1037,43 @@ function vPainelHid() {
     const semGps = hs.filter(x => x.lat == null).length, semFoto = hs.filter(x => !x.tem_foto).length;
     extra += secao('Cadastro', `<button type="button" class="prow" data-ircad="1"><span>Sem localização GPS</span><b>${nf(semGps)}</b></button><button type="button" class="prow" data-ircad="1"><span>Sem foto</span><b>${nf(semFoto)}</b></button><p class="note" style="margin-top:10px">Registre em cada hidrante, em Foto e GPS.</p>`);
   }
-  return h + `<div class="pgrid">${sGrupo}${sSit}${sRec}${sEnv}${sCob}${sRepA}${sMat}${sTipo}${sRep}${extra}</div>`;
+  return h + `<div class="pgrid">${vCompararTh(ano, rows, anos)}${sGrupo}${sSit}${sRec}${sEnv}${sCob}${sRepA}${sMat}${sTipo}${sRep}${extra}</div>`;
+}
+// comparação do ciclo escolhido com o ciclo anterior (ou com o seguinte, se o escolhido for o mais antigo)
+function vCompararTh(ano, rows, anos) {
+  const outro = anos.find(a => a < ano) || anos.filter(a => a > ano).pop();
+  if (!outro) return '';
+  const atual = +cicloHid().slice(0, 4), tit = `Comparação ${Math.min(ano, outro)} × ${Math.max(ano, outro)}`;
+  let rowsB;
+  if (outro === atual) rowsB = [...S.recolh.values()].filter(x => String(x.ciclo || '').slice(0, 4) === String(outro));
+  else {
+    carregarPainelAno('hid', outro);
+    const d = panoD('hid' + outro);
+    if (!d) return secao(tit, `<p class="note">${S.panoErr['hid' + outro] ? 'Não foi possível carregar ' + outro + ' agora.' : navigator.onLine ? 'Carregando ' + outro + '…' : 'Sem sinal. Aparece quando a conexão voltar.'}</p>`, '', 'pfull0');
+    rowsB = d.recolh;
+  }
+  const conta = L => {
+    const c = {hid: new Set(), rec: 0, env: 0, ret: 0, rep: 0, rems: new Set(), m: new Array(12).fill(0)};
+    for (const x of L) {
+      const q = x.rec_15 + x.rec_25, st = sitRec(x);
+      c.rep += (x.rep_15 || 0) + (x.rep_25 || 0);
+      if (!q) continue;
+      c.hid.add(x.hidrante); c.rec += q; c.m[+diaSP(x.feito_em).slice(5, 7) - 1] += q;
+      if (st !== 'envio') { c.env += q; c.rems.add(x.remessa_id); }
+      if (st === 'baixa' || st === 'ok') c.ret += q;
+    }
+    c.reprov = [...c.rems].map(remPorId).filter(r => r && (r.situacao === 'baixa' || r.situacao === 'ok')).reduce((a, r) => a + (r.qtd_reprovadas || 0), 0);
+    return c;
+  };
+  const A = conta(rows), B = conta(rowsB), tA = thCiclo(ano), tB = thCiclo(outro), dt = (t, k) => t ? fDia(t[k]) : '–', tx = c => c.ret && S.rem ? pctInt(c.reprov, c.ret) + '%' : '–';
+  const linhas = [['1º recolhimento', dt(tA, 'inicio'), dt(tB, 'inicio')], ['Último recolhimento', dt(tA, 'fim'), dt(tB, 'fim')], ['Hidrantes recolhidos', nf(A.hid.size), nf(B.hid.size)], ['Mangueiras recolhidas', nf(A.rec), nf(B.rec)],
+    ['Mangueiras enviadas', nf(A.env), nf(B.env)], ['Mangueiras retornadas', nf(A.ret), nf(B.ret)], ['Taxa de reprovação', tx(A), tx(B)], ['Mangueiras repostas', nf(A.rep), nf(B.rep)]];
+  return secao(tit, `<div class="cmp2"><div><table class="cmp"><thead><tr><th scope="col"><span class="vh">Indicador</span></th><th scope="col">${ano}</th><th scope="col">${outro}</th></tr></thead><tbody>${linhas.map(([r, a, b]) => `<tr><th scope="row">${r}</th><td>${a}</td><td>${b}</td></tr>`).join('')}</tbody></table></div>` +
+    `<div><p class="psub">Mangueiras recolhidas por mês</p>${gPares(A.m, B.m, ano, outro, 'mangueiras')}</div></div>`, Math.max(ano, outro) === atual ? `${atual} ainda em andamento` : '', 'pfull0');
 }
 // linha do tempo do ciclo: 1º teste → vencimento (1 ano), com os alertas de 01/05, 01/06 e 01/07 e o dia de hoje
 function vCicloTh(th, eAtual) {
-  if (!th) return `<section class="pfull ciclo"><h3>Ciclo do teste hidrostático</h3><p class="note">${eAtual && !S.thCiclos && !S.panoSem ? 'Carregando as datas do último teste…' : 'Sem mangueira recolhida neste ciclo.'}</p></section>`;
+  if (!th) return `<section class="pfull ciclo"><h3>Ciclo do teste hidrostático</h3><p class="note">${eAtual && !S.thCiclos && !S.panoSem.painel_hid_ano ? 'Carregando as datas do último teste…' : 'Sem mangueira recolhida neste ciclo.'}</p></section>`;
   const ini = th.inicio, fim = th.venc, tot = Math.max(1, difDias(ini, fim)), hoje = hojeIso();
   const pos = d => Math.max(0, Math.min(100, difDias(ini, d) / tot * 100)).toFixed(2) + '%';
   const anoV = fim.slice(0, 4);
@@ -982,34 +1087,58 @@ function vCicloTh(th, eAtual) {
     (alertas.length ? `<div class="lleg"><span><i class="s-ag"></i>Alertas por e-mail em ${alertas.map(fDia).join(', ')}</span></div>` : '') + `</section>`;
 }
 
-/* ---- painel dos extintores (mês atual; evolução no ano vem do banco) */
-// 1ª inspeção de cada LE por dia (acumulado) e não conformidades registradas, no mês atual e no anterior
-function ritmo(mA, mB, ativos) {
-  const P = {[mA]: new Map(), [mB]: new Map()}, N = {[mA]: [], [mB]: []};
-  for (const i of S.insp.values()) {
-    if (i.status === 'ag' || !ativos.has(i.le)) continue;
-    const m = mesDe(i.feito_em); if (!P[m]) continue;
-    const d = diaDe(i.feito_em), o = P[m].get(i.le);
-    if (!o || d < o) P[m].set(i.le, d);
-    if (i.status === 'nc') N[m].push(d);
+/* ---- painel dos extintores: mês escolhido (atual e anterior vêm do aparelho; os outros, do banco 1.10) */
+function inspDoMes(mes) {
+  if (mes >= mesMais(mesDe(Date.now()), -1)) return [...S.insp.values()].filter(i => mesDe(i.feito_em) === mes);
+  const d = panoD('m' + mes);
+  if (!d) { carregarPainel('m' + mes, 'painel_ext_mes', {p_mes: mes + '-01'}); return null; }
+  return d.insp.map(([le, status, tipos, t]) => ({le, status, tipos: tipos || [], feito_em: new Date(t * 1000).toISOString()}));
+}
+// 1ª inspeção de cada LE por dia (acumulado) e não conformidades registradas no mês
+function ritmo(lista, mes, n, ativos) {
+  const P = new Map(), N = [];
+  for (const i of lista || []) {
+    if (i.status === 'ag' || !ativos.has(i.le) || mesDe(i.feito_em) !== mes) continue;
+    const d = diaDe(i.feito_em), o = P.get(i.le);
+    if (!o || d < o) P.set(i.le, d);
+    if (i.status === 'nc') N.push(d);
   }
-  const acum = (dias, n) => { const c = new Array(n + 1).fill(0); dias.forEach(d => { if (d <= n) c[d]++; }); for (let d = 1; d <= n; d++) c[d] += c[d - 1]; return c; };
-  return {acum, P, N};
+  const acum = dias => { const c = new Array(n + 1).fill(0); dias.forEach(d => { if (d <= n) c[d]++; }); for (let d = 1; d <= n; d++) c[d] += c[d - 1]; return c; };
+  return {les: acum([...P.values()]), nc: acum(N), tem: P.size > 0};
+}
+// meses que o painel oferece: atual, anterior e os que têm registro no banco
+function mesesPainel() {
+  const atual = mesDe(Date.now()), ano = +atual.slice(0, 4), set = new Set([atual, mesMais(atual, -1)]);
+  const d = panoD('ext' + ano);
+  ((d && d.anos) || []).forEach(a => { if (a !== ano) carregarPainelAno('ext', a); const x = panoD('ext' + a); if (x) x.meses.forEach(m => set.add(m.mes)); });
+  if (d) d.meses.forEach(m => set.add(m.mes));
+  return [...set].sort().reverse();
 }
 function vPainelExt() {
-  const L = lesAtivos(), ix = indice(), hoje = new Date(), mes = ix.mes, tot = L.length;
-  const [yy, mm] = mes.split('-').map(Number), anoAt = yy;
-  const diasMes = new Date(yy, mm, 0).getDate(), dHoje = hoje.getDate(), restam = diasMes - dHoje;
-  const mesAnt = mesMais(mes, -1), diasAnt = new Date(yy, mm - 1, 0).getDate();
-  let insp = 0, ok = 0, nc = 0, ag = 0;
+  const L = lesAtivos(), hoje = new Date(), atual = mesDe(hoje), tot = L.length, anoAt = +atual.slice(0, 4);
+  carregarPainelAno('ext', S.eano || anoAt);
+  const mes = S.pmes || atual, eAtual = mes === atual;
+  const [yy, mm] = mes.split('-').map(Number);
+  const diasMes = new Date(yy, mm, 0).getDate(), dHoje = eAtual ? hoje.getDate() : diasMes, restam = diasMes - hoje.getDate();
+  const lista = eAtual ? null : inspDoMes(mes);
+  if (!eAtual && !lista) {
+    S.sub = cap(nomeMes(mes));
+    return `<div class="empty">${S.panoSem.painel_ext_mes ? 'Os meses anteriores aparecem depois da atualização 1.10 do banco.' : S.panoErr['m' + mes] ? 'Não foi possível carregar ' + nomeMes(mes) + ' agora.' : navigator.onLine ? 'Carregando ' + nomeMes(mes) + '…' : 'Sem sinal. ' + cap(nomeMes(mes)) + ' aparece quando a conexão voltar.'}</div>`;
+  }
+  const ix = eAtual ? indice() : indiceDe(lista, mes);
+  const mesAnt = mesMais(mes, -1), diasAnt = new Date(yy, mm - 1, 0).getDate(), listaAnt = inspDoMes(mesAnt);
+  // corrigido = conforme no mês que era não conforme no próprio mês ou no anterior
+  const ixAnt = listaAnt ? indiceDe(listaAnt, mesAnt).porLe : new Map(), eraNc = le => { const a = ixAnt.get(le); return !!(a && a.ultima && a.ultima.status === 'nc'); };
+  let insp = 0, ok = 0, nc = 0, corr = 0, ab = 0, ag = 0, reinsp = 0;
   const byT = {}, byA = {}, byG = {}, ncA = {}, val = {}, valA = {};
-  const vk = l => { const v = mesValidade(l.validade); return !v ? 'sd' : v < mes ? 'v' : v <= mesMais(mes, 2) ? 'p' : 'ok'; };
+  const vk = l => { const v = mesValidade(l.validade); return !v ? 'sd' : v < atual ? 'v' : v <= mesMais(atual, 2) ? 'p' : 'ok'; };
   for (const l of L) {
     const e = ix.porLe.get(l.numero), g = l.grupo || 'Sem grupo', a = l.area || 'Área não informada';
     byG[g] = byG[g] || [0, 0, 0]; byG[g][1]++;
     if (e && e.ultima) {
-      insp++; byG[g][0]++;
-      if (e.ultima.status === 'nc') { nc++; byG[g][2]++; ncA[a] = (ncA[a] || 0) + 1; (e.ultima.tipos || []).forEach(t => { byT[t] = (byT[t] || 0) + 1; }); } else ok++;
+      insp++; byG[g][0]++; reinsp += e.n - 1;
+      if (e.nc) { nc++; byG[g][2]++; ncA[a] = (ncA[a] || 0) + 1; e.tnc.forEach(t => { byT[t] = (byT[t] || 0) + 1; }); }
+      if (e.ultima.status === 'nc') ab++; else if (e.nc || eraNc(l.numero)) corr++; else ok++;
     } else {
       if (e && e.ag) ag++;
       byA[a] = (byA[a] || 0) + 1;
@@ -1019,55 +1148,53 @@ function vPainelExt() {
     if (k === 'v' || k === 'p') { valA[a] = valA[a] || {v: 0, p: 0}; valA[a][k]++; }
   }
   const pe = tot - insp;
-  const venc = L.filter(l => vk(l) === 'v').length, venceMes = L.filter(l => mesValidade(l.validade) === mes).length;
-  S.sub = cap(nomeMes(mes)) + ' · ' + (pe ? (restam > 0 ? `faltam ${plural(restam, 'dia', 'dias')}` : 'último dia') : 'todos inspecionados');
+  const venc = L.filter(l => vk(l) === 'v').length, venceMes = L.filter(l => mesValidade(l.validade) === atual).length;
+  S.sub = cap(nomeMes(mes)) + ' · ' + (!eAtual ? 'mês fechado' : pe ? (restam > 0 ? `faltam ${plural(restam, 'dia', 'dias')}` : 'último dia') : 'todos inspecionados');
   // ritmo do mês contra o mês anterior
-  const ativos = new Set(L.map(l => l.numero)), R = ritmo(mes, mesAnt, ativos);
-  const rA = R.acum([...R.P[mes].values()], diasMes), rB = R.acum([...R.P[mesAnt].values()], diasAnt);
-  const nA = R.acum(R.N[mes], diasMes), nB = R.acum(R.N[mesAnt], diasAnt);
-  const temAnt = R.P[mesAnt].size > 0, dComp = Math.min(dHoje, diasAnt);
+  const ativos = new Set(L.map(l => l.numero)), RA = ritmo(eAtual ? [...S.insp.values()] : lista, mes, diasMes, ativos), RB = ritmo(listaAnt, mesAnt, diasAnt, ativos);
+  const temAnt = RB.tem, dComp = Math.min(dHoje, diasAnt);
   const nmA = cap(nomeMes(mes).split(' ')[0]), nmB = cap(nomeMes(mesAnt).split(' ')[0]);
-  const delta = temAnt ? pctInt(rA[dHoje], tot) - pctInt(rB[dComp], tot) : null;
-  let h = `<section class="kband"><div><div class="kh"><b>${pctInt(insp, tot)}%</b><span>dos LEs inspecionados</span></div><div class="prog"><i style="width:${tot ? insp / tot * 100 : 0}%"></i></div><span class="note">${nf(insp)} de ${nf(tot)}${delta !== null ? ` · ${nmB.toLowerCase()} no mesmo dia: ${pctInt(rB[dComp], tot)}%` : ''}</span></div>` +
-    kpiH(nf(nc), 'Não conformes', insp ? `${pctInt(nc, insp)}% dos inspecionados` : '', nc > 0) +
-    kpiH(nf(venc), 'Extintores vencidos', `${nf(venceMes)} vencem este mês`, venc > 0) +
-    kpiH(nf(pe), 'Pendentes', `${nf(ag)} aguardando · ${nf(pe - ag)} sem registro`) + `</section>`;
+  let h = `<section class="kband"><div><div class="kh"><b>${pctInt(insp, tot)}%</b><span>dos LEs inspecionados</span></div><div class="prog"><i style="width:${tot ? insp / tot * 100 : 0}%"></i></div><span class="note">${nf(insp)} de ${nf(tot)}${reinsp ? ` · ${plural(reinsp, 'reinspeção', 'reinspeções')} à parte` : ''}${temAnt && eAtual ? ` · ${nmB.toLowerCase()} no mesmo dia: ${pctInt(RB.les[dComp], tot)}%` : ''}</span></div>` +
+    kpiH(nf(nc), 'Não conformes', insp ? `${pctInt(nc, insp)}% dos inspecionados${corr ? ` · ${plural(corr, 'corrigido', 'corrigidos')} no mês` : ''}` : '', nc > 0) +
+    kpiH(nf(venc), eAtual ? 'Extintores vencidos' : 'Extintores vencidos hoje', eAtual ? `${nf(venceMes)} vencem este mês` : 'pelo cadastro atual', venc > 0) +
+    kpiH(nf(pe), eAtual ? 'Pendentes' : 'Não inspecionados', `${nf(ag)} aguardando · ${nf(pe - ag)} sem registro`) + `</section>`;
   const ser = (a, b) => [{nome: nmA, c: 's-a', v: a, ate: dHoje}].concat(temAnt ? [{nome: nmB, c: 's-b', v: b, ate: diasAnt}] : []);
-  const sRit = secao('Ritmo do mês', gLinhas('rit', {n: Math.max(diasMes, temAnt ? diasAnt : 0), series: ser(rA, rB), meta: tot, hoje: dHoje, rot: 'LEs inspecionados por dia, acumulado'}),
-    `LEs inspecionados, acumulado · dia ${dHoje}: ${nf(rA[dHoje])}${temAnt ? ` em ${nmA.toLowerCase()}, ${nf(rB[dComp])} em ${nmB.toLowerCase()}` : ''}`, 'pfull0');
-  const sSit = secao('Situação do mês', gPilha([['Conforme', ok, 's-ok'], ['Não conforme', nc, 's-nc'], ['Aguardando inspeção', ag, 's-ag'], ['Sem inspeção', pe - ag, 's-pe']], 'Situação dos LEs no mês'), `${nf(tot)} LEs ativos`);
+  const nLin = Math.max(diasMes, temAnt ? diasAnt : 0);
+  const sRit = secao('Ritmo do mês', gLinhas('rit', {n: nLin, series: ser(RA.les, RB.les), meta: tot, hoje: eAtual ? dHoje : null, rot: 'LEs inspecionados por dia, acumulado'}),
+    `LEs inspecionados, acumulado · ${eAtual ? 'dia ' + dHoje : 'fim do mês'}: ${nf(RA.les[dHoje])}${temAnt ? ` em ${nmA.toLowerCase()}, ${nf(RB.les[dComp])} em ${nmB.toLowerCase()}` : ''}`, 'pfull0');
+  const sSit = secao('Situação do mês', gPilha([['Conforme', ok, 's-ok'], ['Corrigido', corr, 's-ok2'], ['Não conforme', ab, 's-nc'], ['Aguardando inspeção', ag, 's-ag'], ['Sem inspeção', pe - ag, 's-pe']], 'Situação dos LEs no mês'), `${nf(tot)} LEs ativos · corrigido = era não conforme neste mês ou no anterior e voltou a conforme`);
   const gE = Object.entries(byG).sort();
   const sGrupo = secao('Realizado por grupo', `<div class="gbs">${gE.map(([g, [f, t]]) => `<span>${esc(g)}</span><span class="tr" title="${esc(g)}: ${nf(f)} de ${nf(t)}"><i style="width:${t ? f / t * 100 : 0}%"></i></span><b>${pctInt(f, t)}%</b>`).join('')}</div>` +
     `<p class="note" style="margin:12px 0 0">${gE.map(([g, [f, t, n]]) => `${esc(g)} ${nf(f)} de ${nf(t)}${n ? ` · ${plural(n, 'NC', 'NC')}` : ''}`).join('<br>')}</p>`);
   const tE = Object.entries(byT).sort((a, b) => b[1] - a[1]), mT = Math.max(1, ...tE.map(e => e[1]));
-  const sTipo = secao('Não conformidade por motivo', gLista(tE.map(([k, n]) => [k, nf(n), n / mT * 100, k]), 'Nenhuma neste mês.'));
+  const sTipo = secao('Não conformidade por motivo', gLista(tE.map(([k, n]) => [k, nf(n), n / mT * 100, k]), 'Nenhuma neste mês.'), tE.length ? 'LEs com o motivo no mês, inclusive os corrigidos' : '');
   const aN = Object.entries(ncA).sort((a, b) => b[1] - a[1]).slice(0, 10), mA = Math.max(1, ...aN.map(e => e[1]));
   const sNcA = secao('Não conformidade por área', gLista(aN.map(([k, n]) => [k, nf(n), n / mA * 100, k]), 'Nenhuma neste mês.'), aN.length ? '10 áreas com mais LEs não conformes' : '');
-  const sRitNc = secao('Ritmo das não conformidades', gLinhas('ritnc', {n: Math.max(diasMes, temAnt ? diasAnt : 0), series: ser(nA, nB), hoje: dHoje, rot: 'Não conformidades registradas, acumulado'}),
-    `Registradas, acumulado · dia ${dHoje}: ${nf(nA[dHoje])}${temAnt ? ` em ${nmA.toLowerCase()}, ${nf(nB[dComp])} em ${nmB.toLowerCase()}` : ''}`);
+  const sRitNc = secao('Ritmo das não conformidades', gLinhas('ritnc', {n: nLin, series: ser(RA.nc, RB.nc), hoje: eAtual ? dHoje : null, rot: 'Não conformidades registradas, acumulado'}),
+    `Registradas, acumulado · ${eAtual ? 'dia ' + dHoje : 'fim do mês'}: ${nf(RA.nc[dHoje])}${temAnt ? ` em ${nmA.toLowerCase()}, ${nf(RB.nc[dComp])} em ${nmB.toLowerCase()}` : ''}`);
   const aE = Object.entries(byA).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  const sArea = secao('Áreas com mais pendentes', aE.length ? aE.map(([a, n]) => `<button type="button" class="prow" data-irarea="${esc(a)}"><span>${esc(a)}</span><b>${nf(n)}</b></button>`).join('') : '<p class="note">Nenhuma pendência.</p>');
+  const sArea = secao(eAtual ? 'Áreas com mais pendentes' : 'Áreas com mais não inspecionados', aE.length ? aE.map(([a, n]) => eAtual ? `<button type="button" class="prow" data-irarea="${esc(a)}"><span>${esc(a)}</span><b>${nf(n)}</b></button>` : `<div class="prow"><span>${esc(a)}</span><b>${nf(n)}</b></div>`).join('') : '<p class="note">Nenhuma pendência.</p>');
   const reinc = Object.entries(S.reinc).map(([le, c]) => [le, Object.values(c).reduce((a, b) => a + b, 0), c]).filter(r => S.les.has(+r[0])).sort((a, b) => b[1] - a[1]).slice(0, 6);
   const sReinc = secao('Maior reincidência · 12 meses', reinc.length ? reinc.map(([le, t, c]) => { const it = Object.entries(c).sort((a, b) => b[1] - a[1]); const tx = it.slice(0, 2).map(([k, v]) => `${esc(k)} ${v}x`).join(' · ') + (it.length > 2 ? ` · +${it.length - 2}` : ''); return `<button type="button" class="rc" data-le="${le}" title="${esc(it.map(([k, v]) => k + ' ' + v + 'x').join(' · '))}"><span class="le"><small>LE</small>${le}</span><span class="sub">${tx}</span><b>${t}</b></button>`; }).join('') : '<p class="note">Calculada na próxima sincronização.</p>');
-  h += `<h2 class="pgh">Inspeção de ${nomeMes(mes).split(' ')[0]}</h2><div class="pgrid">${sRit}${sSit}${sGrupo}${sTipo}${sNcA}${sRitNc}${sArea}${sReinc}</div>`;
+  h += `<h2 class="pgh">Inspeção de ${nomeMes(mes).split(' ')[0]}${anoAt !== yy ? ' de ' + yy : ''}</h2><div class="pgrid">${sRit}${sSit}${sGrupo}${sTipo}${sNcA}${sRitNc}${sArea}${sReinc}</div>`;
   // evolução no ano (banco)
-  carregarPainelAno('ext', S.eano || anoAt);
   const dAno = panoD('ext' + (S.eano || anoAt)), anosE = [...new Set([anoAt, ...((dAno && dAno.anos) || [])])].sort((a, b) => b - a);
   const anoE = dAno ? dAno.ano : anosE.includes(S.eano) ? S.eano : anoAt;
   let evo;
-  if (!dAno) evo = `<p class="note">${S.panoSem ? 'A evolução mês a mês aparece depois da atualização 1.9 do banco.' : S.panoErr['ext' + (S.eano || anoAt)] ? 'Não foi possível carregar agora.' : navigator.onLine ? 'Carregando…' : 'Sem sinal. Aparece quando a conexão voltar.'}</p>`;
+  if (!dAno) evo = `<p class="note">${S.panoSem.painel_ext_ano ? 'A evolução mês a mês aparece depois da atualização 1.9 do banco.' : S.panoErr['ext' + (S.eano || anoAt)] ? 'Não foi possível carregar agora.' : navigator.onLine ? 'Carregando…' : 'Sem sinal. Aparece quando a conexão voltar.'}</p>`;
   else {
     const pm = {}; dAno.meses.forEach(m => { pm[+m.mes.slice(5, 7) - 1] = m; });
-    const fr = dAno.frota || tot, ini = dAno.meses.length ? +dAno.meses[0].mes.slice(5, 7) : 1;
+    const fr = dAno.frota || tot, ini = dAno.meses.length ? +dAno.meses[0].mes.slice(5, 7) : 1, nM = dAno.meses.length;
+    const mCob = nM ? dAno.meses.reduce((a, m) => a + m.les / fr, 0) / nM * 100 : 0, mNc = nM ? dAno.meses.reduce((a, m) => a + m.nc, 0) / nM : 0;
     const cob = MESES.map((r, i) => { const m = pm[i]; return {r, v: m ? Math.round(m.les / fr * 100) : 0, l: m ? pctInt(m.les, fr) + '%' : '', tip: m ? `${r}/${anoE}: ${nf(m.les)} de ${nf(fr)} LEs (${pctInt(m.les, fr)}%) · ${plural(m.reg, 'registro', 'registros')}` : ''}; });
-    const ncm = MESES.map((r, i) => { const m = pm[i]; return {r, v: m ? m.nc : 0, tip: m ? `${r}/${anoE}: ${plural(m.nc, 'LE não conforme', 'LEs não conformes')} · ${pctInt(m.nc, m.les)}% dos inspecionados` : ''}; });
-    const desde = ini > 1 && anoE === 2026 ? `Registros desde ${MESES[ini - 1]}/${anoE}` : '';
-    evo = `<div class="pgrid">${secao('Cobertura por mês', gCols(cob, true), ['LEs inspecionados em relação à frota ativa', desde].filter(Boolean).join(' · '))}${secao('Não conformes por mês', gCols(ncm, true), 'LEs com o último registro do mês não conforme')}</div>`;
+    const ncm = MESES.map((r, i) => { const m = pm[i]; return {r, v: m ? m.nc : 0, tip: m ? `${r}/${anoE}: ${plural(m.nc, 'LE não conforme', 'LEs não conformes')} · ${pctInt(m.nc, m.les)}% dos inspecionados${m.corr ? ` · ${plural(m.corr, 'corrigido', 'corrigidos')} no mês` : ''}` : ''}; });
+    const desde = ini > 1 && anoE === 2026 ? `registros desde ${MESES[ini - 1]}/${anoE}` : '';
+    evo = `<div class="pgrid">${secao('Cobertura por mês', gCols(cob, true), [nM ? `Média de ${Math.round(mCob)}% por mês` : '', desde].filter(Boolean).join(' · '))}${secao('Não conformes por mês', gCols(ncm, true), nM ? `Média de ${nf(Math.round(mNc))} por mês` : '')}</div>`;
   }
   h += `<div class="pgh-r"><h2 class="pgh">Evolução em ${anoE}</h2>${segAnos(anosE, anoE, 'data-eano')}</div>${evo}`;
-  // validade da carga
+  // validade da carga (sempre pelo cadastro de hoje)
   const proj = [{r: 'venc', v: venc, c: 'v', tip: `${plural(venc, 'extintor vencido', 'extintores vencidos')}`}];
-  for (let k = 0; k < 12; k++) { const ym = mesMais(mes, k), n = L.filter(l => mesValidade(l.validade) === ym).length; proj.push({r: MESES[+ym.slice(5) - 1], v: n, tip: `${cap(nomeMes(ym))}: ${plural(n, 'vence', 'vencem')}`}); }
+  for (let k = 0; k < 12; k++) { const ym = mesMais(atual, k), n = L.filter(l => mesValidade(l.validade) === ym).length; proj.push({r: MESES[+ym.slice(5) - 1], v: n, tip: `${cap(nomeMes(ym))}: ${plural(n, 'vence', 'vencem')}`}); }
   const prox = L.filter(l => vk(l) === 'p').length, sd = L.filter(l => vk(l) === 'sd').length;
   const sVenc = secao('Vencimentos nos próximos 12 meses', gCols(proj, true), `<b>${nf(venc)}</b> já vencidos · ${nf(prox)} vencem em até 2 meses`, 'pfull0');
   const tipos = Object.entries(val).sort((a, b) => (b[1].v + b[1].p + b[1].ok + b[1].sd) - (a[1].v + a[1].p + a[1].ok + a[1].sd));
@@ -1075,7 +1202,7 @@ function vPainelExt() {
   const sValT = secao('Validade por tipo de agente', gPilhas(tipos.map(([t, c]) => [t, [['Vencido', c.v, 's-nc'], ['Vence em até 2 meses', c.p, 's-ag'], ['Em dia', c.ok, 's-pe']], c.v + c.p + c.ok + c.sd]), leg), sd ? `${plural(sd, 'LE sem validade cadastrada', 'LEs sem validade cadastrada')}` : '');
   const vA = Object.entries(valA).sort((a, b) => (b[1].v * 1e4 + b[1].p) - (a[1].v * 1e4 + a[1].p)).slice(0, 10);
   const sValA = secao('Validade por área', vA.length ? gPilhas(vA.map(([a, c]) => [a, [['Vencido', c.v, 's-nc'], ['Vence em até 2 meses', c.p, 's-ag']], c.v + c.p]), leg.slice(0, 2), true) : '<p class="note">Nenhum vencido ou vencendo.</p>', vA.length ? '10 áreas com mais vencidos' : '');
-  h += `<h2 class="pgh">Validade da carga</h2><div class="pgrid">${sVenc}${sValT}${sValA}</div>`;
+  h += `<h2 class="pgh">Validade da carga${eAtual ? '' : ' hoje'}</h2><div class="pgrid">${sVenc}${sValT}${sValA}</div>`;
   // recarga (remessas do ano)
   if (S.rem) {
     const CAT = t => /CILINDRO/i.test(t) ? 'Cilindro' : /CO2/i.test(t) ? 'CO2' : /H2O|AGUA|ÁGUA/i.test(t) ? 'Água' : /PQS|PÓ/i.test(t) ? 'Pó químico' : 'Outros';
@@ -1277,12 +1404,22 @@ async function fotoIrr(id, btn) {
     else { ocupado(btn, false); toast('Foto indisponível.'); }
   } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); }
 }
-async function resolverIrr(id, btn) {
-  const i = S.irreg.get(id); if (!i) return;
-  if (S.confResolver !== id) { S.confResolver = id; btn.textContent = 'Toque de novo para confirmar'; btn.classList.add('on'); return; }
-  S.confResolver = null;
+// Resolver exige marcar o que foi feito em cada tipo (regra do Samuel, 22/12; vale também no banco 1.10)
+const ACAO_HID = {'Falta mangueira': 'Mangueira reposta', 'Falta ou dano no esguicho': 'Esguicho reposto ou reparado', 'Falta chave Storz': 'Chave Storz reposta',
+  'Falta ou dano no tampão': 'Tampão reposto ou reparado', 'Caixa de mangueira aberta ou danificada': 'Caixa fechada ou reparada', 'Vazamento no hidrante': 'Vazamento corrigido',
+  'Hidrante sem lacre': 'Hidrante lacrado', 'Outro (ver comentário)': 'Resolvido (ver comentário)'};
+const acaoHid = t => ACAO_HID[t] || 'Corrigido: ' + t;
+function resolverIrr(id, btn) {
+  const i = S.irreg.get(id), li = btn.closest('li'); if (!i || !li || li.querySelector('.resol')) return;
+  btn.hidden = true;
+  li.insertAdjacentHTML('beforeend', `<div class="resol"><span class="lb">O que foi feito</span><div class="checks">${(i.tipos || []).map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}">${esc(acaoHid(t))}</label>`).join('')}</div><button class="pri" type="button" data-act="confIrr" data-id="${esc(id)}">Confirmar resolução</button></div>`);
+}
+async function confirmarIrr(id, btn) {
+  const i = S.irreg.get(id), box = btn.closest('.resol'); if (!i || !box) return;
+  const acoes = [...box.querySelectorAll('input:checked')].map(x => x.value), falta = (i.tipos || []).filter(t => !acoes.includes(t));
+  if (falta.length) { toast('Marque o que foi feito em cada item. Falta: ' + falta.map(acaoHid).join(', ') + '.', 5000); return; }
   S.irreg.delete(id); invalidarHid(); salvarHid();
-  await enfileirar('irreg_ok', {id, hidrante: i.hidrante, feito_em: new Date().toISOString()});
+  await enfileirar('irreg_ok', {id, hidrante: i.hidrante, acoes, feito_em: new Date().toISOString()});
   fecharSheet(); render(); abrirHid(i.hidrante);
   toast('Irregularidade marcada como resolvida. ' + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'));
   sincronizar();
@@ -1967,6 +2104,13 @@ async function salvarPreco(k, btn) {
 }
 
 /* ------------------------------------------------------------------ administração */
+const EMAILS = [
+  ['Semanal', 'Não conformidades de extintores da semana', 'Sábado, 7h'],
+  ['Mensal', 'Fechamento do mês anterior dos extintores: inspecionados, não conformes e não inspecionados', 'Dia 1º, 7h'],
+  ['Remessa', 'Pedido de recarga, quando marcado na nova remessa', 'Ao criar a remessa'],
+  ['Hidrante', 'Irregularidades de hidrantes da semana e mangueiras que faltam no teste hidrostático', 'Sábado, 7h'],
+  ['TH', 'Aviso para agendar o teste hidrostático das mangueiras', '01/05, 01/06 e 01/07'],
+];
 function vAdmin() {
   if (!S.online) return '<div class="empty">A administração precisa de sinal.</div>';
   const us = S.usuarios || [];
@@ -1982,7 +2126,7 @@ function vAdmin() {
     h += listaEditavel('motivos', 'Motivos de aguardando inspeção', '', S.motivos);
     h += listaEditavel('hid_tipos', 'Tipos de irregularidade de hidrante', '', S.hidTipos);
     const ds = S.destinatarios || [];
-    h += `<section><h3>Destinatários de e-mail</h3><p>Semanal e Hidrante: sábado. Mensal: dia 1º. TH: 01/05, 01/06 e 01/07. Remessa: escolha na nova remessa.</p>` +
+    h += `<section><h3>Destinatários de e-mail</h3><div class="etab" role="table" aria-label="O que cada opção envia"><div role="row" class="eh"><span role="columnheader">Opção</span><span role="columnheader">O que envia</span><span role="columnheader">Quando</span></div>${EMAILS.map(([o, q, w]) => `<div role="row"><b role="cell">${o}</b><span role="cell">${q}</span><span role="cell" class="ew">${w}</span></div>`).join('')}</div><p class="note">O envio de mangueiras para o teste não manda e-mail.</p>` +
       ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Semanal'], ['mensal', 'Mensal'], ['remessa', 'Remessa'], ['hidrante', 'Hidrante'], ['teste', 'TH']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}</div><button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover ${esc(d.email)}">×</button></div>`).join('') +
       `<form class="add" data-form="dest" onsubmit="return false"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
     h += secaoPrecos();
@@ -2142,6 +2286,7 @@ document.addEventListener('click', async e => {
     case 'irregHid': return irregHid(d.cod);
     case 'salvarIrreg': return salvarIrreg(d.cod, t);
     case 'resolverIrr': return resolverIrr(d.id, t);
+    case 'confIrr': return confirmarIrr(d.id, t);
     case 'fotoIrr': return fotoIrr(d.id, t);
     case 'consulta': return abrirConsulta();
     case 'voltarLogin': return S.user ? (mostrar('app'), render()) : telaLogin(S.loginEmail);
@@ -2179,8 +2324,10 @@ document.addEventListener('change', async e => {
   if (t.id === 'fArea') { S.area = t.value; S.limite = PAGINA; render(); }
   if (t.id === 'hArea') { S.harea = t.value; S.limite = PAGINA; render(); }
   if (t.id === 'mArea') { guardarCamposEnvio(); S.marea = t.value; render(); }
+  if (t.id === 'pMes') { S.pmes = t.value === mesDe(Date.now()) ? null : t.value; render(); }
   if (t.dataset && t.dataset.mrec) { if (t.checked) S.msel.add(t.dataset.mrec); else S.msel.delete(t.dataset.mrec); guardarCamposEnvio(); atualizarPainelEnvio(); }
   if (t.closest && t.closest('#rcConf')) rcConfMudou();
+  if (t.name === 'cg') cargaMudou(t.value);
   if (t.id === 'hFotoCad' && t.files && t.files[0] && S.hf) {
     try { S.hf.foto = await reduzirFoto(t.files[0], 1024, 0.6); $('hFotoPrev').innerHTML = `<img src="${S.hf.foto}" alt="Foto nova do hidrante">`; }
     catch (_) { toast('Não foi possível ler a foto.'); }
@@ -2215,7 +2362,8 @@ function registrarSW() {
     });
     setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000);
   }).catch(() => {});
-  let recarregou = false;
+  // recarrega só ao trocar de versão (na primeira instalação não há o que recarregar)
+  let recarregou = !navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!recarregou) { recarregou = true; location.reload(); } });
 }
 
@@ -2223,7 +2371,13 @@ function registrarSW() {
 async function iniciar() {
   try { aplicarAparencia(JSON.parse(localStorage.getItem('fs-aparencia'))); } catch (_) {}
   const pularSplash = () => { const s = $('splash'); if (!s) return; s.classList.add('out'); setTimeout(() => s.remove(), 350); };
-  const intro = new Promise(r => { setTimeout(r, 1900); $('splash').addEventListener('click', r, {once: true}); });
+  // abertura: 5 s na primeira vez do dia, 1,5 s nas demais; toque pula (pedido do Samuel, 22/12)
+  const hojeLocal = new Date().toLocaleDateString('sv');
+  let primeira = true; try { primeira = localStorage.getItem('fs-abertura') !== hojeLocal; } catch (_) {}
+  const durSplash = primeira ? 5000 : 1500;
+  $('splash').style.setProperty('--spd', (durSplash - 700) + 'ms');
+  const intro = new Promise(r => { setTimeout(r, durSplash); $('splash').addEventListener('click', r, {once: true}); })
+    .then(() => { try { localStorage.setItem('fs-abertura', hojeLocal); } catch (_) {} });
   montarTeclado();
   registrarSW();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
