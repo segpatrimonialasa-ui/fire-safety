@@ -18,7 +18,7 @@
 @font-face{font-family:Inter;font-weight:400 600;font-display:swap;src:url(fontes/inter.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 /* Temas: cada usuário escolhe o seu em Aparência. As cores de situação (conforme, aguardando,
    não conforme) ficam iguais em todos os temas para o significado não mudar. */
-:root{color-scheme:light dark;--red:light-dark(#c8102e,#f04a4c);--ok:light-dark(#1d7f47,#46c37b);--warn:light-dark(#a66300,#f0a640);--r:12px;--ease:cubic-bezier(.2,.7,.2,1)}
+:root{color-scheme:light dark;--red:light-dark(#c8102e,#f04a4c);--ok:light-dark(#1d7f47,#46c37b);--warn:light-dark(#9f5e00,#f0a640);--r:12px;--ease:cubic-bezier(.2,.7,.2,1)}
 :root[data-modo=claro]{color-scheme:light}
 :root[data-modo=escuro]{color-scheme:dark}
 :root,[data-tema=brigada]{--bg:light-dark(#f5f5f3,#0c0d0f);--sf:light-dark(#fff,#15171a);--ink:light-dark(#141518,#edeef0);--mut:light-dark(#5d626a,#9ba1a9);--line:light-dark(#e4e5e7,#272a2f);--pan:light-dark(#ececea,#1c1e22);--track:light-dark(#e6e6e4,#24272c);--ac:light-dark(#c8102e,#e1252f);--ac2:light-dark(#e8414f,#ff5a63);--onAc:#fff;--mark:#e1252f;--rail1:light-dark(#1b1c20,#131417);--rail2:light-dark(#0e0f11,#08090a);--railInk:#f2f3f4;--railMut:#a0a6ae;--railOn:rgb(255 255 255/.08)}
@@ -97,7 +97,7 @@ textarea.in{resize:vertical;min-height:72px}
 .pad svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .err{color:var(--red);font-size:14px;min-height:20px;margin:0;text-align:center}
 .err.neutro{color:var(--mut)}
-.link{background:none;border:0;color:var(--ac);padding:0;font-weight:600;text-align:left;min-height:44px;transition:opacity .15s}
+.link{background:none;border:0;color:light-dark(var(--ac),var(--ac2));padding:0;font-weight:600;text-align:left;min-height:44px;transition:opacity .15s}
 .link:hover{opacity:.75}
 .lg-form .link{align-self:center}
 .note{font-size:13px;color:var(--mut)}
@@ -477,10 +477,31 @@ main{padding:36px clamp(16px,4vw,56px) 96px;max-width:1240px;width:100%}
 .totbar span{color:var(--mut)}
 #nrEmails{margin-bottom:10px}
 
-/* Consulta e configuração */
-#consulta,#setup{min-height:100vh;padding:32px clamp(16px,5vw,64px);max-width:640px;margin:0 auto}
-.big{font-size:clamp(22px,4vw,30px);font-family:Archivo,Inter,sans-serif;font-stretch:112%;font-weight:700;margin:20px 0 6px}
-.big.ok{color:var(--ok)}.big.pe{color:var(--red)}
+/* Configuração, relatos das áreas e troca */
+#setup{min-height:100vh;padding:32px clamp(16px,5vw,64px);max-width:640px;margin:0 auto}
+a.link{display:inline-flex;align-items:center;text-decoration:none}
+.sec.full{width:100%;margin-bottom:18px}
+.tl.rel{border-top:1px solid var(--line);overflow-wrap:anywhere}.tl.rel .tog{margin-top:8px}
+.resol.rel{margin:-8px 0 24px}
+.checks.dois{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.nav .ct.av{background:var(--mark);color:#fff;border-radius:999px;padding:4px 7px}[data-tema=neutro] .nav .ct.av{color:#111}
+@media(max-width:860px){.nav .ct.av{display:block;position:absolute;top:3px;left:calc(50% + 5px);margin:0;font-size:10px;padding:3px 5px}}
+.selo{margin-bottom:6px}.s-v{--c:color-mix(in srgb,var(--ink) 62%,transparent)}
+.it.rl{justify-content:flex-start;align-items:flex-start;gap:12px}.it.rl input{width:20px;height:20px;margin:12px 0 0;accent-color:var(--ac);flex:none}
+.enc summary{cursor:pointer;font-size:14px;color:var(--mut);min-height:44px;display:flex;align-items:center}
+.qrbox{width:min(220px,100%);margin:12px 0 16px;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:#fff}.qrbox svg{display:block;width:100%}
+.vc.emp{gap:2px}.vc.emp b{margin-bottom:4px}.vc.emp i{background:var(--c);border-radius:0}.vc.emp b+i{border-radius:4px 4px 0 0}
+.lleg.cheia i,.pls+.lleg i{width:10px;height:10px;border-radius:3px;vertical-align:-1px}
+#cartaz{display:none}
+@page{size:A4;margin:0}
+@media print{
+body:has(#cartaz)>:not(#cartaz){display:none!important}
+#cartaz{display:flex;flex-direction:column;width:210mm;height:296mm;background:#fff;color:#141518;text-align:center;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.cz-h{background:#121316;display:flex;justify-content:center;align-items:center;gap:14mm;height:58mm}.cz-h img{height:40mm}.cz-h img:first-child{border-radius:4mm}
+.cz-m{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center}.cz-m h1{font-size:34pt;line-height:1.12;margin:0 0 5mm}.cz-m p{font-size:17pt;margin:0;color:#444952}.cz-m svg{width:122mm;height:122mm;margin-top:6mm}
+.cz-f{border-top:.4mm solid #d9dbde;margin:0 18mm;padding:7mm 0 10mm;font-size:15pt}
+}
 
 #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translate(-50%,16px);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:var(--r);font-size:14px;opacity:0;transition:opacity .24s,transform .24s var(--ease);z-index:90;width:max-content;max-width:min(92vw,440px);pointer-events:none}
 #toast.on{opacity:1;transform:translate(-50%,0)}
@@ -516,7 +537,7 @@ main{padding:36px clamp(16px,4vw,56px) 96px;max-width:1240px;width:100%}
     <div class="pinbox"><span class="lb" id="pinLabel">PIN</span><div class="dots" id="dots"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
     <div class="pad" id="pad"></div>
     <p class="err" id="lgErr" role="alert"></p>
-    <button type="button" class="link" data-act="consulta" id="lgConsulta">Consultar um LE</button>
+    <a class="link" href="area/" id="lgConsulta">Consultar um LE</a>
   </form>
 </section>
 
@@ -527,13 +548,6 @@ main{padding:36px clamp(16px,4vw,56px) 96px;max-width:1240px;width:100%}
     <div id="view"></div>
   </main>
 </div>
-
-<section id="consulta" class="hide">
-  <button class="link" type="button" data-act="voltarLogin">Voltar</button>
-  <h2 style="font-size:32px;margin:8px 0 20px">Consulta de inspeção</h2>
-  <form class="add" id="cForm"><input class="in" id="cLe" inputmode="numeric" pattern="[0-9]*" placeholder="Número do LE" aria-label="Número do LE"><button type="submit" data-act="consultar">Consultar</button></form>
-  <div id="cRes" aria-live="polite"></div>
-</section>
 
 <div id="toast" role="status" aria-live="polite"></div>
 <button id="upd" class="hide" type="button" data-act="atualizarApp">Nova versão disponível. Toque para atualizar</button>

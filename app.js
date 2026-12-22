@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.11.1';
+const VERSAO = '1.12.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6, PIN_ANTIGO = 4;
@@ -121,6 +121,7 @@ const S = {
   rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
   hid: new Map(), recolh: new Map(), irreg: new Map(), hidCiclo: null, hidTipos: [], hidLim: null, pview: 'ext', bancoV: '', rview: 'ext', mfar: 'envio', msel: new Set(), hidOk: false, hidSemBanco: false, hidx: null,
   hq: '', hst: 'pe', hgrupo: '', harea: '', hview: '', rc: null, hf: null,
+  relatos: new Map(), b112: false, relx: null, relAdm: null, irrRel: null, tano: null,
   pano: {}, panoCarr: {}, panoErr: {}, panoSem: {}, pmes: null, thCiclos: null, hano: null, eano: null, mano: null, hcobTodas: false, lc: {}, lcOn: null, remTent: 0,
 };
 
@@ -174,7 +175,7 @@ function avisarRelogio(desvio) {
 /* registro que chegou ao servidor bem depois de feito (sem internet ou relógio mexido) */
 const atraso = x => x && x.recebido_em && x.inspetor !== 'planilha' && Date.parse(x.recebido_em) - Date.parse(x.feito_em) > 3600e3 ? ' · enviado em ' + fDataHora(x.recebido_em) : '';
 function toast(t, ms = 2800) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
-function mostrar(id) { ['setup', 'login', 'app', 'consulta'].forEach(s => $(s).classList.toggle('hide', s !== id)); }
+function mostrar(id) { ['setup', 'login', 'app'].forEach(s => $(s).classList.toggle('hide', s !== id)); }
 function sheet(html, fixa) { fecharSheet(); const d = document.createElement('div'); d.className = 'sheet'; d.innerHTML = '<div role="dialog" aria-modal="true">' + html + '</div>'; d.addEventListener('click', e => { if (e.target === d && !fixa) fecharSheet(); }); document.body.appendChild(d); const f = d.querySelector('.x'); if (f) f.focus(); return d; }
 function fecharSheet() { document.querySelectorAll('.sheet').forEach(s => s.remove()); }
 const sheetAberto = () => !!document.querySelector('.sheet');
@@ -379,7 +380,8 @@ async function confirmarNovoPin(pin) {
 async function sair() {
   fecharSheet();
   const email = S.user ? S.user.email : '';
-  S.user = null; S.token = null; S.rem = null; S.remEm = 0;
+  S.user = null; S.token = null; S.rem = null; S.remEm = 0; S.relAdm = null;
+  $('view').textContent = ''; // a tela anterior (contatos, usuários) não fica escondida atrás do PIN
   await telaLogin(email);
 }
 
@@ -401,7 +403,7 @@ function verificarInatividade() {
 async function enfileirar(tipo, dados) {
   const item = {chave: uuid(), tipo, dados, token: S.token, email: S.user.email, criado: new Date().toISOString(), erro: null, tentativas: 0};
   await DB.put('fila', item);
-  S.fila.push(item);
+  S.fila.push(item); S.relx = null;
   pillSync();
   return item;
 }
@@ -455,7 +457,13 @@ async function enviarFila() {
         S.fila = S.fila.filter(f => !okChaves.includes(f.chave));
         let hidMudou = false;
         for (const i of lote) if (okChaves.includes(i.chave)) {
+          idsRel(i).forEach(id => S.relatos.delete(id)); // atendido no servidor
           if (i.tipo === 'insp') { const loc = S.insp.get(i.dados.id); if (loc) { delete loc.pendente; await DB.put('insp', loc); } }
+          else if (i.tipo === 'troca') { // o servidor diz se a troca valeu como inspeção e com que resultado
+            const iid = i.dados.id + '-i', loc = S.insp.get(iid), res = (r.itens.find(x => x.chave === i.chave) || {}).insp;
+            if (loc && res) { delete loc.pendente; loc.status = res; await DB.put('insp', loc); } else if (loc) { S.insp.delete(iid); await DB.del('insp', iid); }
+            invalidar(); delete S.pano['tro' + new Date(i.dados.feito_em).getFullYear()];
+          }
           else if (i.tipo === 'recolh' || i.tipo === 'irreg') { const loc = (i.tipo === 'recolh' ? S.recolh : S.irreg).get(i.dados.id); if (loc) { delete loc.pendente; hidMudou = true; } }
         }
         if (hidMudou) salvarHid();
@@ -469,19 +477,20 @@ async function baixar() {
   // hidrantes chegaram na v1.3: quem ainda não tem o cadastro baixa tudo uma vez
   let completoHid = !S.ultimaSync || (!S.hidOk && !S.hidSemBanco);
   let r = await rpc('dados', {p_token: S.token, p_desde: completoHid ? null : S.ultimaSync}, 90000);
-  // virada do ciclo (1º de janeiro): baixa os recolhimentos do ciclo de novo
-  if (!completoHid && r.hid_ciclo && S.hidCiclo && r.hid_ciclo !== S.hidCiclo) {
+  // virada do ciclo (1º de janeiro): baixa os recolhimentos do ciclo de novo. Primeira vez com o banco 1.12: falta a lista de relatos abertos
+  if (!completoHid && ((r.hid_ciclo && S.hidCiclo && r.hid_ciclo !== S.hidCiclo) || (Array.isArray(r.relatos) && !S.b112))) {
     completoHid = true;
     r = await rpc('dados', {p_token: S.token, p_desde: null}, 90000);
   }
   if (r.les.length) { r.les.forEach(l => S.les.set(l.numero, l)); await DB.putMany('les', r.les); }
   if (r.inspecoes.length) {
-    const pend = new Set(S.fila.filter(f => f.tipo === 'insp').map(f => f.dados.id));
+    const pend = new Set(S.fila.filter(f => f.tipo === 'insp' || f.tipo === 'troca').map(f => f.tipo === 'troca' ? f.dados.id + '-i' : f.dados.id));
     const novos = r.inspecoes.map(i => pend.has(i.id) ? Object.assign(i, {pendente: true}) : i);
     novos.forEach(i => S.insp.set(i.id, i));
     await DB.putMany('insp', novos);
   }
   receberHid(r, completoHid);
+  receberRelatos(r, completoHid);
   S.ncTipos = r.nc_tipos || S.ncTipos; S.motivos = r.motivos || S.motivos;
   if (r.usuarios) S.usuarios = r.usuarios;
   if (r.destinatarios) S.destinatarios = r.destinatarios;
@@ -535,9 +544,9 @@ function rail() {
   const pend = lesAtivos().filter(l => status(l.numero) !== 'ok').length;
   const pendH = S.hid.size ? hidsAtivos().filter(h => hidStatus(h) === 'pe').length : 0;
   const it = [['les', 'Extintores', pend], ['hid', 'Hidrantes', pendH], ['painel', 'Painel'], ['remessas', 'Remessas'], ['checklist', 'Checklist']];
-  if (podeUsuarios()) it.push(['admin', 'Admin']);
+  if (podeUsuarios()) it.push(['admin', 'Admin', relAbertos().length, 'relatos das áreas em aberto']);
   $('rail').innerHTML = '<div class="brand"><img src="emblema.webp" alt="" width="40" height="40"><div><b>FIRE SAFETY</b><small>Segurança Patrimonial</small></div></div>' +
-    it.map(([k, t, c]) => `<button class="nav${S.view === k ? ' on' : ''}" data-nav="${k}" type="button"${S.view === k ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>${t}${c ? `<span class="ct">${c}</span>` : ''}</button>`).join('') +
+    it.map(([k, t, c, av]) => `<button class="nav${S.view === k ? ' on' : ''}" data-nav="${k}" type="button"${S.view === k ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>${t}${c ? `<span class="ct${av ? ' av' : ''}"${av ? ` title="${c} ${av}"` : ''}>${c}</span>` : ''}</button>`).join('') +
     `<div class="rf"><button class="who" type="button" data-act="conta" aria-label="Sua conta: aparência e trocar usuário"><span><b>${esc(S.user.nome)}</b>${esc(S.user.perfil)}${S.user.grupo ? ' · ' + esc(S.user.grupo) : ''}</span><svg viewBox="0 0 24 24" aria-hidden="true">${IC.conta}</svg></button></div>`;
 }
 function render() {
@@ -576,10 +585,13 @@ const SITUACOES = [
   ['pe', 'Pendentes', l => status(l.numero) !== 'ok'],
   ['ag', 'Aguardando', l => status(l.numero) === 'ag'],
   ['ok', 'Inspecionados', l => status(l.numero) === 'ok'],
-  ['nc', 'Não conformes', l => { const u = ultimaDoMes(l.numero); return !!u && u.status === 'nc'; }],
+  ['nc', 'Não conformes', l => { const u = ultimaDoMes(l.numero); return (!!u && u.status === 'nc') || relLe(l.numero).length > 0; }],
   ['venc', 'Vencidos', vencido],
   ['rc', 'Reincidentes', l => reincNc(l.numero).some(([, v]) => v >= 2)],
+  ['tro', 'Troca pedida', l => relTro(l.numero).length > 0],
 ];
+// "Troca pedida" só ocupa espaço quando há pedido das áreas
+const situacoes = () => SITUACOES.filter(([k]) => k !== 'tro' || S.st === 'tro' || relAbertos().some(x => x.assunto === 'troca'));
 // reincidência de não conformidade (12 meses): a mesma falha conta uma vez por mês (banco 1.10)
 const FALHA_NI = new Set(['Não inspecionado', 'Aguardando sem inspeção']);
 const reincNc = n => Object.entries(S.reinc[String(n)] || {}).filter(([k]) => !FALHA_NI.has(k)).sort((a, b) => b[1] - a[1]);
@@ -594,23 +606,25 @@ function filtrar(opts) {
 function linha(l) {
   let s = stH(status(l.numero));
   const u = ultimaDoMes(l.numero);
-  if (S.st === 'nc' && u) s = `<span class="st nc" title="Não conforme"><i>!</i><span class="tx">Não conforme</span></span>`;
-  const pendFila = S.fila.some(f => f.tipo === 'insp' && f.dados.le === l.numero);
+  const rl = relLe(l.numero), pt = relTro(l.numero);
+  if ((S.st === 'nc' && u) || rl.length) s = `<span class="st nc" title="Não conforme"><i>!</i><span class="tx">Não conforme</span></span>`;
+  const pendFila = S.fila.some(f => (f.tipo === 'insp' || f.tipo === 'troca') && f.dados.le === l.numero);
   let sub = esc(l.localizacao || 'Localização não informada') + (l.tipo ? ' · ' + esc(l.tipo) + ' ' + esc(fCarga(l)) : '');
+  if (rl.length) sub = `<span class="red">Relato da área: ${esc(problemasDe(rl).join(', '))}</span> · ` + sub;
   if (S.st === 'nc' && u && u.tipos && u.tipos.length) sub = `<span class="red">${esc(u.tipos.join(', '))}</span> · ` + sub;
   if (S.st === 'venc' || (vencido(l) && S.st !== '')) sub = `<span class="red">Validade ${fValidade(l.validade)}</span> · ` + sub;
   if (S.st === 'rc') sub = `<span class="red">${reincNc(l.numero).filter(([, v]) => v >= 2).map(([k, v]) => `${esc(k)} ${v}x`).join(' · ')}</span> · ` + sub;
-  return `<button type="button" class="row" data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.area || 'Área não informada')}${l.grupo ? ' · ' + esc(l.grupo) : ''}</span><span class="sub">${sub}</span></span><span class="r">${s}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
+  return `<button type="button" class="row" data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.area || 'Área não informada')}${l.grupo ? ' · ' + esc(l.grupo) : ''}</span><span class="sub">${sub}</span></span><span class="r">${s}${pt.length ? '<span class="q">troca pedida</span>' : ''}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
 }
 function vLes() {
   const L = filtrar().sort(S.st === 'rc' ? (a, b) => somaReinc(b.numero) - somaReinc(a.numero) || a.numero - b.numero : (a, b) => a.numero - b.numero);
   // contagens de cada situação respeitam busca, área e grupo; as de grupo respeitam busca, área e situação
-  const nSit = SITUACOES.map(([k]) => filtrar({st: k}).length);
+  const sits = situacoes(), nSit = sits.map(([k]) => filtrar({st: k}).length);
   const gs = grupos(); if (lesAtivos().some(l => !l.grupo)) gs.push('Sem grupo');
   const nGr = gs.map(g => filtrar({grupo: g}).length);
   let h = `<div class="bar"><input class="in" id="q" inputmode="numeric" pattern="[0-9]*" placeholder="Nº do LE" value="${esc(S.q)}" aria-label="Buscar pelo número do LE">` +
     `<select class="in" id="fArea" aria-label="Área"><option value="">Todas as áreas</option>${areas().map(a => `<option${S.area === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
-  h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${SITUACOES.map(([k, t], i) => `<button type="button" data-st="${k}" class="${S.st === k ? 'on' : ''}"${S.st === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nSit[i]}</span></button>`).join('')}</div>` +
+  h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${sits.map(([k, t], i) => `<button type="button" data-st="${k}" class="${S.st === k ? 'on' : ''}"${S.st === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nSit[i]}</span></button>`).join('')}</div>` +
     `<div class="seg" role="group" aria-label="Grupo"><button type="button" data-grp="" class="${!S.grupo ? 'on' : ''}">Todos os grupos</button>${gs.map((g, i) => `<button type="button" data-grp="${esc(g)}" class="${S.grupo === g ? 'on' : ''}">${esc(g)}<span class="n">${nGr[i]}</span></button>`).join('')}</div></div>`;
   h += `<p class="count">${L.length} LE${L.length === 1 ? '' : 's'} · ${S.st === 'rc' ? 'mesma não conformidade em 2 meses ou mais, nos últimos 12 meses' : 'situação de ' + nomeMes(indice().mes)}</p>`;
   if (S.st === 'pe' && !S.area) {
@@ -654,13 +668,17 @@ function abrirLe(n) {
   const vm = mesValidade(l.validade), hoje = mesDe(Date.now());
   const venc = vm && vm < hoje, vence = vm === hoje;
   const aviso = [venc ? `Carga vencida no cadastro (${fValidade(l.validade)}).` : '', prevNc ? `Não conforme em ${fData(prevNc.feito_em)}: ${esc(prevNc.tipos.join(', '))}.` : ''].filter(Boolean).join(' ');
+  const rl = relLe(n), pt = relTro(n);
+  if (rl.length) sit = 'Relato da área, ainda sem atendimento<br>' + sit;
   sheet(cab('Local de extintor', 'LE ' + l.numero) +
     `<dl class="kv"><dt>Área</dt><dd>${esc(l.area || 'Não informada')}${l.grupo ? ' · ' + esc(l.grupo) : ''}</dd>` +
     `<dt>Localização</dt><dd>${esc(l.localizacao || 'Não informada')}</dd>` +
     `<dt>Extintor</dt><dd>${l.tipo ? esc(l.tipo) + ' ' + esc(fCarga(l)) : 'Não informado'}${l.cii ? ' · CII ' + esc(l.cii) : ''}</dd>` +
     (l.placa || l.lep ? `<dt>Placa</dt><dd>${esc(l.placa || '—')}${l.lep ? ' · ' + esc(l.lep) : ''}</dd>` : '') +
     `<dt>Validade</dt><dd style="${venc ? 'color:var(--red);font-weight:600' : vence ? 'color:var(--warn);font-weight:600' : ''}">${fValidade(l.validade)}${venc ? ' · vencido' : vence ? ' · vence este mês' : ''}</dd>` +
-    `<dt>Situação</dt><dd>${stH(s)}<br><span class="note">${sit}</span></dd></dl>` +
+    `<dt>Situação</dt><dd>${rl.length ? SELO_NC : stH(s)}<br><span class="note">${sit}</span></dd></dl>` +
+    listaRelatos(rl.concat(pt)) +
+    (S.b112 ? `<button class="sec full" type="button" data-act="trocarLe" data-n="${n}">Trocar extintor</button>` : '') +
     `<div class="rec"><b>Reincidência (12 meses)</b><br>${textoReinc(n)}</div>` +
     `<h3 class="sh3">${reinsp ? 'Reinspeção' : 'Registrar inspeção'}</h3>` +
     (reinsp ? '<p class="note" style="margin:-6px 0 12px">Fica no histórico e não conta de novo no percentual do mês.</p>' : '') +
@@ -669,7 +687,8 @@ function abrirLe(n) {
     `<div id="det"></div><button class="pri" id="salvarInsp" type="button" disabled data-n="${n}">Salvar inspeção</button>` +
     `<p class="note">Responsável: ${esc(S.user.nome)}</p>` +
     `<div class="mais"><button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button><button class="sec" type="button" data-act="historico" data-n="${n}">Histórico</button></div>`);
-  S.sel = null; S.foto = null; S.selVenc = venc; S.prevNc = prevNc;
+  S.sel = null; S.foto = null; S.selVenc = venc; S.prevNc = prevNc; S.selRel = rl;
+  mostrarContatos();
 }
 const TIPO_VENCIDO = () => S.ncTipos.find(t => t.trim().toLowerCase() === 'extintor vencido');
 // o que a correção exige para este LE: carga (trocado/recarregado) e/ou itens corrigidos
@@ -680,15 +699,17 @@ function detalhe(v) {
   let h = '';
   if (v === 'ok') {
     const x = exigeCorrecao();
-    if (!x.carga && !podeCarga()) h += `<div class="checks"><label class="ck"><input type="checkbox" id="cgOpc">Extintor trocado ou recarregado</label></div>`;
+    if (S.selRel.length) h += `<span class="lb">Relato da área: ${esc(problemasDe(S.selRel).join(', '))}</span><div class="checks dois"><label class="ck"><input type="radio" name="relRes" value="corrigido">Problema corrigido</label><label class="ck"><input type="radio" name="relRes" value="nao_encontrado">Problema não encontrado</label></div>`;
+    if (!x.carga && !podeCarga()) h += `<div class="checks"><label class="ck"><input type="checkbox" id="cgOpc">Extintor ${S.b112 ? '' : 'trocado ou '}recarregado</label></div>`;
     if (x.carga || !podeCarga()) {
-      h += `<div id="cgBox"${x.carga ? '' : ' class="hide"'}><span class="lb">Carga do extintor</span><div class="checks"><label class="ck"><input type="radio" name="cg" value="trocado">Trocado: CII e validade novos</label><label class="ck"><input type="radio" name="cg" value="recarregado">Recarregado: mesmo CII, validade nova</label></div>` +
+      h += `<div id="cgBox"${x.carga ? '' : ' class="hide"'}><span class="lb">Carga do extintor</span>${S.b112 ? `<button class="sec full" type="button" data-act="trocarLe" data-n="${$('salvarInsp').dataset.n}">Foi trocado: registrar a troca</button>` : ''}<div class="checks">${S.b112 ? '' : '<label class="ck"><input type="radio" name="cg" value="trocado">Trocado: CII e validade novos</label>'}<label class="ck"><input type="radio" name="cg" value="recarregado">Recarregado: mesmo CII, validade nova</label></div>` +
         `<div class="grid2"><div class="fld"><label for="cgCii">CII</label><input class="in" id="cgCii" autocomplete="off" disabled></div><div class="fld"><label for="cgVal">Validade nova</label><input class="in" id="cgVal" type="month" min="${mesDe(Date.now())}"></div></div></div>`;
     }
     if (x.itens.length) h += `<span class="lb">O que foi corrigido</span><div class="checks">${x.itens.map(t => `<label class="ck"><input type="checkbox" name="corr" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
   }
   if (v === 'nc') {
-    const marcados = new Set(S.prevNc ? S.prevNc.tipos : []);
+    const marcados = new Set((S.prevNc ? S.prevNc.tipos : []).concat(problemasDe(S.selRel).map(p => REL_NC[p])));
+    if (S.selRel.length) h += `<p class="note">Ao salvar, o relato da área fica confirmado.</p>`;
     const tv = S.selVenc ? TIPO_VENCIDO() : null; if (tv) marcados.add(tv);
     h += `<span class="lb">Não conformidades</span><div class="checks">${S.ncTipos.map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}"${marcados.has(t) ? ' checked' : ''}>${esc(t)}</label>`).join('')}</div>`;
     h += `<span class="lb">Foto (opcional)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>`;
@@ -714,12 +735,14 @@ async function reduzirFoto(file, max = 1280, qual = 0.7) {
 async function salvarInspecao(n, btn) {
   if (!S.sel) return;
   const lv = S.les.get(n);
-  let tipos = [], motivo = null, troca = null, corrigidos = [], auto = '';
+  let tipos = [], motivo = null, troca = null, corrigidos = [], auto = '', relRes = '';
   if (S.sel === 'ok') {
-    const x = exigeCorrecao();
+    const x = exigeCorrecao(), rr = document.querySelector('#det input[name=relRes]:checked');
+    if (S.selRel.length && !rr) { toast('Informe se o problema relatado pela área foi corrigido ou não foi encontrado.'); return; }
+    if (S.selRel.length) relRes = rr.value;
     if (x.carga || ($('cgOpc') && $('cgOpc').checked)) {
       const r = document.querySelector('#det input[name=cg]:checked'), val = $('cgVal').value, cii = ($('cgCii').value || '').trim();
-      if (!r) { toast('Informe se o extintor foi trocado ou recarregado.'); return; }
+      if (!r) { toast(S.b112 ? 'Marque que foi recarregado ou registre a troca.' : 'Informe se o extintor foi trocado ou recarregado.'); return; }
       if (!val) { toast('Informe a validade nova da carga.'); return; }
       if (val < mesDe(Date.now())) { toast('A validade nova precisa ser deste mês em diante.'); return; }
       if (r.value === 'trocado' && (!cii || (lv && cii === String(lv.cii || '')))) { toast('Informe o CII do extintor novo.'); return; }
@@ -728,9 +751,12 @@ async function salvarInspecao(n, btn) {
     corrigidos = [...document.querySelectorAll('#det input[name=corr]:checked')].map(i => i.value);
     const falta = x.itens.filter(t => !corrigidos.includes(t));
     if (falta.length) { toast('Marque cada item corrigido ou registre como não conforme. Falta: ' + falta.join(', ') + '.', 5000); return; }
-    auto = [troca ? (troca.modo === 'trocado' ? `Extintor trocado: CII ${troca.cii}, validade ${fValidade(troca.validade)}` : `Extintor recarregado: validade ${fValidade(troca.validade)}`) : '', corrigidos.length ? 'Corrigido: ' + corrigidos.join(', ') : ''].filter(Boolean).join(' · ');
+    auto = [troca ? (troca.modo === 'trocado' ? `Extintor trocado: CII ${troca.cii}, validade ${fValidade(troca.validade)}` : `Extintor recarregado: validade ${fValidade(troca.validade)}`) : '', corrigidos.length ? 'Corrigido: ' + corrigidos.join(', ') : '', relRes ? `Relato da área (${problemasDe(S.selRel).join(', ')}): ${relRes === 'corrigido' ? 'corrigido' : 'não encontrado'}` : ''].filter(Boolean).join(' · ');
   }
-  if (S.sel === 'nc') { tipos = [...document.querySelectorAll('#det input[type=checkbox]:checked')].map(i => i.value); if (!tipos.length) { toast('Marque ao menos um tipo de não conformidade.'); return; } }
+  if (S.sel === 'nc') {
+    tipos = [...document.querySelectorAll('#det input[type=checkbox]:checked')].map(i => i.value); if (!tipos.length) { toast('Marque ao menos um tipo de não conformidade.'); return; }
+    if (S.selRel.length) auto = 'Relato da área: ' + problemasDe(S.selRel).join(', ');
+  }
   if (S.sel === 'ag') { const r = document.querySelector('#det input[name=mot]:checked'); if (!r) { toast('Escolha o motivo.'); return; } motivo = r.value; }
   ocupado(btn, true, 'Salvando…');
   const obs = [auto, ($('obs').value || '').trim()].filter(Boolean).join(' · ').slice(0, 500) || null;
@@ -739,6 +765,7 @@ async function salvarInspecao(n, btn) {
   if (troca) env.troca = troca;
   if (corrigidos.length) env.corrigidos = corrigidos;
   if (S.sel === 'ok' && S.prevNc) env.corrige = S.prevNc.id;
+  if (S.selRel.length && S.sel !== 'ag') { env.relatos = S.selRel.map(x => x.id); if (relRes) env.relato_res = relRes; }
   try {
     await DB.put('insp', insp);
     S.insp.set(insp.id, insp); invalidar();
@@ -847,6 +874,8 @@ async function historico(n) {
     d.firstChild.innerHTML = cab('Histórico', 'LE ' + n) +
       `<div class="rec"><b>Reincidência (12 meses)</b><br>${textoReinc(n)}</div>` +
       `<h3 style="font-size:18px;margin-bottom:6px">Inspeções</h3><ul class="tl">${(r.inspecoes || []).map(i => `<li><b>${nomeSt[i.status]}</b>${i.tipos && i.tipos.length ? ' · ' + esc(i.tipos.join(', ')) : ''}${i.motivo ? ' · ' + esc(i.motivo) : ''}${i.obs ? '<br>' + esc(i.obs) : ''}<small>${fDataHora(i.feito_em)} · ${esc(i.inspetor)}${atraso(i)}</small></li>`).join('') || '<li>Nenhuma inspeção registrada.</li>'}</ul>` +
+      (r.trocas ? `<h3 style="font-size:18px;margin-bottom:6px">Trocas de extintor</h3><ul class="tl">${r.trocas.map(t => `<li><b>${t.motivo ? 'Trocado por ' + t.motivo : 'Trocado'}</b>${t.solicitante ? ' · ' + QUEM_TROCA[t.solicitante] + (t.sigla ? ' (' + esc(t.sigla) + ')' : '') : ''}<br>CII ${esc((t.antes && t.antes.cii) || 'não informado')} → ${esc(t.cii)} · ${esc(t.tipo || '')} ${esc(fCarga(t))} · validade ${fValidade(t.validade)}${t.obs ? '<br>' + esc(t.obs) : ''}<small>${fDataHora(t.feito_em)} · ${esc(t.inspetor)}${atraso(t)}</small></li>`).join('') || '<li>Nenhuma troca registrada.</li>'}</ul>` : '') +
+      histRelatos(r.relatos) +
       `<h3 style="font-size:18px;margin-bottom:6px">Alterações de cadastro</h3><ul class="tl">${(r.alteracoes || []).map(a => `<li><b>${esc(a.campo)}</b>: ${esc(a.antes ?? 'vazio')} → ${esc(a.depois ?? 'vazio')}<small>${fDataHora(a.em)} · ${esc(a.por)}</small></li>`).join('') || '<li>Nenhuma alteração registrada.</li>'}</ul>`;
   } catch (e) {
     if (d.isConnected) d.firstChild.innerHTML = cab('Histórico', 'LE ' + n) + `<p class="err">${e instanceof ErroRede ? 'Sem sinal.' : esc(msgErro(e.message))}</p>`;
@@ -854,8 +883,20 @@ async function historico(n) {
 }
 
 /* ------------------------------------------------------------------ fila (detalhes) */
+// registro recusado e descartado pelo Admin: a tela volta ao que está no servidor
+async function descartarDaFila(k) {
+  const f = S.fila.find(x => x.chave === k); if (!f) return abrirFila();
+  if (S.sincronizando) { toast('Sincronizando. Descarte assim que terminar.'); return; } // senão o fim desta sincronização desfaz o descarte
+  await DB.del('fila', k); S.fila = S.fila.filter(x => x !== f); S.relx = null;
+  const iid = f.tipo === 'insp' ? f.dados.id : f.tipo === 'troca' ? f.dados.id + '-i' : null;
+  if (iid) { S.insp.delete(iid); await DB.del('insp', iid); }
+  if (f.tipo === 'recolh') S.recolh.delete(f.dados.id);
+  if (f.tipo === 'irreg') S.irreg.delete(f.dados.id);
+  S.ultimaSync = null; await kv.set('ultimaSync', null); // a próxima sincronização baixa tudo de novo
+  invalidar(); invalidarHid(); render(); pillSync(); abrirFila(); sincronizar();
+}
 function abrirFila() {
-  const nomes = {insp: 'Inspeção', foto: 'Foto', le: 'Edição de LE', recolh: 'Recolhimento de mangueiras', irreg: 'Irregularidade', irreg_ok: 'Irregularidade resolvida', hid: 'Edição de hidrante'};
+  const nomes = {insp: 'Inspeção', foto: 'Foto', le: 'Edição de LE', recolh: 'Recolhimento de mangueiras', irreg: 'Irregularidade', irreg_ok: 'Irregularidade resolvida', hid: 'Edição de hidrante', troca: 'Troca de extintor', relato_ok: 'Relato da área'};
   const L = S.fila;
   sheet(cab('Sincronização', S.online ? 'Online' : 'Sem sinal') +
     `<p>${L.length ? `${L.length} registro${L.length > 1 ? 's' : ''} aguardando envio.` : 'Tudo enviado ao banco.'}</p>` +
@@ -873,10 +914,12 @@ const pctTxt = (f, t) => (f > 0 && t && f / t < .005 ? '<1' : pctInt(f, t)) + '%
 const pctInt = (f, t) => { if (!t) return 0; const p = Math.round(f / t * 100); return p === 100 && f < t ? 99 : p; };
 const kpiH = (v, rot, sub, red) => `<div><b class="kv1${red ? ' red' : ''}">${v}</b><span class="kl">${rot}</span>${sub ? `<span class="ks">${sub}</span>` : ''}</div>`;
 function vPainel() {
-  if (!S.hid.size) S.pview = 'ext';
-  const seg = S.hid.size ? `<div class="seg pseg" role="group" aria-label="Painel">${[['ext', 'Extintores'], ['hid', 'Hidrantes']].map(([k, t]) => `<button type="button" data-pview="${k}" class="${S.pview === k ? 'on' : ''}"${S.pview === k ? ' aria-pressed="true"' : ''}>${t}</button>`).join('')}</div>` : '';
+  const vis = [['ext', 'Extintores'], S.hid.size && ['hid', 'Hidrantes'], S.b112 && ['tro', 'Trocas']].filter(Boolean);
+  if (!vis.some(([k]) => k === S.pview)) S.pview = 'ext';
+  const seg = vis.length > 1 ? `<div class="seg pseg" role="group" aria-label="Painel">${vis.map(([k, t]) => `<button type="button" data-pview="${k}" class="${S.pview === k ? 'on' : ''}"${S.pview === k ? ' aria-pressed="true"' : ''}>${t}</button>`).join('')}</div>` : '';
   if (!S.rem || Date.now() - S.remEm > 60000) { if (Date.now() - (S.remTent || 0) > 60000) { S.remTent = Date.now(); carregarRemessas(); } }
   if (S.pview === 'hid') return seg + vPainelHid();
+  if (S.pview === 'tro') return seg + vPainelTro();
   const ms = mesesPainel(), sel = S.pmes && ms.includes(S.pmes) ? S.pmes : ms[0];
   const selMes = `<select class="in pmes" id="pMes" aria-label="Mês do painel">${ms.map(m => `<option value="${m}"${m === sel ? ' selected' : ''}>${cap(nomeMes(m))}</option>`).join('')}</select>`;
   return `<div class="ptop">${seg}${selMes}</div>` + vPainelExt();
@@ -1077,8 +1120,10 @@ function vPainelHid() {
   const itens = [['Mangueiras', repM]].concat(MAT_HID.map(([k, t]) => [t, mat[k]])), mI = Math.max(1, ...itens.map(x => x[1]));
   const sMat = secao(`Material reposto em ${ano}`, gLista(itens.map(([t, q]) => [t, nf(q), q / mI * 100]), ''));
   const byT = {}; irregs.forEach(i => (i.tipos || []).forEach(t => { byT[t] = (byT[t] || 0) + 1; }));
+  const relH = eAtual ? relAbertos().filter(x => x.hidrante) : [];
+  relH.forEach(x => x.problemas.forEach(p => { const t = tipoRelHid(p); byT[t] = (byT[t] || 0) + 1; }));
   const tE = Object.entries(byT).sort((a, b) => b[1] - a[1]), mT = Math.max(1, ...tE.map(e => e[1]));
-  const sTipo = secao(eAtual ? 'Irregularidades abertas por tipo' : `Irregularidades registradas em ${ano}`, gLista(tE.map(([k, q]) => [k, nf(q), q / mT * 100, k]), eAtual ? 'Nenhuma aberta.' : 'Nenhuma registrada.'));
+  const sTipo = secao(eAtual ? 'Irregularidades abertas por tipo' : `Irregularidades registradas em ${ano}`, gLista(tE.map(([k, q]) => [k, nf(q), q / mT * 100, k]), eAtual ? 'Nenhuma aberta.' : 'Nenhuma registrada.'), relH.length ? `Inclui ${plural(relH.length, 'relato das áreas', 'relatos das áreas')}` : '');
   const rp = [...rems.values()].filter(e => e.r.qtd_reprovadas > 0).sort((a, b) => (a.r.data < b.r.data ? 1 : -1));
   const sRep = secao('Reprovadas por remessa', rp.length ? rp.map(({r, q}) => `<button type="button" class="prow" data-rem="${esc(r.id)}"><span>${r.numero ? 'Remessa nº ' + r.numero : 'NF ' + esc(r.nf_aperam || '')} · ${fDia(r.data)}</span><b>${nf(r.qtd_reprovadas)} de ${nf(q)}</b></button>`).join('') : `<p class="note">${S.rem ? 'Nenhuma reprovação registrada.' : 'Aparece quando as remessas carregarem.'}</p>`);
   let extra = '';
@@ -1180,16 +1225,17 @@ function vPainelExt() {
   const mesAnt = mesMais(mes, -1), diasAnt = new Date(yy, mm - 1, 0).getDate(), listaAnt = inspDoMes(mesAnt);
   // corrigido = conforme no mês que era não conforme no próprio mês ou no anterior
   const ixAnt = listaAnt ? indiceDe(listaAnt, mesAnt).porLe : new Map(), eraNc = le => { const a = ixAnt.get(le); return !!(a && a.ultima && a.ultima.status === 'nc'); };
-  let insp = 0, ok = 0, nc = 0, corr = 0, ab = 0, ag = 0, reinsp = 0;
+  let insp = 0, ok = 0, nc = 0, corr = 0, ab = 0, ag = 0, reinsp = 0, relN = 0; // relN = LEs com relato da área em aberto
   const byT = {}, byA = {}, byG = {}, ncA = {}, val = {}, valA = {};
   const vk = l => { const v = mesValidade(l.validade); return !v ? 'sd' : v < atual ? 'v' : v <= mesMais(atual, 2) ? 'p' : 'ok'; };
   for (const l of L) {
     const e = ix.porLe.get(l.numero), g = l.grupo || 'Sem grupo', a = l.area || 'Área não informada';
+    const rl = eAtual ? relLe(l.numero) : []; if (rl.length) relN++;
     byG[g] = byG[g] || [0, 0, 0]; byG[g][1]++;
     if (e && e.ultima) {
       insp++; byG[g][0]++; reinsp += e.n - 1;
-      if (e.nc) { nc++; byG[g][2]++; ncA[a] = (ncA[a] || 0) + 1; e.tnc.forEach(t => { byT[t] = (byT[t] || 0) + 1; }); }
-      if (e.ultima.status === 'nc') ab++; else if (e.nc || eraNc(l.numero)) corr++; else ok++;
+      if (e.nc || rl.length) { nc++; byG[g][2]++; ncA[a] = (ncA[a] || 0) + 1; new Set([...e.tnc, ...problemasDe(rl).map(p => REL_NC[p] || p)]).forEach(t => { byT[t] = (byT[t] || 0) + 1; }); }
+      if (e.ultima.status === 'nc' || rl.length) ab++; else if (e.nc || eraNc(l.numero)) corr++; else ok++;
     } else {
       if (e && e.ag) ag++;
       byA[a] = (byA[a] || 0) + 1;
@@ -1206,7 +1252,7 @@ function vPainelExt() {
   const temAnt = RB.tem, dComp = Math.min(dHoje, diasAnt);
   const nmA = cap(nomeMes(mes).split(' ')[0]), nmB = cap(nomeMes(mesAnt).split(' ')[0]);
   let h = `<section class="kband"><div><div class="kh"><b>${pctInt(insp, tot)}%</b><span>dos LEs inspecionados</span></div><div class="prog"><i style="width:${tot ? insp / tot * 100 : 0}%"></i></div><span class="note">${nf(insp)} de ${nf(tot)}${reinsp ? ` · ${plural(reinsp, 'reinspeção', 'reinspeções')} à parte` : ''}${temAnt && eAtual ? ` · ${nmB.toLowerCase()} no mesmo dia: ${pctInt(RB.les[dComp], tot)}%` : ''}</span></div>` +
-    kpiH(nf(nc), 'Não conformes', insp ? `${pctInt(nc, insp)}% dos inspecionados${corr ? ` · ${plural(corr, 'corrigido', 'corrigidos')} no mês` : ''}` : '', nc > 0) +
+    kpiH(nf(nc), 'Não conformes', insp ? `${pctInt(nc, insp)}% dos inspecionados${corr ? ` · ${plural(corr, 'corrigido', 'corrigidos')} no mês` : ''}${relN ? ` · ${nf(relN)} com relato da área em aberto` : ''}` : relN ? `${nf(relN)} com relato da área em aberto` : '', nc + relN > 0) +
     kpiH(nf(venc), eAtual ? 'Extintores vencidos' : 'Extintores vencidos hoje', eAtual ? `${nf(venceMes)} vencem este mês` : 'pelo cadastro atual', venc > 0) +
     kpiH(nf(pe), eAtual ? 'Pendentes' : 'Não inspecionados', `${nf(ag)} aguardando · ${nf(pe - ag)} sem registro`) + `</section>`;
   const ser = (a, b) => [{nome: nmA, c: 's-a', v: a, ate: dHoje}].concat(temAnt ? [{nome: nmB, c: 's-b', v: b, ate: diasAnt}] : []);
@@ -1278,7 +1324,7 @@ function vPainelExt() {
 // Ciclo do teste hidrostático: ano civil, zera todo 1º de janeiro (regra também no banco).
 // Falta de mangueira exige justificativa e entra no resumo de sábado.
 const TIPO_HID = {HI: 'Hidrante interno', HE: 'Hidrante externo'};
-const TIPOS_FILA_HID = ['recolh', 'irreg', 'irreg_ok', 'hid'];
+const TIPOS_FILA_HID = ['recolh', 'irreg', 'irreg_ok', 'hid', 'relato_ok'];
 // "HE-004", "he 4" e "HE4" encontram o mesmo hidrante (números completados com zeros à esquerda)
 const normCod = s => String(s || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9]/g, '').replace(/\d+/g, n => n.padStart(3, '0'));
 const ordCod = (a, b) => a.codigo.localeCompare(b.codigo, 'pt-BR', {numeric: true});
@@ -1317,7 +1363,7 @@ const HID_SIT = [
   ['', 'Todos', () => true],
   ['pe', 'Pendentes', h => hidStatus(h) === 'pe'],
   ['ok', 'Recolhidos', h => hidStatus(h) === 'ok'],
-  ['irr', 'Com irregularidade', h => hidE(h.codigo).irreg.length > 0],
+  ['irr', 'Não conformes', h => hidE(h.codigo).irreg.length > 0 || relHid(h.codigo).length > 0],
   ['cad', 'Sem GPS ou foto', h => h.lat == null || !h.tem_foto],
 ];
 const areasHid = () => [...new Set(hidsAtivos().map(h => h.area).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
@@ -1334,10 +1380,12 @@ function linhaHid(h) {
   const e = hidE(h.codigo), s = hidStatus(h), falta = faltaHid(h);
   let sub = esc(h.localizacao || 'Localização não informada') + ' · ' + h.mangueiras + ' mangueira' + (h.mangueiras === 1 ? '' : 's');
   if (falta) sub = `<span class="red">Faltam ${falta}</span> · ` + sub;
+  const rl = relHid(h.codigo);
+  if (rl.length) sub = `<span class="red">Relato da área: ${esc(problemasDe(rl).join(', '))}</span> · ` + sub;
   if (S.hst === 'irr' && e.irreg.length) sub = `<span class="red">${esc(e.irreg[0].tipos.join(', '))}</span> · ` + sub;
   if (S.hst === 'cad') sub = `<span class="red">${[h.lat == null ? 'Sem GPS' : '', !h.tem_foto ? (h.lat == null ? 'sem foto' : 'Sem foto') : ''].filter(Boolean).join(' e ')}</span> · ` + sub;
   return `<button type="button" class="row hrow" data-hid="${esc(h.codigo)}"><span class="le">${esc(h.codigo)}</span><span><span class="t1">${esc(h.area || 'Área não informada')}${h.grupo ? ' · ' + esc(h.grupo) : ''}</span><span class="sub">${sub}</span></span>` +
-    `<span class="r">${hStH(s)}${e.irreg.length ? '<span class="q red">irregular</span>' : ''}${naFilaHid(h.codigo) ? '<span class="q">na fila</span>' : ''}</span></button>`;
+    `<span class="r">${hStH(s)}${e.irreg.length || rl.length ? '<span class="q red">não conforme</span>' : ''}${naFilaHid(h.codigo) ? '<span class="q">na fila</span>' : ''}</span></button>`;
 }
 function vHid() {
   if (!S.hid.size) {
@@ -1385,7 +1433,7 @@ function textoVisita(x) {
 }
 function abrirHid(c) {
   const h = S.hid.get(c); if (!h) return;
-  const e = hidE(c), s = hidStatus(h), falta = faltaHid(h);
+  const e = hidE(c), s = hidStatus(h), falta = faltaHid(h), rl = relHid(c);
   const sit = s === 'ok' ? `${e.rec} recolhida${e.rec === 1 ? '' : 's'}${e.rep ? ` e ${e.rep} reposta${e.rep === 1 ? '' : 's'}` : ''} · ${e.rec + e.rep} de ${h.mangueiras} neste ciclo${falta ? ` · <span class="red">faltam ${falta}</span>` : ''}`
     : s === 'pe' ? 'Ainda sem recolhimento neste ciclo' : 'Sem mangueiras previstas no cadastro';
   const gps = h.lat != null ? `${fCoord(h.lat)}, ${fCoord(h.lng)}${h.precisao_m ? ' · ±' + h.precisao_m + ' m' : ''}<br><a class="link" href="https://www.google.com/maps?q=${encodeURIComponent(h.lat + ',' + h.lng)}" target="_blank" rel="noopener">Abrir no mapa</a>`
@@ -1398,7 +1446,8 @@ function abrirHid(c) {
     `<dt>GPS</dt><dd>${gps}</dd>` +
     (h.tem_foto ? '' : `<dt>Foto</dt><dd><span class="red">Não registrada</span></dd>`) +
     (h.obs ? `<dt>Observação</dt><dd>${esc(h.obs)}</dd>` : '') +
-    `<dt>Situação</dt><dd>${hStH(s)}<br><span class="note">${sit}</span></dd></dl>` +
+    `<dt>Situação</dt><dd>${e.irreg.length || rl.length ? `<div class="selo">${SELO_NC}</div>` : ''}${hStH(s)}<br><span class="note">${sit}</span></dd></dl>` +
+    (rl.length ? listaRelatos(rl) + `<div class="acts" id="relHidActs"><button class="sec" type="button" data-act="irregRel" data-cod="${esc(c)}">Registrar irregularidade</button><button class="sec" type="button" data-act="resolverRel" data-cod="${esc(c)}">Resolver</button></div>` : '') +
     `<button class="pri" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar teste hidrostático</button>` +
     `<div class="mais tres${banco17() ? ' quatro' : ''}"><button class="sec" type="button" data-act="irregHid" data-cod="${esc(c)}">Notificar irregularidade</button><button class="sec" type="button" data-act="fotoGpsHid" data-cod="${esc(c)}">Foto e GPS</button><button class="sec" type="button" data-act="editarHid" data-cod="${esc(c)}">Editar cadastro</button>${banco17() ? `<button class="sec" type="button" data-act="historicoHid" data-cod="${esc(c)}">Histórico</button>` : ''}</div>` +
     (e.irreg.length ? `<h3 class="sh3">Irregularidades abertas</h3><ul class="tl">${e.irreg.map(i => `<li><b class="red">${esc(i.tipos.join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}` +
@@ -1407,6 +1456,7 @@ function abrirHid(c) {
     (e.visitas.length ? `<h3 class="sh3">Recolhimentos neste ciclo</h3><ul class="tl">${e.visitas.map(x => `<li><b>${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.conforme === false ? '<br><span class="red">Não conforme na conferência</span>' : ''}${x.obs ? '<br>' + esc(x.obs) : ''}${textoEnvio(x) ? '<br>' + textoEnvio(x) : ''}<small>${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(x.inspetor)}${x.pendente ? ' · na fila' : ''}</small></li>`).join('')}</ul>` : '') +
     '');
   if (h.tem_foto) carregarFotoHid(h);
+  mostrarContatos();
 }
 // Faróis do envio das mangueiras para teste (regra do Samuel, 21/12)
 const FAROIS = [['envio', 'Pendente envio', 'red'], ['retorno', 'Pendente retorno', 'warn'], ['baixa', 'Pendente baixa', 'warn'], ['ok', 'Fluxo concluído', 'ok']];
@@ -1428,6 +1478,7 @@ async function historicoHid(c) {
     d.firstChild.innerHTML = cab('Histórico', c) +
       `<h3 class="sh3">Teste hidrostático</h3><ul class="tl">${(r.recolhimentos || []).map(x => `<li><b>${ano(x)} · ${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.conforme === false ? '<br><span class="red">Não conforme na conferência</span>' : ''}${x.obs ? '<br>' + esc(x.obs) : ''}${(x.rec_15 + x.rec_25) && !x.envio ? '<br><span class="fz red">Pendente envio para teste</span>' : env(x.envio)}<small>${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(x.inspetor)}${atraso(x)}</small></li>`).join('') || '<li>Nenhum recolhimento registrado.</li>'}</ul>` +
       `<h3 class="sh3">Irregularidades</h3><ul class="tl">${(r.irregularidades || []).map(i => `<li><b class="${i.resolvida ? '' : 'red'}">${esc((i.tipos || []).join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}<br>${i.resolvida ? `<span class="fz ok">Resolvida</span>${i.resolvida_em ? ' em ' + fDataHora(i.resolvida_em) : ''}${i.resolvida_por ? ' · ' + esc(i.resolvida_por) : ''}` : '<span class="fz red">Aberta</span>'}<small>${i.inspetor === 'planilha' ? 'Registrada no AppSheet' : fDataHora(i.feito_em) + ' · ' + esc(i.inspetor) + atraso(i)}</small></li>`).join('') || '<li>Nenhuma irregularidade registrada.</li>'}</ul>` +
+      histRelatos(r.relatos) +
       `<h3 class="sh3">Alterações de cadastro</h3><ul class="tl">${(r.alteracoes || []).map(a => `<li><b>${esc(a.campo)}</b>: ${esc(a.antes ?? 'vazio')} → ${esc(a.depois ?? 'vazio')}<small>${fDataHora(a.em)} · ${esc(a.por)}</small></li>`).join('') || '<li>Nenhuma alteração registrada.</li>'}</ul>`;
   } catch (e) {
     if (d.isConnected) d.firstChild.innerHTML = cab('Histórico', c) + `<p class="err">${e instanceof ErroRede ? 'Sem sinal.' : esc(msgErro(e.message))}</p>`;
@@ -1610,13 +1661,16 @@ function vReposicoes(hs) {
 }
 
 /* Irregularidade (vai no resumo de sábado, com a reincidência do hidrante) */
-function irregHid(c) {
+// rel: relatos da área que esta notificação confirma (já vem com os itens marcados)
+function irregHid(c, rel = []) {
   const h = S.hid.get(c); if (!h) return;
-  S.foto = null;
+  S.foto = null; S.irrRel = rel.map(x => x.id);
+  const lista = S.hidTipos.length ? S.hidTipos : ['Outro (ver comentário)'], pre = new Set(problemasDe(rel).map(tipoRelHid));
+  const com = rel.length ? 'Relato da área: ' + rel.map(x => x.problemas.join(', ') + (x.detalhe ? ' (' + x.detalhe + ')' : '')).join(' · ') : '';
   sheet(cab('Notificar irregularidade', h.codigo) +
     `<p class="note" style="margin-top:-6px">${esc(h.area || '')}${h.localizacao ? ' · ' + esc(h.localizacao) : ''}</p>` +
-    `<span class="lb">O que está irregular (pode marcar mais de um)</span><div class="checks" id="irTipos">${(S.hidTipos.length ? S.hidTipos : ['Outro (ver comentário)']).map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>` +
-    `<div class="fld"><label for="irCom">Comentário</label><textarea class="in" id="irCom" rows="3" maxlength="1000"></textarea></div>` +
+    `<span class="lb">O que está irregular (pode marcar mais de um)</span><div class="checks" id="irTipos">${lista.map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}"${pre.has(t) ? ' checked' : ''}>${esc(t)}</label>`).join('')}</div>` +
+    `<div class="fld"><label for="irCom">Comentário</label><textarea class="in" id="irCom" rows="3" maxlength="1000">${esc(com.slice(0, 1000))}</textarea></div>` +
     `<span class="lb">Foto (opcional)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>` +
     `<button class="pri" type="button" data-act="salvarIrreg" data-cod="${esc(c)}">Notificar</button>` +
     `<p class="note">Entra no resumo de sábado. Responsável: ${esc(S.user.nome)}.</p>`);
@@ -1629,6 +1683,7 @@ async function salvarIrreg(c, btn) {
   const agora = new Date().toISOString(), id = uuid();
   const dados = {id, hidrante: c, tipos, comentario: com || null, feito_em: agora};
   if (S.foto) dados.foto = S.foto;
+  if (S.irrRel && S.irrRel.length) dados.relatos = S.irrRel;
   try { await enfileirar('irreg', dados); }
   catch (e) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + e.message); return; }
   S.irreg.set(id, {id, hidrante: c, tipos, comentario: dados.comentario, tem_foto: !!S.foto, resolvida: false, inspetor: S.user.email, feito_em: agora, origem: 'app', pendente: true});
@@ -2169,7 +2224,7 @@ const EMAILS = [
 function vAdmin() {
   if (!S.online) return '<div class="empty">A administração precisa de sinal.</div>';
   const us = S.usuarios || [];
-  let h = '<div class="adm">';
+  let h = '<div class="adm">' + secaoRelatos();
   h += `<section><h3>Usuários</h3><p>${isAdmin() ? '' : 'Você cadastra Líderes e Operacionais. '}O app sorteia um PIN provisório, e a pessoa cria o dela na primeira entrada.</p>` +
     us.map(u => `<div class="it"><div>${esc(u.nome)}${u.ativo ? '' : ' <span class="tag">desativado</span>'}<small>${esc(u.email)} · ${esc(u.perfil)}${u.grupo ? ' · ' + esc(u.grupo) : ''}</small></div><div class="r"><button class="ib" type="button" data-act="editarUsuario" data-email="${esc(u.email)}" aria-label="Editar ${esc(u.nome)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div></div>`).join('') +
     `<button class="sec" type="button" data-act="novoUsuario" style="margin-top:12px">Novo usuário</button></section>`;
@@ -2177,6 +2232,7 @@ function vAdmin() {
   if (inativos.length) h += `<section><h3>LEs desativados</h3><p>Fora das listas e do painel.</p>` +
     inativos.map(l => `<div class="it"><div>LE ${l.numero}<small>${esc(l.area || '')} · ${esc(l.localizacao || '')}</small></div><div class="r"><button class="tog" type="button" data-act="reativar" data-n="${l.numero}">Reativar</button></div></div>`).join('') + '</section>';
   if (isAdmin()) {
+    h += secaoQr();
     h += listaEditavel('nc_tipos', 'Tipos de não conformidade', '', S.ncTipos);
     h += listaEditavel('motivos', 'Motivos de aguardando inspeção', '', S.motivos);
     h += listaEditavel('hid_tipos', 'Tipos de irregularidade de hidrante', '', S.hidTipos);
@@ -2269,37 +2325,281 @@ async function salvarUsuario(novo, btn) {
   } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); }
 }
 
-/* ------------------------------------------------------------------ consulta pública */
-async function consultar() {
-  const n = parseInt($('cLe').value.replace(/\D/g, ''), 10);
-  const box = $('cRes');
-  if (!n) { box.innerHTML = '<p class="err">Digite o número do LE.</p>'; return; }
-  box.innerHTML = '<p class="note">Consultando…</p>';
-  try {
-    const r = await rpc('consulta_le', {p_numero: n}, 15000);
-    if (!r.existe) { box.innerHTML = `<p class="big pe">LE ${n} não encontrado</p><p class="note">Confira o número na placa do local.</p>`; return; }
-    box.innerHTML = `<p class="big ${r.inspecionado ? 'ok' : 'pe'}">LE ${r.numero} · ${r.inspecionado ? 'Inspecionado neste mês' : 'Ainda não inspecionado neste mês'}</p>` +
-      `<p>${esc(r.area || '')}${r.localizacao ? ' · ' + esc(r.localizacao) : ''}</p>` +
-      `<p class="note">${r.inspecionado ? 'Inspecionado em ' + fData(r.data) + '.' : r.ultima ? 'Última inspeção em ' + fData(r.ultima) + '.' : 'Sem inspeção registrada.'}</p>`;
-  } catch (e) {
-    box.innerHTML = `<p class="err">${e instanceof ErroRede ? 'Sem conexão com a internet. Tente de novo.' : esc(msgErro(e.message))}</p>`;
+/* ------------------------------------------------------------------ relatos das áreas (página do QR code, pasta area/) e troca de extintor
+   Relato aberto deixa o LE ou o hidrante não conforme até alguém da brigada atender ou a liderança descartar (Samuel, 22/12).
+   O texto vem de fora, sem login: só entra na tela com esc(). Tudo aqui aparece só com o banco 1.12 (S.b112). */
+const SELO_NC = '<span class="st nc" title="Não conforme"><i>!</i><span class="tx">Não conforme</span></span>';
+const REL_NC = {'Inspeção ou manutenção vencida': 'Extintor vencido', 'Extintor usado': 'Extintor usado'};
+const REL_FIM = {corrigido: 'Problema corrigido', nao_encontrado: 'Problema não encontrado', confirmado: 'Confirmado pela brigada', trocado: 'Extintor trocado'};
+const QUEM_TROCA = {area: 'pedida pela área', sp: 'pela Segurança Patrimonial'};
+const problemasDe = rel => [...new Set(rel.flatMap(x => x.problemas || []))];
+const tipoRelHid = p => { const t = {'Vazamento': 'Vazamento no hidrante', 'Caixa aberta ou lacre rompido': tipoCaixa()}[p] || p; return S.hidTipos.includes(t) ? t : 'Outro (ver comentário)'; };
+const idsRel = f => f.dados.relatos || (f.tipo === 'relato_ok' ? f.dados.ids : []);
+/* S.relatos = o que está aberto no servidor. O que já foi atendido neste aparelho e ainda está na fila fica escondido;
+   se o registro for descartado da fila, o relato volta para a lista. */
+function relIndice() {
+  if (S.relx) return S.relx;
+  const fechando = new Set(S.fila.flatMap(idsRel)), trocando = new Set(S.fila.filter(f => f.tipo === 'troca').map(f => f.dados.le));
+  const x = {todos: [], le: new Map(), hid: new Map(), tro: new Map()};
+  for (const r of S.relatos.values()) {
+    if (fechando.has(r.id) || (r.assunto === 'troca' && trocando.has(r.le))) continue;
+    const m = r.assunto === 'troca' ? x.tro : r.hidrante ? x.hid : x.le, k = r.hidrante || r.le;
+    x.todos.push(r); if (m.has(k)) m.get(k).push(r); else m.set(k, [r]);
   }
+  return (S.relx = x);
 }
-function abrirConsulta(n) {
-  mostrar('consulta');
-  $('cRes').innerHTML = '';
-  if (n) { $('cLe').value = n; consultar(); } else $('cLe').focus();
+const NADA = [];
+const relAbertos = () => relIndice().todos;
+const relLe = n => relIndice().le.get(n) || NADA, relHid = c => relIndice().hid.get(c) || NADA, relTro = n => relIndice().tro.get(n) || NADA;
+const salvarRelatos = () => { S.relx = null; kv.set('relatos', {b112: S.b112, itens: [...S.relatos.values()]}).catch(() => {}); };
+// na primeira vez vem a lista toda; depois, só o que mudou ('fim' = atendido ou descartado)
+function receberRelatos(r, completo) {
+  const tinha = S.b112, antes = S.relatos, novos = [];
+  S.b112 = Array.isArray(r.relatos); S.relatos = new Map(completo || !S.b112 ? [] : antes);
+  for (const x of r.relatos || []) {
+    if (x.fim) S.relatos.delete(x.id); else { S.relatos.set(x.id, x); if (tinha && !antes.has(x.id)) novos.push(x.id); }
+  }
+  salvarRelatos();
+  const L = relAbertos().filter(x => novos.includes(x.id));
+  if (L.length === 1) toast((L[0].assunto === 'troca' ? 'Troca pedida pela área: ' : 'Relato da área: ') + (L[0].hidrante || 'LE ' + L[0].le), 5000);
+  else if (L.length) toast(L.length + ' relatos novos das áreas', 5000);
+}
+/* nome e ramal de quem enviou: só Admin e Líder, buscados na hora e nunca gravados no aparelho */
+const textoContato = id => { const c = S.relAdm && S.relAdm.contatos && S.relAdm.contatos[id]; return c ? ' · ' + c : ''; };
+const contatoRel = x => `<span data-ctt="${esc(x.id)}">${esc(textoContato(x.id))}</span>`;
+async function mostrarContatos() {
+  if (!podeUsuarios() || !document.querySelector('.sheet [data-ctt]')) return;
+  if (!S.relAdm || Date.now() - S.relAdm.em > 60000) await carregarRelAdm();
+  document.querySelectorAll('.sheet [data-ctt]').forEach(e => { e.textContent = textoContato(e.dataset.ctt); });
+}
+const listaRelatos = rel => rel.length ? `<ul class="tl rel">${rel.map(x => `<li><b${x.assunto === 'troca' ? '' : ' class="red"'}>${x.assunto === 'troca' ? 'Troca pedida pela área ' + esc(x.sigla || '') : 'Relato da área: ' + esc(x.problemas.join(', '))}</b>${x.detalhe ? '<br>' + esc(x.detalhe) : ''}<small>${fDataHora(x.criado_em)}${contatoRel(x)}</small>${podeUsuarios() ? `<button class="tog" type="button" data-act="descRel" data-id="${esc(x.id)}">Descartar</button>` : ''}</li>`).join('')}</ul>` : '';
+const fimRelato = x => (x.situacao === 'novo' ? '<span class="fz red">Em aberto</span>' : `<span class="fz ${x.situacao === 'descartado' ? '' : 'ok'}">${x.situacao === 'descartado' ? 'Descartado' : REL_FIM[x.resultado] || 'Atendido'}</span>${x.encerrado_em ? ' em ' + fDataHora(x.encerrado_em) : ''}${x.encerrado_por ? ' · ' + esc(x.encerrado_por) : ''}`);
+const textoRelato = x => (x.assunto === 'troca' ? 'Troca pedida pela área ' + esc(x.sigla || '') : esc((x.problemas || []).join(', ')));
+const histRelatos = L => L && L.length ? `<h3 class="sh3">Relatos da área</h3><ul class="tl">${L.map(x => `<li><b>${textoRelato(x)}</b>${x.detalhe ? '<br>' + esc(x.detalhe) : ''}<br>${fimRelato(x)}<small>Enviado em ${fDataHora(x.criado_em)}</small></li>`).join('')}</ul>` : '';
+async function descartarRelatos(ids, btn) {
+  if (!ids.length) { toast('Marque os relatos que quer descartar.'); return; }
+  if (!S.online) { toast('Descartar precisa de sinal.'); return; }
+  if (btn.dataset.conf !== '1') { btn.dataset.conf = '1'; btn.textContent = 'Confirmar descarte'; return; }
+  const x = S.relatos.get(ids[0]), ficha = sheetAberto();
+  ocupado(btn, true, 'Descartando…');
+  try {
+    const r = await rpc('descartar_relatos', {p_token: S.token, p_ids: ids});
+    if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
+    ids.forEach(id => S.relatos.delete(id)); salvarRelatos(); fecharSheet(); render(); if (!ficha) carregarRelAdm();
+    if (ficha && x) { if (x.hidrante) abrirHid(x.hidrante); else abrirLe(x.le); }
+    toast(ids.length > 1 ? ids.length + ' relatos descartados.' : 'Relato descartado. Vale de novo a situação anterior.');
+  } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); }
+}
+/* hidrante: atendeu o relato sem abrir irregularidade */
+function resolverRel(c, btn) {
+  const b = $('relHidActs'); if (!b || document.querySelector('.resol')) return;
+  btn.hidden = true;
+  b.insertAdjacentHTML('afterend', `<div class="resol rel"><span class="lb">O que foi encontrado</span><div class="checks dois"><label class="ck"><input type="radio" name="relRes" value="corrigido">Problema corrigido</label><label class="ck"><input type="radio" name="relRes" value="nao_encontrado">Problema não encontrado</label></div><button class="pri" type="button" data-act="confRel" data-cod="${esc(c)}">Confirmar</button></div>`);
+}
+async function confirmarRel(c, btn) {
+  const r = document.querySelector('.resol input[name=relRes]:checked'), ids = relHid(c).map(x => x.id);
+  if (!r) { toast('Marque se foi corrigido ou não foi encontrado.'); return; }
+  ocupado(btn, true, 'Salvando…');
+  try { await enfileirar('relato_ok', {ids, hidrante: c, res: r.value, feito_em: new Date().toISOString()}); }
+  catch (e) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + e.message); return; }
+  fecharSheet(); render(); abrirHid(c);
+  toast('Relato atendido. ' + (S.online ? 'Enviando…' : 'Será enviado quando o sinal voltar.'));
+  sincronizar();
+}
+
+/* Trocar extintor (regra do Samuel, 22/12; o servidor confere de novo):
+   LE sem inspeção no mês = vale como a inspeção, conforme; não conforme = reinspeção conforme; já conforme = só muda os dados. */
+const NC_DA_TROCA = t => CARGA_NC(t) || /^falta extintor no local$/i.test(String(t).trim()); // a própria troca resolve
+function trocarLe(n) {
+  const l = S.les.get(n); if (!l) return;
+  const e = indice().porLe.get(n), ult = ultimoRegistro(n), rl = relLe(n), pt = relTro(n), noMes = !!(e && e.ultima);
+  const itens = ult && ult.status === 'nc' ? ult.tipos.filter(t => !NC_DA_TROCA(t)) : [];
+  const efeito = !noMes ? 'Vale como a inspeção deste mês, conforme.' : e.ultima.status === 'nc' || rl.length ? 'Gera uma reinspeção conforme. O LE não conta de novo no mês.' : 'O LE já está conforme neste mês: mudam só os dados do extintor.';
+  const tipos = [...new Set([...TIPOS_EXT, ...lesAtivos().map(x => x.tipo).filter(Boolean)])], hoje = mesDe(Date.now());
+  const par = (nome, tit, ops) => `<span class="lb">${tit}</span><div class="checks dois">${ops.map(([v, t]) => `<label class="ck"><input type="radio" name="${nome}" value="${v}">${t}</label>`).join('')}</div>`;
+  sheet(cab('LE ' + n, 'Trocar extintor') +
+    `<p class="note" style="margin-top:-6px">${efeito}</p>` + (rl.length || pt.length ? `<ul class="tl rel">${rl.concat(pt).map(x => `<li><b>${x.assunto === 'troca' ? '' : 'Relato da área: '}${textoRelato(x)}</b>${x.detalhe ? '<br>' + esc(x.detalhe) : ''}</li>`).join('')}</ul>` : '') +
+    par('trSol', 'Quem pediu a troca', [['area', 'Área'], ['sp', 'Segurança Patrimonial']]) +
+    par('trMot', 'Extintor trocado por', [['vencimento', 'Vencimento'], ['uso', 'Uso']]) +
+    `<h3 class="sh3">Extintor novo</h3>` +
+    `<div class="grid2"><div class="fld"><label for="trCii">CII</label><input class="in" id="trCii" autocomplete="off" maxlength="60">${l.cii ? `<p class="note">Atual: ${esc(l.cii)}</p>` : ''}</div>` +
+    `<div class="fld"><label for="trVal">Validade</label><input class="in" id="trVal" type="month" min="${hoje}" max="${mesMais(hoje, 120)}">${l.validade ? `<p class="note">Atual: ${fValidade(l.validade)}</p>` : ''}</div></div>` +
+    `<div class="grid3"><div class="fld"><label for="trTipo">Tipo</label><select class="in" id="trTipo"><option value="">Escolha</option>${tipos.map(t => `<option${l.tipo === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>` +
+    `<div class="fld"><label for="trCarga">Carga</label><input class="in" id="trCarga" inputmode="decimal" maxlength="7" value="${l.carga != null ? esc(String(l.carga).replace('.', ',')) : ''}"></div>` +
+    `<div class="fld"><label for="trUnid">Unidade</label><select class="in" id="trUnid">${['KG', 'LT'].map(u => `<option${(l.unidade || 'KG') === u ? ' selected' : ''}>${u}</option>`).join('')}</select></div></div>` +
+    (itens.length ? `<span class="lb">Também foi corrigido no local</span><div class="checks">${itens.map(t => `<label class="ck"><input type="checkbox" name="trCorr" value="${esc(t)}">${esc(t)}</label>`).join('')}</div><p class="note" style="margin-top:-8px">O que não for marcado deixa o LE não conforme.</p>` : '') +
+    `<div class="fld"><label for="trObs">Observação (opcional)</label><textarea class="in" id="trObs" rows="2" maxlength="300"></textarea></div>` +
+    `<button class="pri" type="button" data-act="salvarTroca" data-n="${n}">Registrar troca</button><p class="note">Responsável: ${esc(S.user.nome)}</p>`);
+}
+async function salvarTroca(n, btn) {
+  const l = S.les.get(n), marc = k => { const r = document.querySelector(`input[name=${k}]:checked`); return r ? r.value : ''; };
+  const solicitante = marc('trSol'), mot = marc('trMot'), cii = $('trCii').value.trim().replace(/\s+/g, ' '), val = $('trVal').value, tipo = $('trTipo').value, carga = $('trCarga').value.trim().replace(',', '.'), unidade = $('trUnid').value;
+  const hoje = mesDe(Date.now());
+  const falta = !solicitante ? 'Informe quem pediu a troca.' : !mot ? 'Informe se foi por vencimento ou por uso.' : !cii ? 'Informe o CII do extintor novo.'
+    : cii === String(l.cii || '').trim() ? 'O CII é o mesmo do extintor atual. Informe o do extintor novo.' : !val ? 'Informe a validade do extintor novo.' : val < hoje || val > mesMais(hoje, 120) ? 'Confira a validade do extintor novo.'
+    : !tipo ? 'Escolha o tipo.' : !/^\d{1,4}(\.\d{1,2})?$/.test(carga) || !+carga ? 'Carga inválida. Use só números, ex.: 6 ou 2,5.' : '';
+  if (falta) { toast(falta, 4000); return; }
+  const e = indice().porLe.get(n), ult = ultimoRegistro(n), rl = relLe(n), pt = relTro(n);
+  const pend = ult && ult.status === 'nc' ? ult.tipos : [], corrigidos = pend.filter(NC_DA_TROCA).concat([...document.querySelectorAll('input[name=trCorr]:checked')].map(i => i.value));
+  const resta = pend.filter(t => !corrigidos.includes(t)), gera = !(e && e.ultima && e.ultima.status === 'ok') || rl.length > 0;
+  const obs = $('trObs').value.trim() || null, agora = new Date().toISOString(), id = uuid(), validade = ultimoDia(val);
+  ocupado(btn, true, 'Salvando…');
+  try {
+    if (gera) {
+      const i = {id: id + '-i', le: n, status: resta.length ? 'nc' : 'ok', tipos: resta, motivo: null, obs, inspetor: S.user.email, feito_em: agora, pendente: true};
+      await DB.put('insp', i); S.insp.set(i.id, i);
+    }
+    const novo = Object.assign({}, l, {cii, tipo, carga: +carga, unidade, validade});
+    S.les.set(n, novo); await DB.put('les', novo);
+    await enfileirar('troca', {id, le: n, solicitante, motivo: mot, cii, tipo, carga: +carga, unidade, validade, obs, corrigidos, relatos: rl.map(x => x.id), feito_em: agora});
+  } catch (x) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + x.message); return; }
+  invalidar();
+  fecharSheet(); render();
+  toast((resta.length ? `Troca registrada. O LE ${n} continua não conforme: ${resta.join(', ')}. ` : 'Troca registrada. ') + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'), resta.length ? 5000 : 2800);
+  sincronizar();
+}
+
+/* Painel › Trocas: por mês, área, motivo e quem pediu. A planilha dos bombeiros de 2026 entra sem motivo. */
+function gColsPilha(cols) {
+  const mx = Math.max(1, ...cols.map(c => c.p.reduce((a, x) => a + x[0], 0)));
+  return `<div class="vcols m12">${cols.map(c => { const t = c.p.reduce((a, x) => a + x[0], 0); return `<div class="vc emp"${t ? ` data-tip="${esc(c.tip)}"` : ''}><b>${t ? nf(t) : ''}</b>${c.p.filter(x => x[0]).map(([v, k]) => `<i class="${k}" style="height:${v / mx * 78}%"></i>`).join('')}</div>`; }).join('')}</div>` +
+    `<div class="vax m12" aria-hidden="true">${MESES.map(r => `<span>${r}</span>`).join('')}</div>`;
+}
+function vPainelTro() {
+  const anoAt = +hojeIso().slice(0, 4), ano = S.tano || anoAt, k = 'tro' + ano;
+  carregarPainel(k, 'painel_trocas', {p_ano: ano});
+  const d = panoD(k), da = panoD('tro' + anoAt), anos = ((d || da || {}).anos || [anoAt]).slice().sort((a, b) => b - a), seg = segAnos(anos, ano, 'data-tano');
+  if (!d) return seg + `<div class="empty">${S.panoErr[k] ? 'Não foi possível carregar agora.' : navigator.onLine ? 'Carregando…' : 'Sem sinal. Aparece quando a conexão voltar.'}</div>`;
+  const vazio = () => ({uso: 0, vencimento: 0, sem: 0}), soma = o => o.uso + o.vencimento + o.sem;
+  const mes = MESES.map(vazio), area = {}, tipo = {}, quem = {area: vazio(), sp: vazio()}; let app = 0, plan = 0;
+  const por = (m, a, t, mot, n) => { mes[m - 1][mot] += n; (area[a] = area[a] || vazio())[mot] += n; tipo[t] = (tipo[t] || 0) + n; };
+  d.linhas.forEach(([m, a, sol, mot, t, n]) => { app += n; por(m, a || 'Área não informada', t || 'Sem tipo', mot || 'sem', n); if (quem[sol]) quem[sol][mot || 'sem'] += n; });
+  d.hist.forEach(([m, a, t, n]) => { plan += n; por(m, a, t, 'sem', n); });
+  const tot = app + plan, uso = mes.reduce((x, m) => x + m.uso, 0), ven = mes.reduce((x, m) => x + m.vencimento, 0), cm = uso + ven, ped = soma(quem.area), sp = soma(quem.sp), mi = +hojeIso().slice(5, 7) - 1;
+  S.sub = 'Trocas de extintor em ' + ano;
+  const abertos = relAbertos().filter(x => x.assunto === 'troca').sort((a, b) => (a.criado_em < b.criado_em ? -1 : 1));
+  const LEG = [['Por uso', 's-a'], ['Por vencimento', 's-v'], ['Motivo não registrado', 's-pe']].filter((x, i) => [uso, ven, tot - cm][i] || i < 2), leg = `<div class="lleg cheia">${LEG.map(([n, c]) => `<span><i class="${c}"></i>${n}</span>`).join('')}</div>`;
+  const partes = o => [['Por uso', o.uso, 's-a'], ['Por vencimento', o.vencimento, 's-v'], ['Motivo não registrado', o.sem, 's-pe']], dica = o => partes(o).filter(p => p[1]).map(([r, v]) => `${r.toLowerCase()} ${nf(v)}`).join(' · ');
+  let h = seg + `<section class="kband"><div><div class="kh"><b>${nf(tot)}</b><span>${tot === 1 ? 'troca' : 'trocas'} em ${ano}</span></div><p class="note" style="margin:14px 0 0">${plan ? `${nf(plan)} da planilha dos bombeiros, sem motivo nem quem pediu · ${nf(app)} pelo app` : `${ano === anoAt ? nf(soma(mes[mi])) + ' em ' + nomeMes(mesDe(Date.now())).split(' ')[0] : 'registradas pelo app'}`}</p></div>` +
+    kpiH(cm ? pctInt(uso, cm) + '%' : '–', 'Trocas por uso', cm ? `${nf(uso)} por uso · ${nf(ven)} por vencimento` : 'conta as trocas feitas pelo app') +
+    kpiH(ped + sp ? pctInt(ped, ped + sp) + '%' : '–', 'Pedidas pela área', ped + sp ? `${nf(ped)} pela área · ${nf(sp)} pela Seg. Patrimonial` : 'conta as trocas feitas pelo app') +
+    kpiH(nf(abertos.length), 'Pedidos em aberto', 'das áreas, pelo QR code', abertos.length > 0) + `</section>`;
+  const sMes = secao('Trocas por mês', leg + gColsPilha(mes.map((m, i) => ({p: [[m.sem, 's-pe'], [m.vencimento, 's-v'], [m.uso, 's-a']], tip: `${MESES[i]}/${ano}: ${plural(soma(m), 'troca', 'trocas')} · ${dica(m)}`}))), '', 'pfull0');
+  const aE = Object.entries(area).sort((a, b) => soma(b[1]) - soma(a[1]) || a[0].localeCompare(b[0], 'pt-BR')).slice(0, 12);
+  const sArea = secao('Áreas que mais trocam', aE.length ? gPilhas(aE.map(([a, o]) => [a, partes(o), soma(o)]), LEG, true) : '<p class="note">Nenhuma troca no ano.</p>', aE.length > 11 ? '12 primeiras' : '');
+  const sQuem = secao('Quem pediu e por quê', ped + sp ? gPilhas([['Área', partes(quem.area), ped], ['Seg. Patrimonial', partes(quem.sp), sp]], LEG.slice(0, 2), true) : '<p class="note">Aparece a partir da primeira troca registrada no LE.</p>');
+  const tE = Object.entries(tipo).sort((a, b) => b[1] - a[1]), mT = Math.max(1, ...tE.map(x => x[1]));
+  const sTipo = secao('Tipo de extintor', gLista(tE.map(([t, n]) => [t, `${nf(n)} · ${pctInt(n, tot)}%`, n / mT * 100]), 'Nenhuma troca no ano.'));
+  const sAb = abertos.length ? secao('Pedidos em aberto', abertos.slice(0, 8).map(x => `<button type="button" class="prow" data-le="${x.le}"><span>LE ${x.le} · ${esc(x.sigla || '')}</span><b>${fData(x.criado_em).slice(0, 5)}</b></button>`).join('') + (abertos.length > 8 ? `<button type="button" class="link" data-irtro="1">Ver os ${abertos.length}</button>` : '')) : '';
+  return h + `<div class="pgrid">${sMes}${sArea}${sAb}${sQuem}${sTipo}</div>`;
+}
+
+/* Admin: relatos em aberto, encerrados e o QR code */
+async function carregarRelAdm() {
+  if (!S.b112 || !podeUsuarios() || !S.online) return;
+  const tk = S.token;
+  try { const r = await rpc('relatos_dados', {p_token: tk}); if (r.ok && S.token === tk) { S.relAdm = Object.assign(r, {em: Date.now()}); if (S.view === 'admin' && !sheetAberto()) render(); } } catch (_) {}
+}
+function secaoRelatos() {
+  if (!S.b112) return '';
+  const L = [...relAbertos()].sort((a, b) => (a.criado_em < b.criado_em ? 1 : -1)), enc = (S.relAdm && S.relAdm.encerrados) || [];
+  const onde = x => (x.hidrante ? `<button class="link" type="button" data-hid="${esc(x.hidrante)}">${esc(x.hidrante)}</button>` : `<button class="link" type="button" data-le="${+x.le}">LE ${+x.le}</button>`);
+  return `<section><h3>Relatos das áreas</h3><p>${L.length ? 'Descarte só o que for falso: volta a valer a situação anterior.' : 'Nenhum em aberto.'}</p>` +
+    (S.relAdm && S.relAdm.cheio ? '<div class="warnbox">O limite de relatos foi atingido. Descarte os falsos para voltar a receber.</div>' : '') +
+    L.slice(0, PAGINA).map(x => `<div class="it rl"><input type="checkbox" class="relck" value="${esc(x.id)}" aria-label="Selecionar"><div>${onde(x)} · ${textoRelato(x)}${x.detalhe ? '<br>' + esc(x.detalhe) : ''}<small>${fDataHora(x.criado_em)}${contatoRel(x)}</small></div></div>`).join('') +
+    (L.length > PAGINA ? `<p class="note">Mostrando ${PAGINA} de ${L.length}.</p>` : '') +
+    (L.length ? `<div class="acts" style="margin-top:12px"><button class="tog" type="button" data-act="relTodos">Marcar todos</button><button class="tog" type="button" data-act="descSel">Descartar marcados</button></div>` : '') +
+    (enc.length ? `<details class="enc"><summary>Últimos encerrados</summary><ul class="tl">${enc.map(x => `<li>${onde(x)} · ${textoRelato(x)}${x.detalhe ? '<br>' + esc(x.detalhe) : ''}<br>${fimRelato(x)}<small>Enviado em ${fDataHora(x.criado_em)}${x.contato ? ' · ' + esc(x.contato) : ''}</small></li>`).join('')}</ul></details>` : '') + '</section>';
+}
+const endQr = () => new URL('area/', location.href).href + '#' + S.relAdm.codigo;
+function secaoQr() {
+  if (!S.b112) return '';
+  const c = S.relAdm;
+  if (!c || !c.codigo) return '<section><h3>QR code das áreas</h3><p>Carregando…</p></section>';
+  return `<section><h3>QR code das áreas</h3><p>Um só para toda a usina: consulta, relato de problema e pedido de troca, sem PIN.</p>` +
+    `<div class="qrbox">${qrSvg(endQr())}</div><div class="acts"><button class="sec" type="button" data-act="qrImprimir">Imprimir cartaz</button><button class="sec" type="button" data-act="qrBaixar">Baixar imagem</button><button class="sec" type="button" data-act="qrCopiar">Copiar endereço</button></div>` +
+    `<div class="it"><div>Receber relatos e pedidos<small>${c.ligado ? 'Se pausar, a página continua só com a consulta' : 'A página está só com a consulta'}</small></div><button class="tog${c.ligado ? ' on' : ''}" type="button" data-act="qrLigar" aria-pressed="${!!c.ligado}">${c.ligado ? 'Ligado' : 'Pausado'}</button></div>` +
+    `<div class="it"><div>Código do QR<small>Troque se houver abuso e reimprima o cartaz.</small></div><button class="tog" type="button" data-act="qrTrocar">Trocar</button></div>` +
+    (c.anterior ? `<div class="it"><div>Código anterior<small>Ainda aceito, para dar tempo de trocar os cartazes</small></div><button class="tog" type="button" data-act="qrAnterior">Desativar</button></div>` : '') + '</section>';
+}
+async function configurarQr(p, btn) {
+  ocupado(btn, true, 'Aguarde…');
+  try {
+    const r = await rpc('relatos_config', {p_token: S.token, p});
+    if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
+    S.relAdm = Object.assign({}, S.relAdm, {ligado: r.ligado, codigo: r.codigo, anterior: r.anterior}); render();
+    toast(p.novo_codigo ? 'Código novo. Imprima o cartaz de novo.' : p.desativar_anterior ? 'Os cartazes antigos só fazem consulta agora.' : r.ligado ? 'A página voltou a receber relatos.' : 'Recebimento pausado. A consulta continua.', 4000);
+  } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); }
+}
+function mudarCodigoQr(p, btn) {
+  if (btn.dataset.conf !== '1') { btn.dataset.conf = '1'; btn.textContent = 'Confirmar'; return; }
+  return configurarQr(p, btn);
+}
+/* QR code sem biblioteca: versão 5, correção M (até 84 letras, o endereço tem cerca de 70) */
+function qrMatriz(texto) {
+  const b = new TextEncoder().encode(texto), N = 37; if (b.length > 84) throw new Error('Endereço longo demais para o QR code');
+  const bits = []; const por = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push(v >> i & 1); };
+  por(4, 4); por(b.length, 8); b.forEach(x => por(x, 8)); por(0, 4); while (bits.length % 8) bits.push(0);
+  const dados = []; for (let i = 0; i < bits.length; i += 8) dados.push(parseInt(bits.slice(i, i + 8).join(''), 2));
+  for (let p = 0xEC; dados.length < 86; p ^= 0xEC ^ 0x11) dados.push(p);
+  // correção de erros (Reed-Solomon): 2 blocos de 43 + 24
+  const EX = [], LG = []; for (let i = 0, x = 1; i < 255; i++) { EX[i] = x; LG[x] = i; x <<= 1; if (x & 256) x ^= 0x11D; }
+  const mul = (x, y) => (x && y ? EX[(LG[x] + LG[y]) % 255] : 0);
+  let g = [1]; for (let i = 0; i < 24; i++) { const n = new Array(g.length + 1).fill(0); g.forEach((c, j) => { n[j] ^= c; n[j + 1] ^= mul(c, EX[i]); }); g = n; }
+  const blocos = [dados.slice(0, 43), dados.slice(43)], ec = blocos.map(d => { const r = d.concat(new Array(24).fill(0)); for (let i = 0; i < 43; i++) { const f = r[i]; if (f) g.forEach((c, j) => { r[i + j] ^= mul(c, f); }); } return r.slice(43); });
+  const cod = []; for (let i = 0; i < 43; i++) blocos.forEach(d => cod.push(d[i])); for (let i = 0; i < 24; i++) ec.forEach(d => cod.push(d[i]));
+  // desenho fixo
+  const m = Array.from({length: N}, () => new Array(N).fill(null)), quad = (y, x, r, f) => { for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) if (y + i >= 0 && x + j >= 0 && y + i < N && x + j < N) m[y + i][x + j] = f(Math.max(Math.abs(i), Math.abs(j))) ? 1 : 0; };
+  [[3, 3], [3, N - 4], [N - 4, 3]].forEach(([y, x]) => quad(y, x, 4, d => d !== 2 && d !== 4)); quad(30, 30, 2, d => d !== 1);
+  for (let i = 8; i < N - 8; i++) m[6][i] = m[i][6] = i % 2 ? 0 : 1;
+  const formato = k => { // correção M = 00
+    let r = k << 10; for (let i = 14; i >= 10; i--) if (r >> i & 1) r ^= 0x537 << (i - 10);
+    const f = (k << 10 | r) ^ 0x5412, bit = i => f >> i & 1;
+    for (let i = 0; i < 15; i++) { m[i < 6 ? i : i < 8 ? i + 1 : N - 15 + i][8] = bit(i); m[8][i < 8 ? N - 1 - i : i < 9 ? 7 : 14 - i] = bit(i); }
+    m[N - 8][8] = 1;
+  };
+  formato(0);
+  const livre = []; for (let x = N - 1, sobe = true; x > 0; x -= 2, sobe = !sobe) { if (x === 6) x--; for (let i = 0; i < N; i++) for (const c of [x, x - 1]) { const y = sobe ? N - 1 - i : i; if (m[y][c] === null) livre.push([y, c]); } }
+  livre.forEach(([y, x], i) => { m[y][x] = i < cod.length * 8 ? cod[i >> 3] >> (7 - i % 8) & 1 : 0; });
+  // máscara com menos manchas (sequências longas e blocos iguais)
+  const MASC = [(y, x) => (y + x) % 2, y => y % 2, (y, x) => x % 3, (y, x) => (y + x) % 3, (y, x) => ((y >> 1) + Math.floor(x / 3)) % 2, (y, x) => y * x % 2 + y * x % 3, (y, x) => (y * x % 2 + y * x % 3) % 2, (y, x) => ((y + x) % 2 + y * x % 3) % 2];
+  const aplicar = k => livre.forEach(([y, x]) => { if (!MASC[k](y, x)) m[y][x] ^= 1; });
+  const nota = () => { let s = 0; for (const t of [(y, x) => m[y][x], (y, x) => m[x][y]]) for (let y = 0; y < N; y++) for (let x = 1, n = 1; x < N; x++) { n = t(y, x) === t(y, x - 1) ? n + 1 : 1; s += n === 5 ? 3 : n > 5 ? 1 : 0; } for (let y = 1; y < N; y++) for (let x = 1; x < N; x++) if (m[y][x] === m[y - 1][x] && m[y][x] === m[y][x - 1] && m[y][x] === m[y - 1][x - 1]) s += 3; return s; };
+  let mel = 0, menor = Infinity; for (let k = 0; k < 8; k++) { formato(k); aplicar(k); const n = nota(); if (n < menor) { menor = n; mel = k; } aplicar(k); }
+  formato(mel); aplicar(mel);
+  return m;
+}
+const qrSvg = t => { const m = qrMatriz(t), n = m.length + 8; return `<svg viewBox="0 0 ${n} ${n}" role="img" aria-label="QR code das áreas" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${n}v${n}H0z"/><path fill="#000" d="${m.map((l, y) => l.map((c, x) => (c ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join('')).join('')}"/></svg>`; };
+function baixarQr() {
+  const m = qrMatriz(endQr()), k = 24, c = document.createElement('canvas'); c.width = c.height = (m.length + 8) * k;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#000';
+  m.forEach((l, y) => l.forEach((v, x) => { if (v) g.fillRect((x + 4) * k, (y + 4) * k, k, k); }));
+  c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'qr-code-extintores-hidrantes.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }, 'image/png');
+}
+async function copiarEndereco(btn) {
+  try { await navigator.clipboard.writeText(endQr()); btn.textContent = 'Copiado'; setTimeout(() => { btn.textContent = 'Copiar endereço'; }, 2500); }
+  catch (_) { toast(endQr(), 10000); }
+}
+async function imprimirCartaz() {
+  const v = $('cartaz'); if (v) v.remove();
+  const c = document.createElement('div'); c.id = 'cartaz';
+  c.innerHTML = `<div class="cz-h"><img src="logo.webp" alt=""><img src="sp.webp" alt=""></div><div class="cz-m"><h1>Extintor ou hidrante<br>com problema?</h1><p>Aponte a câmera do celular.</p>${qrSvg(endQr())}</div><p class="cz-f">Troca de extintor ou dúvida: <b>ramal 7222</b></p>`;
+  document.body.appendChild(c);
+  await Promise.all([...c.querySelectorAll('img')].map(i => i.decode().catch(() => {})));
+  window.addEventListener('afterprint', () => c.remove(), {once: true});
+  window.print();
 }
 
 /* ------------------------------------------------------------------ eventos */
 document.addEventListener('click', async e => {
   S.ultimoToque = Date.now();
-  const t = e.target.closest('button, [data-le]');
+  const t = e.target.closest('button, [data-le], #lgConsulta');
   if (!t) return;
+  if (t.id === 'lgConsulta') { if (!navigator.onLine) { e.preventDefault(); avisoLogin('Sem sinal. A consulta precisa de internet.'); } return; } // link para a página das áreas
   const d = t.dataset;
   if (d.k) return tecla(d.k);
   if (d.recent) { $('loginEmail').value = d.recent; S.loginEmail = d.recent; S.pin = ''; pontos(); document.querySelectorAll('[data-recent]').forEach(b => b.classList.toggle('on', b === t)); avisoLogin(''); t.blur(); return; }
-  if (d.nav) { S.view = d.nav; S.limite = PAGINA; render(); window.scrollTo(0, 0); if (d.nav === 'remessas' || (d.nav === 'admin' && isAdmin())) carregarRemessas(); return; }
+  if (d.nav) { S.view = d.nav; S.limite = PAGINA; render(); window.scrollTo(0, 0); if (d.nav === 'remessas' || (d.nav === 'admin' && isAdmin())) carregarRemessas(); if (d.nav === 'admin') carregarRelAdm(); return; }
   if (d.rf !== undefined && t.closest('.seg')) { S.remFiltro = d.rf; S.limite = PAGINA; render(); return; }
   if (d.cat !== undefined && t.closest('#nrCats')) return nrCategoria(d.cat);
   if (d.rem && !d.act) return abrirRemessa(d.rem);
@@ -2312,6 +2612,8 @@ document.addEventListener('click', async e => {
   if (d.irarea !== undefined) { S.view = 'les'; S.st = 'pe'; S.area = d.irarea; S.q = ''; S.grupo = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
   if (d.pview && t.closest('.seg')) { S.pview = d.pview; S.vAnim = null; render(); return; }
   if (d.hano && t.closest('.seg')) { S.hano = +d.hano; S.hcobTodas = false; render(); return; }
+  if (d.tano && t.closest('.seg')) { S.tano = +d.tano; render(); return; }
+  if (d.irtro !== undefined) { S.view = 'les'; S.st = 'tro'; S.area = ''; S.q = ''; S.grupo = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
   if (d.eano && t.closest('.seg')) { S.eano = +d.eano; render(); return; }
   if (d.mano && t.closest('.seg')) { S.mano = +d.mano; S.limite = PAGINA; render(); return; }
   if (d.irharea !== undefined) { S.view = 'hid'; S.hview = ''; S.hst = 'pe'; S.harea = d.irharea; S.hq = ''; S.hgrupo = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
@@ -2339,7 +2641,7 @@ document.addEventListener('click', async e => {
     case 'hcob': S.hcobTodas = !S.hcobTodas; return render();
     case 'fila': return abrirFila();
     case 'syncAgora': fecharSheet(); toast('Sincronizando…'); await sincronizar(); return toast(S.online ? (S.fila.length ? 'Alguns registros não foram aceitos. Veja a fila.' : 'Tudo sincronizado.') : 'Sem sinal.');
-    case 'descartar': { const k = d.chave; await DB.del('fila', k); S.fila = S.fila.filter(f => f.chave !== k); pillSync(); return abrirFila(); }
+    case 'descartar': return descartarDaFila(d.chave);
     case 'editarLe': return editarLe(+d.n);
     case 'salvarLe': return salvarLe(+d.n, t);
     case 'historico': return historico(+d.n);
@@ -2381,16 +2683,26 @@ document.addEventListener('click', async e => {
     case 'resolverIrr': return resolverIrr(d.id, t);
     case 'confIrr': return confirmarIrr(d.id, t);
     case 'fotoIrr': return fotoIrr(d.id, t);
-    case 'consulta': return abrirConsulta();
-    case 'voltarLogin': return S.user ? (mostrar('app'), render()) : telaLogin(S.loginEmail);
-    case 'consultar': return consultar();
+    case 'trocarLe': return trocarLe(+d.n);
+    case 'salvarTroca': return salvarTroca(+d.n, t);
+    case 'descRel': return descartarRelatos([d.id], t);
+    case 'descSel': return descartarRelatos([...document.querySelectorAll('.relck:checked')].map(i => i.value), t);
+    case 'irregRel': return irregHid(d.cod, relHid(d.cod));
+    case 'resolverRel': return resolverRel(d.cod, t);
+    case 'confRel': return confirmarRel(d.cod, t);
+    case 'relTodos': { const L = [...document.querySelectorAll('.relck')], m = L.some(i => !i.checked); L.forEach(i => { i.checked = m; }); return; }
+    case 'qrLigar': return configurarQr({ligado: !(S.relAdm && S.relAdm.ligado)}, t);
+    case 'qrTrocar': return mudarCodigoQr({novo_codigo: true}, t);
+    case 'qrAnterior': return mudarCodigoQr({desativar_anterior: true}, t);
+    case 'qrImprimir': return imprimirCartaz();
+    case 'qrBaixar': return baixarQr();
+    case 'qrCopiar': return copiarEndereco(t);
     case 'atualizarApp': if (S.swEspera) S.swEspera.postMessage('ativar'); return;
   }
 });
 document.addEventListener('submit', async e => {
   e.preventDefault(); // nenhum formulário sai da página
   const f = e.target;
-  if (f.id === 'cForm') return consultar();
   if (f.id === 'lgForm') { $('loginEmail').blur(); return; } // Enter no e-mail: o teclado passa a digitar o PIN
   const k = f.dataset.form; if (!k) return;
   const inp = f.querySelector('input'); const v = inp.value.trim();
@@ -2479,7 +2791,8 @@ async function iniciar() {
   montarTeclado();
   registrarSW();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  const params = new URLSearchParams(location.search);
+  const leUrl = (new URLSearchParams(location.search).get('le') || '').replace(/\D/g, '').slice(0, 6);
+  if (leUrl || location.hash === '#consulta') { location.replace('area/' + (leUrl ? '?le=' + leUrl : '')); return; } // endereço antigo da consulta
   if (!temConfig()) { await intro; pularSplash(); mostrar('setup'); return; }
   try {
     await DB.abrir();
@@ -2496,13 +2809,14 @@ async function iniciar() {
       (hid.recolh || []).forEach(x => S.recolh.set(x.id, x));
       (hid.irreg || []).forEach(i => S.irreg.set(i.id, i));
     }
+    const rel = await kv.get('relatos').catch(() => null);
+    if (rel) { S.b112 = !!rel.b112; (rel.itens || []).forEach(x => S.relatos.set(x.id, x)); }
     S.thCiclos = await kv.get('thCiclos').catch(() => null) || null;
   } catch (e) {
     toast('Este navegador bloqueou o armazenamento local. Use o Chrome atualizado.', 8000);
   }
   await intro;
   pularSplash();
-  if (location.hash === '#consulta' || params.get('le')) { abrirConsulta(params.get('le')); return; }
   const r = await recentes().catch(() => []);
   await telaLogin(r[0] ? r[0].email : '');
   setInterval(() => {

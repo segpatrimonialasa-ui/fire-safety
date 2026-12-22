@@ -1,0 +1,160 @@
+/* Página das áreas (QR code, sem login): consultar um LE, relatar problema e pedir troca de extintor.
+   Não tem nada do app da brigada. Todo texto entra na tela como texto, nunca como código,
+   e quem confere tudo (código do QR, limites, listas) é o servidor. */
+(() => {
+'use strict';
+const CFG = window.FS_CONFIG || {}, RAMAL = '7222', TZ = 'America/Sao_Paulo';
+const $ = id => document.getElementById(id), todos = (s, r = document) => [...r.querySelectorAll(s)];
+const codigo = location.hash.slice(1).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
+const PROB = {
+  LE: ['Extintor usado', 'Inspeção ou manutenção vencida', 'Manômetro no vermelho', 'Lacre violado ou sem lacre', 'Mangueira ou bico danificado', 'Rótulo danificado ou rasgado', 'Outro'],
+  HID: ['Vazamento', 'Caixa aberta ou lacre rompido', 'Falta mangueira', 'Falta ou dano no tampão', 'Falta ou dano no volante', 'Outro'],
+};
+const SEM_REDE = 'Sem conexão. Nada se perdeu: tente de novo.', FALHA = `Não foi possível agora. Tente de novo ou ligue para o ramal ${RAMAL}.`;
+const ERROS = {
+  LOCAL: 'Escolha o número na lista.', PROBLEMA: 'Marque o que você viu.', DETALHE: 'Descreva o problema.', SIGLA: 'Informe a sigla da sua área.',
+  LIMITE: `Muitos envios agora. Tente mais tarde ou ligue para o ramal ${RAMAL}.`, CHEIO: `Este local já tem vários relatos esperando a brigada. Se for urgente, ligue para o ramal ${RAMAL}.`,
+};
+const PAUSA = {codigo: `Para enviar, leia o QR code da brigada ou ligue para o ramal ${RAMAL}.`, desligado: `O envio por aqui está pausado. Ligue para o ramal ${RAMAL}.`};
+const novoId = () => (crypto.randomUUID ? crypto.randomUUID() : 'a-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12));
+const el = (tag, cls, tx) => { const e = document.createElement(tag); if (cls) e.className = cls; if (tx != null) e.textContent = tx; return e; };
+const fData = d => new Date(d).toLocaleDateString('pt-BR', {timeZone: TZ});
+const MES = new Date().toLocaleDateString('pt-BR', {month: 'long', timeZone: TZ});
+const nome = s => (s.tipo === 'LE' ? 'LE ' + s.v : 'Hidrante ' + s.v);
+
+class SemRede extends Error {}
+async function rpc(fn, args) {
+  const h = {'Content-Type': 'application/json', apikey: CFG.chave}, ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
+  if (!String(CFG.chave).startsWith('sb_')) h.Authorization = 'Bearer ' + CFG.chave;
+  let r;
+  try { r = await fetch(String(CFG.url).replace(/\/+$/, '') + '/rest/v1/rpc/' + fn, {method: 'POST', headers: h, body: JSON.stringify(args), signal: ctl.signal, credentials: 'omit'}); }
+  catch (_) { throw new SemRede(); } finally { clearTimeout(t); }
+  if (!r.ok) { if (r.status >= 500) throw new SemRede(); throw new Error('servidor'); }
+  return r.json();
+}
+
+/* ---- busca com lista: digita o número e escolhe; número exato já fica escolhido */
+const buscas = {};
+function criarBusca(raiz) {
+  const k = raiz.dataset.busca, b = {tipo: 'LE', sel: null, vez: 0, raiz};
+  const lb = el('label'), cx = el('div', 'lupa'), inp = el('input'), ul = el('ul', 'lista'), esc = el('p', 'esc');
+  inp.id = 'b_' + k; lb.htmlFor = inp.id; inp.type = 'search'; inp.maxLength = 20; inp.autocomplete = 'off'; inp.spellcheck = false;
+  ul.hidden = true; ul.setAttribute('aria-label', 'Resultados'); esc.setAttribute('aria-live', 'polite');
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+  svg.setAttribute('viewBox', '0 0 20 20'); svg.setAttribute('aria-hidden', 'true'); p.setAttribute('d', 'M9 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM13.5 13.5 18 18'); svg.append(p);
+  cx.append(svg, inp); raiz.append(lb, cx, ul, esc);
+  if (k === 'con') raiz.insertBefore($('res'), ul); // na consulta o resultado vem logo abaixo do campo
+  b.mudarTipo = v => {
+    b.tipo = v; lb.textContent = v === 'LE' ? 'Número do LE' : 'Número do hidrante';
+    inp.placeholder = v === 'LE' ? 'Está na placa do extintor' : 'Ex.: 17 ou 17A'; inp.inputMode = v === 'LE' ? 'numeric' : 'text'; b.limpar();
+  };
+  b.limpar = () => { b.vez++; clearTimeout(b.t); inp.value = ''; b.sel = null; esc.textContent = ''; ul.hidden = true; ul.replaceChildren(); if (b.aoMudar) b.aoMudar(null); };
+  b.escolher = (s, r) => {
+    b.sel = s; b.vez++; clearTimeout(b.t); inp.value = s.v; ul.hidden = true; esc.className = 'esc';
+    esc.textContent = k === 'con' ? '' : [nome(s), s.area, s.local].filter(Boolean).join(' · ');
+    if (b.aoMudar) b.aoMudar(s, r);
+  };
+  const listar = L => {
+    ul.replaceChildren(...L.map(x => { const li = el('li'), bt = el('button'); bt.type = 'button'; bt.append(el('b', '', b.tipo === 'LE' ? 'LE ' + x.v : x.v), el('span', '', [x.area, x.local].filter(Boolean).join(' · ')));
+      bt.addEventListener('click', () => { if (b.tipo === 'LE') { inp.value = x.v; ul.hidden = true; buscar(true); } else b.escolher({tipo: 'HID', v: x.v, area: x.area, local: x.local}); }); li.append(bt); return li; }));
+    ul.hidden = !L.length;
+  };
+  // fechar = a pessoa tocou em um LE da lista: mostra só ele
+  async function buscar(fechar) {
+    const vez = ++b.vez, tx = inp.value.trim();
+    if (!/\d/.test(tx)) { esc.textContent = ''; listar([]); return; }
+    try {
+      const r = await rpc('area_buscar', {p_tipo: b.tipo, p_texto: tx, p_codigo: codigo});
+      if (vez !== b.vez) return;
+      envio(r.envio);
+      const le = r.le;
+      if (le) b.escolher({tipo: 'LE', v: String(le.numero), area: le.area, local: le.localizacao}, le);
+      else { esc.className = 'esc ruim'; esc.textContent = r.lista.length ? '' : 'Número não encontrado. Confira na placa.'; }
+      listar(fechar ? [] : r.lista.filter(x => !(le && k === 'con' && String(x.v) === String(le.numero))));
+      if (le && !fechar && inp.value !== tx) inp.value = tx;
+    } catch (e) { if (vez === b.vez) { esc.className = 'esc ruim'; esc.textContent = e instanceof SemRede ? 'Sem conexão. Tente de novo.' : FALHA; listar([]); } }
+  }
+  inp.addEventListener('input', () => {
+    const v = b.tipo === 'LE' ? inp.value.replace(/\D/g, '').slice(0, 6) : inp.value.toUpperCase(); if (v !== inp.value) inp.value = v;
+    b.vez++; b.sel = null; esc.textContent = ''; if (b.aoMudar) b.aoMudar(null);
+    clearTimeout(b.t); b.t = setTimeout(buscar, 220);
+  });
+  inp.addEventListener('focus', () => { inp.select(); if (ul.children.length && k !== 'con') ul.hidden = false; });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(b.t); buscar(b.tipo === 'LE'); } else if (e.key === 'Escape' && k !== 'con') ul.hidden = true; });
+  document.addEventListener('pointerdown', e => { if (k !== 'con' && !raiz.contains(e.target)) ul.hidden = true; });
+  b.foco = () => inp.focus(); b.abrir = n => { inp.value = n; buscar(true); }; b.mudarTipo('LE'); buscas[k] = b;
+}
+
+/* ---- abas */
+let aba = '', estado = codigo ? 'ok' : 'codigo';
+function envio(st) {
+  estado = st || estado;
+  todos('.aviso').forEach(a => { a.hidden = estado === 'ok'; a.textContent = PAUSA[estado] || ''; });
+  ['fRel', 'fTro'].forEach(f => { $(f).hidden = estado !== 'ok'; });
+  $('priv').hidden = estado !== 'ok' || !['rel', 'tro'].includes(aba);
+}
+function ir(v) {
+  aba = v; ['con', 'rel', 'tro', 'fim'].forEach(s => { $(s).hidden = s !== v; });
+  todos('[data-aba]').forEach(b => b.setAttribute('aria-current', b.dataset.aba === v));
+  envio(); window.scrollTo(0, 0);
+}
+/* leva o LE consultado para o relato ou para o pedido de troca */
+function levar(v) {
+  const s = buscas.con.sel; if (v === 'rel') onde('LE');
+  if (s && buscas[v]) buscas[v].escolher(s);
+  ir(v);
+}
+function onde(v) {
+  if (buscas.rel.tipo === v && $('probs').children.length) return;
+  todos('[data-onde]').forEach(b => b.setAttribute('aria-pressed', b.dataset.onde === v));
+  buscas.rel.mudarTipo(v);
+  $('probs').replaceChildren(...PROB[v].map(p => { const l = el('label', 'ck'), i = el('input'); i.type = 'checkbox'; i.value = p; l.append(i, p); return l; }));
+  rotuloDetalhe();
+}
+const marcados = () => todos('#probs input:checked').map(i => i.value);
+function rotuloDetalhe() { $('relDetLb').textContent = marcados().includes('Outro') ? 'Descreva o problema' : 'Detalhe (opcional)'; }
+
+/* ---- envio: o mesmo número de envio é usado até dar certo, para nunca gravar duas vezes */
+const pend = {};
+async function enviar(k, dados, titulo) {
+  const f = k === 'rel' ? $('fRel') : $('fTro'), erro = f.querySelector('.erro'), bt = f.querySelector('.pri'), b = buscas[k], s = b.sel;
+  const falta = !s ? 'LOCAL' : k === 'tro' ? (!dados.sigla && 'SIGLA') : !dados.problemas.length ? 'PROBLEMA' : dados.problemas.includes('Outro') && !dados.detalhe ? 'DETALHE' : '';
+  if (falta) { erro.textContent = ERROS[falta]; if (falta === 'LOCAL') b.foco(); else if (falta === 'SIGLA') $('troSig').focus(); else if (falta === 'DETALHE') $('relDet').focus(); return; }
+  if (bt.disabled) return;
+  const p = Object.assign({c: codigo, assunto: k === 'rel' ? 'irreg' : 'troca', tipo: s.tipo, local: s.v}, dados), chave = JSON.stringify(p);
+  if (!pend[k] || pend[k].chave !== chave) pend[k] = {chave, id: novoId()};
+  p.id = pend[k].id; erro.textContent = ''; bt.disabled = true; const tx = bt.textContent; bt.textContent = 'Enviando…';
+  try {
+    const r = await rpc('relatar', {p});
+    if (!r.ok) { if (PAUSA[String(r.erro).toLowerCase()]) envio(String(r.erro).toLowerCase()); else erro.textContent = ERROS[r.erro] || FALHA; return; }
+    delete pend[k]; f.reset(); b.limpar(); rotuloDetalhe();
+    $('fimTit').textContent = titulo; $('fimTx').textContent = [nome(s), s.area].filter(Boolean).join(' · ') + '. Já está na lista da brigada.'; ir('fim'); $('fimTit').focus();
+  } catch (e) { erro.textContent = e instanceof SemRede ? SEM_REDE : FALHA; }
+  finally { bt.disabled = false; bt.textContent = tx; }
+}
+const v = id => $(id).value.trim();
+$('fRel').addEventListener('submit', e => { e.preventDefault(); enviar('rel', {problemas: marcados(), detalhe: v('relDet'), contato: v('relCon')}, 'Relato enviado'); });
+$('fTro').addEventListener('submit', e => { e.preventDefault(); enviar('tro', {sigla: v('troSig').toUpperCase(), detalhe: v('troDet'), contato: v('troCon')}, 'Pedido enviado'); });
+$('probs').addEventListener('change', rotuloDetalhe);
+['fRel', 'fTro'].forEach(f => $(f).addEventListener('input', () => { $(f).querySelector('.erro').textContent = ''; }));
+document.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.aba) ir(t.dataset.aba);
+  else if (t.dataset.ir) levar(t.dataset.ir);
+  else if (t.dataset.onde) onde(t.dataset.onde);
+});
+
+todos('[data-busca]').forEach(criarBusca);
+buscas.con.aoMudar = (s, r) => {
+  $('res').hidden = !r; if (!r) return;
+  $('resNum').textContent = nome(s);
+  $('resSit').textContent = r.inspecionado ? 'Inspecionado em ' + fData(r.data) : 'Ainda não inspecionado em ' + MES; $('resSit').className = 'sit' + (r.inspecionado ? ' ok' : '');
+  $('resLoc').textContent = [s.area, s.local].filter(Boolean).join(' · ');
+  $('resUlt').textContent = r.inspecionado ? '' : r.ultima ? 'Última inspeção em ' + fData(r.ultima) : 'Sem inspeção registrada';
+};
+$('voltar').hidden = !!codigo; // sem o código veio da tela de entrada do app
+onde('LE'); ir('con');
+const leUrl = (new URLSearchParams(location.search).get('le') || '').replace(/\D/g, '').slice(0, 6);
+if (leUrl) buscas.con.abrir(leUrl); // endereço com o LE já escolhido: area/?le=1540
+window.addEventListener('hashchange', () => location.reload());
+})();
