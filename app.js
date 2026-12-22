@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.12.2';
+const VERSAO = '1.13.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6, PIN_ANTIGO = 4;
@@ -393,7 +393,20 @@ function iniciarSessao() {
   S.hq = ''; S.harea = ''; S.hgrupo = ''; S.hst = 'pe';
   mostrar('app');
   render();
-  sincronizar();
+  sincronizar().then(abrirLink);
+}
+/* Link do aviso no Google Chat: #le=200 ou #hid=HE-001 abre a ficha depois de entrar e atualizar */
+function guardarLink() {
+  const m = /^#(le|hid)=(.{1,60})$/.exec(location.hash); if (!m) return;
+  try { S.link = [m[1], decodeURIComponent(m[2])]; } catch (_) { S.link = null; }
+  history.replaceState(null, '', location.pathname);
+}
+function abrirLink() {
+  const k = S.link; if (!k || !S.user) return;
+  S.link = null; if (sheetAberto()) return; // não atropela o que a pessoa já abriu
+  if (!(k[0] === 'le' ? S.les.has(+k[1]) : S.hid.has(k[1]))) return toast('Item do aviso não encontrado neste aparelho.');
+  if (k[0] === 'le') return abrirLe(+k[1]);
+  S.view = 'hid'; render(); abrirHid(k[1]);
 }
 function verificarInatividade() {
   if (S.user && Date.now() - S.ultimoToque > INATIVIDADE_MS) { toast('Bloqueado por 30 minutos sem uso.'); sair(); }
@@ -2237,7 +2250,7 @@ function vAdmin() {
     h += listaEditavel('motivos', 'Motivos de aguardando inspeção', '', S.motivos);
     h += listaEditavel('hid_tipos', 'Tipos de irregularidade de hidrante', '', S.hidTipos);
     const ds = S.destinatarios || [];
-    h += `<section><h3>Destinatários de e-mail</h3><div class="etab" role="table" aria-label="O que cada opção envia"><div role="row" class="eh"><span role="columnheader">Opção</span><span role="columnheader">O que envia</span><span role="columnheader">Quando</span></div>${EMAILS.map(([o, q, w]) => `<div role="row"><b role="cell">${o}</b><span role="cell">${q}</span><span role="cell" class="ew">${w}</span></div>`).join('')}</div><p class="note">O envio de mangueiras para o teste não manda e-mail.</p>` +
+    h += `<section><h3>Destinatários de e-mail</h3><div class="etab" role="table" aria-label="O que cada opção envia"><div role="row" class="eh"><span role="columnheader">Opção</span><span role="columnheader">O que envia</span><span role="columnheader">Quando</span></div>${EMAILS.map(([o, q, w]) => `<div role="row"><b role="cell">${o}</b><span role="cell">${q}</span><span role="cell" class="ew">${w}</span></div>`).join('')}</div><p class="note">O envio de mangueiras para o teste não manda e-mail. Os relatos da página do QR code vão para o Google Chat: aviso em até 1 minuto, quem atendeu e um lembrete às 7h dos que seguem abertos.</p>` +
       ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Semanal'], ['mensal', 'Mensal'], ['remessa', 'Remessa'], ['hidrante', 'Hidrante'], ['teste', 'TH']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}</div><button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover ${esc(d.email)}">×</button></div>`).join('') +
       `<form class="add" data-form="dest"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
     h += secaoPrecos();
@@ -2790,6 +2803,7 @@ async function iniciar() {
     .then(() => { try { localStorage.setItem('fs-abertura', hojeLocal); } catch (_) {} });
   montarTeclado();
   registrarSW();
+  guardarLink(); window.addEventListener('hashchange', () => { guardarLink(); if (S.link && S.user) sincronizar().then(abrirLink); });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const leUrl = (new URLSearchParams(location.search).get('le') || '').replace(/\D/g, '').slice(0, 6);
   if (leUrl || location.hash === '#consulta') { location.replace('area/' + (leUrl ? '?le=' + leUrl : '')); return; } // endereço antigo da consulta
