@@ -12,7 +12,7 @@ const PROB = {
 };
 const SEM_REDE = 'Sem conexão. Nada se perdeu: tente de novo.', FALHA = `Não foi possível agora. Tente de novo ou ligue para o ramal ${RAMAL}.`;
 const ERROS = {
-  LOCAL: 'Escolha o número na lista.', PROBLEMA: 'Marque o que você viu.', DETALHE: 'Descreva o problema.', SIGLA: 'Informe a sigla da sua área.',
+  LOCAL: 'Escolha o número na lista.', PROBLEMA: 'Marque o que você viu.', DETALHE: 'Descreva o problema.', SIGLA: 'Escolha a sigla na lista ou deixe em branco.',
   LIMITE: `Muitos envios agora. Tente mais tarde ou ligue para o ramal ${RAMAL}.`, CHEIO: `Este local já tem vários relatos esperando a brigada. Se for urgente, ligue para o ramal ${RAMAL}.`,
 };
 const PAUSA = {codigo: `Para enviar, leia o QR code da brigada ou ligue para o ramal ${RAMAL}.`, desligado: `O envio por aqui está pausado. Ligue para o ramal ${RAMAL}.`};
@@ -93,7 +93,19 @@ function envio(st) {
   ['fRel', 'fTro'].forEach(f => { $(f).hidden = estado !== 'ok'; });
   $('priv').hidden = estado !== 'ok' || !['rel', 'tro'].includes(aba);
 }
+/* lista de áreas: vem do servidor na primeira vez que um formulário abre. Sem ela o campo não aparece, porque é opcional. */
+let areas = 0;
+async function listarAreas() {
+  if (areas || estado !== 'ok') return;
+  areas = 1;
+  try {
+    const L = (await rpc('area_buscar', {p_tipo: 'AREA', p_texto: '', p_codigo: codigo})).lista;
+    if (!L.length) return;
+    ['relSig', 'troSig'].forEach(id => { $(id).append(...L.map(([s, n]) => { const o = el('option', '', s + ' · ' + n); o.value = s; return o; })); $(id).parentNode.hidden = false; });
+  } catch (_) { areas = 0; }
+}
 function ir(v) {
+  if (v === 'rel' || v === 'tro') listarAreas();
   aba = v; ['con', 'rel', 'tro', 'fim'].forEach(s => { $(s).hidden = s !== v; });
   todos('[data-aba]').forEach(b => b.setAttribute('aria-current', b.dataset.aba === v));
   envio(); window.scrollTo(0, 0);
@@ -118,8 +130,8 @@ function rotuloDetalhe() { $('relDetLb').textContent = marcados().includes('Outr
 const pend = {};
 async function enviar(k, dados, titulo) {
   const f = k === 'rel' ? $('fRel') : $('fTro'), erro = f.querySelector('.erro'), bt = f.querySelector('.pri'), b = buscas[k], s = b.sel;
-  const falta = !s ? 'LOCAL' : k === 'tro' ? (!dados.sigla && 'SIGLA') : !dados.problemas.length ? 'PROBLEMA' : dados.problemas.includes('Outro') && !dados.detalhe ? 'DETALHE' : '';
-  if (falta) { erro.textContent = ERROS[falta]; if (falta === 'LOCAL') b.foco(); else if (falta === 'SIGLA') $('troSig').focus(); else if (falta === 'DETALHE') $('relDet').focus(); return; }
+  const falta = !s ? 'LOCAL' : k === 'tro' ? '' : !dados.problemas.length ? 'PROBLEMA' : dados.problemas.includes('Outro') && !dados.detalhe ? 'DETALHE' : '';
+  if (falta) { erro.textContent = ERROS[falta]; if (falta === 'LOCAL') b.foco(); else if (falta === 'DETALHE') $('relDet').focus(); return; }
   if (bt.disabled) return;
   const p = Object.assign({c: codigo, assunto: k === 'rel' ? 'irreg' : 'troca', tipo: s.tipo, local: s.v}, dados), chave = JSON.stringify(p);
   if (!pend[k] || pend[k].chave !== chave) pend[k] = {chave, id: novoId()};
@@ -133,8 +145,8 @@ async function enviar(k, dados, titulo) {
   finally { bt.disabled = false; bt.textContent = tx; }
 }
 const v = id => $(id).value.trim();
-$('fRel').addEventListener('submit', e => { e.preventDefault(); enviar('rel', {problemas: marcados(), detalhe: v('relDet'), contato: v('relCon')}, 'Relato enviado'); });
-$('fTro').addEventListener('submit', e => { e.preventDefault(); enviar('tro', {sigla: v('troSig').toUpperCase(), detalhe: v('troDet'), contato: v('troCon')}, 'Pedido enviado'); });
+$('fRel').addEventListener('submit', e => { e.preventDefault(); enviar('rel', {problemas: marcados(), detalhe: v('relDet'), sigla: v('relSig'), contato: v('relCon')}, 'Relato enviado'); });
+$('fTro').addEventListener('submit', e => { e.preventDefault(); enviar('tro', {detalhe: v('troDet'), sigla: v('troSig'), contato: v('troCon')}, 'Pedido enviado'); });
 $('probs').addEventListener('change', rotuloDetalhe);
 ['fRel', 'fTro'].forEach(f => $(f).addEventListener('input', () => { $(f).querySelector('.erro').textContent = ''; }));
 document.addEventListener('click', e => {

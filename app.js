@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.12.0';
+const VERSAO = '1.12.1';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6, PIN_ANTIGO = 4;
@@ -2372,9 +2372,9 @@ async function mostrarContatos() {
   if (!S.relAdm || Date.now() - S.relAdm.em > 60000) await carregarRelAdm();
   document.querySelectorAll('.sheet [data-ctt]').forEach(e => { e.textContent = textoContato(e.dataset.ctt); });
 }
-const listaRelatos = rel => rel.length ? `<ul class="tl rel">${rel.map(x => `<li><b${x.assunto === 'troca' ? '' : ' class="red"'}>${x.assunto === 'troca' ? 'Troca pedida pela área ' + esc(x.sigla || '') : 'Relato da área: ' + esc(x.problemas.join(', '))}</b>${x.detalhe ? '<br>' + esc(x.detalhe) : ''}<small>${fDataHora(x.criado_em)}${contatoRel(x)}</small>${podeUsuarios() ? `<button class="tog" type="button" data-act="descRel" data-id="${esc(x.id)}">Descartar</button>` : ''}</li>`).join('')}</ul>` : '';
+const listaRelatos = rel => rel.length ? `<ul class="tl rel">${rel.map(x => `<li><b${x.assunto === 'troca' ? '' : ' class="red"'}>${x.assunto === 'troca' ? '' : 'Relato da área: '}${textoRelato(x)}</b>${x.detalhe ? '<br>' + esc(x.detalhe) : ''}<small>${fDataHora(x.criado_em)}${contatoRel(x)}</small>${podeUsuarios() ? `<button class="tog" type="button" data-act="descRel" data-id="${esc(x.id)}">Descartar</button>` : ''}</li>`).join('')}</ul>` : '';
 const fimRelato = x => (x.situacao === 'novo' ? '<span class="fz red">Em aberto</span>' : `<span class="fz ${x.situacao === 'descartado' ? '' : 'ok'}">${x.situacao === 'descartado' ? 'Descartado' : REL_FIM[x.resultado] || 'Atendido'}</span>${x.encerrado_em ? ' em ' + fDataHora(x.encerrado_em) : ''}${x.encerrado_por ? ' · ' + esc(x.encerrado_por) : ''}`);
-const textoRelato = x => (x.assunto === 'troca' ? 'Troca pedida pela área ' + esc(x.sigla || '') : esc((x.problemas || []).join(', ')));
+const textoRelato = x => (x.assunto === 'troca' ? 'Troca pedida pela área' : esc((x.problemas || []).join(', '))) + (x.sigla ? ' · ' + esc(x.sigla) : '');
 const histRelatos = L => L && L.length ? `<h3 class="sh3">Relatos da área</h3><ul class="tl">${L.map(x => `<li><b>${textoRelato(x)}</b>${x.detalhe ? '<br>' + esc(x.detalhe) : ''}<br>${fimRelato(x)}<small>Enviado em ${fDataHora(x.criado_em)}</small></li>`).join('')}</ul>` : '';
 async function descartarRelatos(ids, btn) {
   if (!ids.length) { toast('Marque os relatos que quer descartar.'); return; }
@@ -2490,7 +2490,7 @@ function vPainelTro() {
   const sQuem = secao('Quem pediu e por quê', ped + sp ? gPilhas([['Área', partes(quem.area), ped], ['Seg. Patrimonial', partes(quem.sp), sp]], LEG.slice(0, 2), true) : '<p class="note">Aparece a partir da primeira troca registrada no LE.</p>');
   const tE = Object.entries(tipo).sort((a, b) => b[1] - a[1]), mT = Math.max(1, ...tE.map(x => x[1]));
   const sTipo = secao('Tipo de extintor', gLista(tE.map(([t, n]) => [t, `${nf(n)} · ${pctInt(n, tot)}%`, n / mT * 100]), 'Nenhuma troca no ano.'));
-  const sAb = abertos.length ? secao('Pedidos em aberto', abertos.slice(0, 8).map(x => `<button type="button" class="prow" data-le="${x.le}"><span>LE ${x.le} · ${esc(x.sigla || '')}</span><b>${fData(x.criado_em).slice(0, 5)}</b></button>`).join('') + (abertos.length > 8 ? `<button type="button" class="link" data-irtro="1">Ver os ${abertos.length}</button>` : '')) : '';
+  const sAb = abertos.length ? secao('Pedidos em aberto', abertos.slice(0, 8).map(x => `<button type="button" class="prow" data-le="${x.le}"><span>LE ${x.le}${x.sigla ? ' · ' + esc(x.sigla) : ''}</span><b>${fData(x.criado_em).slice(0, 5)}</b></button>`).join('') + (abertos.length > 8 ? `<button type="button" class="link" data-irtro="1">Ver os ${abertos.length}</button>` : '')) : '';
   return h + `<div class="pgrid">${sMes}${sArea}${sAb}${sQuem}${sTipo}</div>`;
 }
 

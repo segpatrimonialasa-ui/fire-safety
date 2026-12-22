@@ -12,7 +12,7 @@
 <title>Extintores e hidrantes</title>
 <link rel="icon" href="../icon-192.png" type="image/png">
 <link rel="preload" href="../fontes/inter.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="area.css?v=1.12.0">
+<link rel="stylesheet" href="area.css?v=1.12.1">
 </head>
 <body>
 <header><img src="../emblema.webp" alt="" width="40" height="40"><div><b>Segurança Patrimonial</b><small>Extintores e hidrantes</small></div></header>
@@ -37,6 +37,7 @@
       <div class="busca" data-busca="rel"></div>
       <fieldset><legend>O que você viu</legend><div id="probs"></div></fieldset>
       <div class="campo"><label for="relDet" id="relDetLb">Detalhe (opcional)</label><textarea id="relDet" rows="3" maxlength="300"></textarea></div>
+      <div class="campo area" hidden><label for="relSig">Sua área (opcional)</label><select id="relSig"><option value="">Selecione a sigla</option></select></div>
       <div class="campo"><label for="relCon">Seu nome e ramal (opcional)</label><input id="relCon" maxlength="80"></div>
       <p class="erro" role="alert"></p>
       <button class="pri" type="submit">Enviar relato</button>
@@ -48,8 +49,8 @@
     <div class="aviso" hidden></div>
     <form id="fTro" autocomplete="off" novalidate>
       <div class="busca" data-busca="tro"></div>
-      <div class="campo"><label for="troSig">Sigla da sua área</label><input id="troSig" maxlength="30" autocapitalize="characters" placeholder="Ex.: LTQ"></div>
       <div class="campo"><label for="troDet">Motivo (opcional)</label><textarea id="troDet" rows="3" maxlength="300"></textarea></div>
+      <div class="campo area" hidden><label for="troSig">Sua área (opcional)</label><select id="troSig"><option value="">Selecione a sigla</option></select></div>
       <div class="campo"><label for="troCon">Seu nome e ramal (opcional)</label><input id="troCon" maxlength="80"></div>
       <p class="erro" role="alert"></p>
       <button class="pri" type="submit">Pedir troca</button>
@@ -65,6 +66,6 @@
 </main>
 <noscript><p>Ative o JavaScript para usar esta página, ou ligue para o ramal 7222.</p></noscript>
 <script src="../config.js"></script>
-<script src="area.js?v=1.12.0"></script>
+<script src="area.js?v=1.12.1"></script>
 </body>
 </html>
