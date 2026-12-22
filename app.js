@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.10.0';
+const VERSAO = '1.11.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -20,6 +20,7 @@ const mesDe = d => { d = new Date(d); return d.getFullYear() + '-' + pad2(d.getM
 const diaDe = d => new Date(d).getDate();
 const fData = d => d ? new Date(d).toLocaleDateString('pt-BR', {day:'2-digit', month:'2-digit', year:'numeric'}) : '';
 const fDataHora = d => d ? new Date(d).toLocaleString('pt-BR', {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
+const fHora = d => new Date(d).toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'});
 const nomeMes = ym => { const [y, m] = ym.split('-'); return new Date(+y, +m - 1, 1).toLocaleDateString('pt-BR', {month:'long', year:'numeric'}); };
 // validade é tratada por mês: "2027-03-31" vale até o fim de março de 2027
 const mesValidade = v => v ? String(v).slice(0, 7) : null;
@@ -28,13 +29,18 @@ const ultimoDia = ym => { const [y, m] = ym.split('-').map(Number); return ym + 
 const fCarga = l => l.carga != null ? String(l.carga).replace('.', ',') + ' ' + (l.unidade || '').toLowerCase() : '';
 const temConfig = () => CFG.url && CFG.chave && !/COLE_AQUI/.test(CFG.url + CFG.chave);
 const ERROS = {
-  EMAIL_NAO_CADASTRADO: 'E-mail não cadastrado ou desativado. Peça o cadastro ao seu líder.',
-  PIN_INCORRETO: 'PIN incorreto.',
-  BLOQUEADO: 'Muitas tentativas. Aguarde 15 minutos ou peça ao líder para redefinir o PIN.',
-  PIN_INVALIDO: 'O novo PIN precisa ter 4 números e ser diferente do atual.',
+  LOGIN_INVALIDO: 'E-mail ou PIN incorretos.',
+  BLOQUEADO: 'Muitas tentativas. Aguarde ou peça ao líder para redefinir o PIN.',
+  PIN_INVALIDO: 'PIN recusado. Crie outro, diferente do atual.',
   SESSAO_INVALIDA: 'Sessão expirada. Entre novamente com seu PIN.',
   LE_NAO_EXISTE: 'Este LE não existe no banco.',
 };
+// foto vinda do banco: só entra na tela se for JPEG em base64 puro, do começo ao fim (nada além disso vira parte da página)
+const FOTO_INI = 'data:image/jpeg;base64,';
+const fotoValida = f => typeof f === 'string' && f.startsWith(FOTO_INI) && f.length > FOTO_INI.length && !/[^A-Za-z0-9+/=]/.test(f.slice(FOTO_INI.length));
+const EMAIL_APERAM = /^[^@\s]+@aperam\.com$/i; // e-mails do sistema só saem para a empresa (decisão do Samuel, 22/12)
+// a mesma frase para e-mail inexistente e PIN errado: a tela não revela quem tem conta
+ERROS.EMAIL_NAO_CADASTRADO = ERROS.PIN_INCORRETO = ERROS.LOGIN_INVALIDO;
 const msgErro = e => ERROS[e] || e || 'Erro inesperado.';
 
 /* ------------------------------------------------------------------ banco local (IndexedDB) */
@@ -108,7 +114,7 @@ const S = {
   reinc: {}, ncTipos: [], motivos: [], usuarios: null, destinatarios: null,
   ultimaSync: null,
   view: 'les', q: '', area: '', grupo: '', st: '', limite: PAGINA,
-  pin: '', loginEmail: '', modoPin: 'entrar', novoPin: null,
+  pin: '', pinTam: 4, pinOcupado: false, loginEmail: '', modoPin: 'entrar', novoPin: null,
   ultimoToque: Date.now(),
   idx: null,
   rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
@@ -153,6 +159,10 @@ const isAdmin = () => S.user && S.user.perfil === 'Admin';
 const banco17 = () => S.bancoV >= '1.7';
 // envio das mangueiras para teste: só Admin e Líder, e só com o banco 1.7
 const podeMang = () => banco17() && podeUsuarios();
+// banco 1.11 (PIN de 6 números): Operacional não altera validade e CII no cadastro nem o acompanhamento da remessa
+const banco111 = () => S.pinTam === 6;
+const podeCarga = () => podeUsuarios() || !banco111();
+const podeAcompanhar = () => podeUsuarios() || !banco111();
 
 /* ------------------------------------------------------------------ interface básica */
 /* relógio do aparelho diferente do servidor: avisa uma vez por sessão (o servidor corrige o horário dos registros) */
@@ -259,7 +269,7 @@ async function addRecente(u) {
   await kv.set('recentes', r.slice(0, 8));
 }
 async function telaLogin(email) {
-  S.pin = ''; S.modoPin = 'entrar'; S.novoPin = null;
+  S.pin = ''; S.modoPin = 'entrar'; S.novoPin = null; S.pinAtual = null;
   S.loginEmail = email || '';
   $('loginEmail').value = S.loginEmail;
   $('lgTitle').textContent = 'Entrar';
@@ -273,21 +283,42 @@ async function telaLogin(email) {
   pontos();
   mostrar('login');
 }
-function pontos() { [...$('dots').children].forEach((d, i) => d.classList.toggle('on', i < S.pin.length)); }
+// tamanho do PIN: 4 até o banco 1.11, 6 depois dele. O aparelho aprende na resposta do login.
+async function definirPinTam(n) { if (n !== S.pinTam) { S.pinTam = n; await kv.set('pinTam', n); } }
+function pontos() {
+  const d = $('dots');
+  while (d.children.length < S.pinTam) d.appendChild(document.createElement('i'));
+  while (d.children.length > S.pinTam) d.lastElementChild.remove();
+  [...d.children].forEach((x, i) => x.classList.toggle('on', i < S.pin.length));
+  $('pinIr').classList.toggle('on', podeEntrar());
+}
+// quem ainda tem PIN de 4 entra pelo botão; com 6 números entra sozinho
+const podeEntrar = () => S.modoPin === 'entrar' && S.pin.length >= 4 && S.pin.length < S.pinTam;
 function montarTeclado() {
-  $('pad').innerHTML = ['1','2','3','4','5','6','7','8','9','','0','⌫'].map(k => k ? `<button type="button" data-k="${k}" aria-label="${k === '⌫' ? 'Apagar' : k}">${k === '⌫' ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h11v14H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/></svg>' : k}</button>` : '<span></span>').join('');
+  $('pad').innerHTML = ['1','2','3','4','5','6','7','8','9','','0','⌫'].map(k => k ? `<button type="button" data-k="${k}" aria-label="${k === '⌫' ? 'Apagar' : k}">${k === '⌫' ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h11v14H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/></svg>' : k}</button>` : '<button type="button" class="ir" id="pinIr" data-k="ir">Entrar</button>').join('');
 }
 function erroLogin(m) { $('lgErr').textContent = m; $('dots').classList.remove('shake'); void $('dots').offsetWidth; $('dots').classList.add('shake'); S.pin = ''; pontos(); }
 async function tecla(k) {
+  if (S.pinOcupado) return;
   if (k === '⌫') { S.pin = S.pin.slice(0, -1); pontos(); return; }
-  if (S.pin.length >= 4) return;
-  S.pin += k; pontos();
-  if (S.pin.length === 4) {
-    const pin = S.pin;
-    if (S.modoPin === 'entrar') await entrar(pin);
-    else if (S.modoPin === 'novo1') { S.novoPin = pin; S.modoPin = 'novo2'; S.pin = ''; pontos(); $('pinLabel').textContent = 'Repita o novo PIN'; $('lgErr').textContent = ''; }
-    else if (S.modoPin === 'novo2') await confirmarNovoPin(pin);
+  if (k === 'ir') { if (!podeEntrar()) return; }
+  else {
+    if (S.pin.length >= S.pinTam) return;
+    S.pin += k; pontos();
+    if (S.pin.length < S.pinTam) return;
   }
+  const pin = S.pin;
+  S.pinOcupado = true;
+  try {
+    if (S.modoPin === 'entrar') await entrar(pin);
+    else if (S.modoPin === 'novo1') novoPinDigitado(pin);
+    else if (S.modoPin === 'novo2') await confirmarNovoPin(pin);
+  } finally { S.pinOcupado = false; }
+}
+function novoPinDigitado(pin) {
+  if (pin === S.pinAtual) { erroLogin('Crie um PIN diferente do atual.'); return; }
+  S.novoPin = pin; S.modoPin = 'novo2'; S.pin = ''; pontos();
+  $('pinLabel').textContent = 'Repita o novo PIN'; $('lgErr').textContent = '';
 }
 async function entrar(pin) {
   const email = $('loginEmail').value.trim().toLowerCase();
@@ -296,12 +327,19 @@ async function entrar(pin) {
   try {
     const r = await rpc('login', {p_email: email, p_pin: pin}, 15000);
     S.online = true;
-    if (!r.ok) { erroLogin(msgErro(r.erro) + (r.erro === 'PIN_INCORRETO' && r.restantes != null ? ` Restam ${r.restantes} tentativas.` : '')); return; }
+    const tamAntes = S.pinTam;
+    if (r.pin_tam || r.erro === 'LOGIN_INVALIDO') await definirPinTam(r.pin_tam || 6);
+    if (!r.ok) {
+      erroLogin(r.erro === 'BLOQUEADO' && r.ate ? `Muitas tentativas. Bloqueado até ${fHora(r.ate)}. O líder pode redefinir o PIN.`
+        : msgErro(r.erro) + (S.pinTam > tamAntes ? ' Se o seu PIN já tem 6 números, digite os 6.' : ''));
+      return;
+    }
     await kv.set('tok:' + email, r.token);
     await kv.set('usr:' + email, r.usuario);
     await kv.set('pin:' + email, await hashPin(email, pin));
     await addRecente(r.usuario);
     S.user = r.usuario; S.token = r.token;
+    await renovarFila(email, r.token);
     if (r.trocar_pin) { S.pinAtual = pin; pedirNovoPin(); return; }
     iniciarSessao();
   } catch (e) {
@@ -317,23 +355,27 @@ async function entrar(pin) {
 }
 function pedirNovoPin() {
   S.modoPin = 'novo1'; S.pin = ''; pontos();
-  $('lgTitle').textContent = 'Crie seu PIN';
+  $('lgTitle').textContent = `Crie seu PIN de ${S.pinTam} números`;
   $('lgEmailBox').classList.add('hide'); $('recentBox').classList.add('hide'); $('lgConsulta').classList.add('hide');
   $('pinLabel').textContent = 'Novo PIN, só seu';
-  $('lgErr').textContent = 'PIN provisório. Crie o seu para continuar.';
+  $('lgErr').textContent = '';
 }
 async function confirmarNovoPin(pin) {
   if (pin !== S.novoPin) { S.modoPin = 'novo1'; S.novoPin = null; $('pinLabel').textContent = 'Novo PIN, só seu'; erroLogin('Os PINs não conferem. Digite de novo.'); return; }
   $('lgErr').textContent = 'Salvando…';
   try {
     const r = await rpc('alterar_pin', {p_token: S.token, p_atual: S.pinAtual, p_novo: pin});
-    if (!r.ok) { S.modoPin = 'novo1'; erroLogin(msgErro(r.erro)); return; }
+    if (!r.ok) {
+      // banco já no PIN de 6 e este aparelho ainda não sabia: pede de novo com 6
+      if (r.erro === 'PIN_INVALIDO' && S.pinTam === 4) { await definirPinTam(6); pedirNovoPin(); erroLogin('O PIN agora tem 6 números. Crie o seu.'); return; }
+      S.modoPin = 'novo1'; S.novoPin = null; $('pinLabel').textContent = 'Novo PIN, só seu'; erroLogin(msgErro(r.erro)); return;
+    }
     await kv.set('pin:' + S.user.email, await hashPin(S.user.email, pin));
     S.pinAtual = null;
     toast('PIN criado.');
     iniciarSessao();
   } catch (e) {
-    S.modoPin = 'novo1';
+    S.modoPin = 'novo1'; S.novoPin = null; $('pinLabel').textContent = 'Novo PIN, só seu';
     erroLogin(e instanceof ErroRede ? 'Sem sinal. Criar o PIN precisa de internet.' : msgErro(e.message));
   }
 }
@@ -366,6 +408,15 @@ async function enfileirar(tipo, dados) {
   pillSync();
   return item;
 }
+// entrou com sinal: os registros da própria pessoa que ainda estão na fila passam para a sessão nova
+// (trocar o PIN encerra as sessões antigas). Os dos outros usuários continuam com a sessão de cada um.
+async function renovarFila(email, token) {
+  for (const i of [...S.fila]) {
+    if (i.email !== email || i.token === token || !S.fila.includes(i)) continue;
+    i.token = token; if (i.erro === 'SESSAO_INVALIDA') i.erro = null;
+    await DB.put('fila', i);
+  }
+}
 async function enviarFila() {
   if (!S.fila.length) return;
   // envia agrupado por quem registrou: o servidor grava o inspetor pelo token
@@ -391,7 +442,7 @@ async function enviarFila() {
         r = await rpc('sincronizar', {p_token: token, p_itens: lote.map(i => ({chave: i.chave, tipo: i.tipo, dados: Object.assign({}, i.dados, {relogio})}))}, 60000);
       } catch (e) {
         if (e instanceof ErroRede) throw e;
-        if (/SESSAO_INVALIDA/.test(e.message)) { for (const i of lote) { i.erro = 'SESSAO_INVALIDA'; await DB.put('fila', i); } break; }
+        if (/SESSAO_INVALIDA/.test(e.message)) { for (const i of lote) if (i.token === token) { i.erro = 'SESSAO_INVALIDA'; await DB.put('fila', i); } break; }
         for (const i of lote) { i.erro = e.message; i.tentativas++; await DB.put('fila', i); }
         continue;
       }
@@ -433,6 +484,7 @@ async function baixar() {
     novos.forEach(i => S.insp.set(i.id, i));
     await DB.putMany('insp', novos);
   }
+  if (r.pin_tam) await definirPinTam(r.pin_tam);
   receberHid(r, completoHid);
   S.ncTipos = r.nc_tipos || S.ncTipos; S.motivos = r.motivos || S.motivos;
   if (r.usuarios) S.usuarios = r.usuarios;
@@ -632,9 +684,10 @@ function detalhe(v) {
   let h = '';
   if (v === 'ok') {
     const x = exigeCorrecao();
-    if (x.carga) {
-      h += `<span class="lb">Carga do extintor</span><div class="checks"><label class="ck"><input type="radio" name="cg" value="trocado">Trocado: CII e validade novos</label><label class="ck"><input type="radio" name="cg" value="recarregado">Recarregado: mesmo CII, validade nova</label></div>` +
-        `<div class="grid2"><div class="fld"><label for="cgCii">CII</label><input class="in" id="cgCii" autocomplete="off" disabled></div><div class="fld"><label for="cgVal">Validade nova</label><input class="in" id="cgVal" type="month" min="${mesDe(Date.now())}"></div></div>`;
+    if (!x.carga && !podeCarga()) h += `<div class="checks"><label class="ck"><input type="checkbox" id="cgOpc">Extintor trocado ou recarregado</label></div>`;
+    if (x.carga || !podeCarga()) {
+      h += `<div id="cgBox"${x.carga ? '' : ' class="hide"'}><span class="lb">Carga do extintor</span><div class="checks"><label class="ck"><input type="radio" name="cg" value="trocado">Trocado: CII e validade novos</label><label class="ck"><input type="radio" name="cg" value="recarregado">Recarregado: mesmo CII, validade nova</label></div>` +
+        `<div class="grid2"><div class="fld"><label for="cgCii">CII</label><input class="in" id="cgCii" autocomplete="off" disabled></div><div class="fld"><label for="cgVal">Validade nova</label><input class="in" id="cgVal" type="month" min="${mesDe(Date.now())}"></div></div></div>`;
     }
     if (x.itens.length) h += `<span class="lb">O que foi corrigido</span><div class="checks">${x.itens.map(t => `<label class="ck"><input type="checkbox" name="corr" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
   }
@@ -668,7 +721,7 @@ async function salvarInspecao(n, btn) {
   let tipos = [], motivo = null, troca = null, corrigidos = [], auto = '';
   if (S.sel === 'ok') {
     const x = exigeCorrecao();
-    if (x.carga) {
+    if (x.carga || ($('cgOpc') && $('cgOpc').checked)) {
       const r = document.querySelector('#det input[name=cg]:checked'), val = $('cgVal').value, cii = ($('cgCii').value || '').trim();
       if (!r) { toast('Informe se o extintor foi trocado ou recarregado.'); return; }
       if (!val) { toast('Informe a validade nova da carga.'); return; }
@@ -711,15 +764,16 @@ function formLe(l) {
   l = l || {};
   const tipos = [...new Set([...TIPOS_EXT, ...lesAtivos().map(x => x.tipo).filter(Boolean)])];
   const vm = mesValidade(l.validade) || '';
+  const trava = l.numero && !podeCarga() ? ' disabled' : '';
   return `<div class="grid2"><div class="fld"><label for="eGrupo">Grupo</label><select class="in" id="eGrupo"><option value="">Sem grupo</option>${['G1', 'G2', 'G3', 'G4'].map(g => `<option${l.grupo === g ? ' selected' : ''}>${g}</option>`).join('')}</select></div>` +
     `<div class="fld"><label for="ePlaca">Placa</label><input class="in" id="ePlaca" value="${esc(l.placa || '')}"></div></div>` +
     `<div class="fld"><label for="eArea">Área</label><input class="in" id="eArea" list="dlAreas" value="${esc(l.area || '')}"><datalist id="dlAreas">${areas().map(a => `<option value="${esc(a)}">`).join('')}</datalist></div>` +
     `<div class="fld"><label for="eLoc">Localização</label><input class="in" id="eLoc" value="${esc(l.localizacao || '')}"></div>` +
     `<div class="grid2"><div class="fld"><label for="eTipo">Tipo</label><select class="in" id="eTipo"><option value="">Não informado</option>${tipos.map(t => `<option${l.tipo === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>` +
-    `<div class="fld"><label for="eCii">CII</label><input class="in" id="eCii" value="${esc(l.cii || '')}"></div></div>` +
+    `<div class="fld"><label for="eCii">CII</label><input class="in" id="eCii" value="${esc(l.cii || '')}"${trava}></div></div>` +
     `<div class="grid2"><div class="fld"><label for="eCarga">Carga</label><input class="in" id="eCarga" inputmode="decimal" value="${l.carga != null ? esc(String(l.carga).replace('.', ',')) : ''}"></div>` +
     `<div class="fld"><label for="eUnid">Unidade</label><select class="in" id="eUnid">${['KG', 'LT'].map(u => `<option${(l.unidade || 'KG') === u ? ' selected' : ''}>${u}</option>`).join('')}</select></div></div>` +
-    `<div class="fld"><label for="eVal">Validade da carga (mês e ano)</label><input class="in" id="eVal" type="month" value="${vm}"></div>` +
+    `<div class="fld"><label for="eVal">Validade da carga (mês e ano)</label><input class="in" id="eVal" type="month" value="${vm}"${trava}>${trava ? '<p class="note">Validade e CII mudam ao registrar a troca ou a recarga na inspeção.</p>' : ''}</div>` +
     (l.numero && podeUsuarios() ? `<label class="ck" style="margin-bottom:16px"><input type="checkbox" id="eAtivo"${l.ativo !== false ? ' checked' : ''}>LE ativo (desmarque se o local deixou de existir)</label>` : '');
 }
 function lerFormLe() {
@@ -746,6 +800,7 @@ function editarLe(n) {
 async function salvarLe(n, btn) {
   const l = S.les.get(n); const f = lerFormLe(); if (!f) return;
   const mud = {};
+  if (!podeCarga()) { delete f.validade; delete f.cii; }
   for (const [k, v] of Object.entries(f)) {
     const atual = l[k] == null ? '' : String(l[k]);
     if (atual !== String(v)) mud[k] = v;
@@ -1392,7 +1447,7 @@ async function carregarFotoHid(h) {
     }
   }
   const b = box(); if (!b) return;
-  b.innerHTML = c && c.foto && /^data:image\/jpeg;base64,/.test(c.foto) ? `<img src="${c.foto}" alt="Foto do hidrante ${esc(h.codigo)}">` : `<p class="note">${navigator.onLine ? 'Foto indisponível.' : 'Sem sinal. A foto aparece quando a conexão voltar.'}</p>`;
+  b.innerHTML = c && fotoValida(c.foto) ? `<img src="${c.foto}" alt="Foto do hidrante ${esc(h.codigo)}">` : `<p class="note">${navigator.onLine ? 'Foto indisponível.' : 'Sem sinal. A foto aparece quando a conexão voltar.'}</p>`;
 }
 async function fotoIrr(id, btn) {
   const alvo = $('fi_' + id); if (!alvo) return;
@@ -1400,7 +1455,7 @@ async function fotoIrr(id, btn) {
   ocupado(btn, true, 'Carregando…');
   try {
     const f = await rpc('foto_irregularidade', {p_token: S.token, p_id: id});
-    if (f && /^data:image\/jpeg;base64,/.test(f)) { alvo.innerHTML = `<span class="hfoto" style="display:block;margin-top:8px"><img src="${f}" alt="Foto da irregularidade"></span>`; btn.remove(); }
+    if (fotoValida(f)) { alvo.innerHTML = `<span class="hfoto" style="display:block;margin-top:8px"><img src="${f}" alt="Foto da irregularidade"></span>`; btn.remove(); }
     else { ocupado(btn, false); toast('Foto indisponível.'); }
   } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); }
 }
@@ -1921,6 +1976,10 @@ function abrirRemMang(r) {
     (!r.cancelada && podeUsuarios() ? `<div class="acts" style="margin-top:12px"><button class="sec" type="button" data-act="cancelarRem" data-id="${esc(r.id)}">Cancelar remessa</button></div><p class="note">Cancelar devolve os hidrantes para Pendente envio.</p>` : '') +
     `<p class="note">${r.atualizado_por ? 'Última alteração: ' + esc(r.atualizado_por) + ' · ' + fDataHora(r.atualizado_em) + '. ' : ''}</p>`);
 }
+function acompanhamentoLido(r) {
+  const L = CAMPOS_REM.concat([['obs', 'Observação']]).filter(([c]) => r[c]);
+  return L.length ? `<dl class="kv">${L.map(([c, t]) => `<dt>${t}</dt><dd>${esc(r[c])}</dd>`).join('')}</dl>` : '<p class="note">Admin ou Líder preenche após o envio.</p>';
+}
 function abrirRemessa(id) {
   const r = remPorId(id); if (!r) return;
   if (banco17() && ehMang(r) && r.situacao) return abrirRemMang(r);
@@ -1928,7 +1987,7 @@ function abrirRemessa(id) {
   const pedidos = [...new Set(r.itens.map(i => i.pedido).filter(Boolean))];
   const em = emailRem(r);
   const podeCancelar = podeUsuarios();
-  const podeReenviar = !r.cancelada && r.email_para && r.email_para.length && r.status_email !== 'PENDENTE';
+  const podeReenviar = podeAcompanhar() && !r.cancelada && r.email_para && r.email_para.length && r.status_email !== 'PENDENTE';
   sheet(cab('Remessa para recarga', 'Nº ' + r.numero) +
     `<dl class="kv"><dt>Data</dt><dd>${fDia(r.data)}</dd>` +
     `<dt>Conferido por</dt><dd>${esc(r.conferido_nome || r.conferido_por || 'Não informado')}</dd>` +
@@ -1937,10 +1996,10 @@ function abrirRemessa(id) {
     (pedidos.length ? `<dt>Pedido</dt><dd>${esc(pedidos.join(', '))}</dd>` : '') +
     (r.qtd_baixa || r.qtd_alta ? `<dt>Extintores</dt><dd>${r.qtd_baixa} de baixa · ${r.qtd_alta} de alta</dd>` : '') + `</dl>` +
     tabelaItens(r.itens) +
-    `<h3 class="sh3">Acompanhamento</h3><div class="grid2">` +
+    `<h3 class="sh3">Acompanhamento</h3>` + (!podeAcompanhar() ? acompanhamentoLido(r) : `<div class="grid2">` +
     CAMPOS_REM.map(([c, t]) => `<div class="fld"><label for="rf_${c}">${t}</label><input class="in" id="rf_${c}" maxlength="120" value="${esc(r[c] || '')}"${r.cancelada ? ' disabled' : ''}></div>`).join('') + `</div>` +
     `<div class="fld"><label for="rf_obs">Observação</label><textarea class="in" id="rf_obs" rows="2" maxlength="500"${r.cancelada ? ' disabled' : ''}>${esc(r.obs || '')}</textarea></div>` +
-    (r.cancelada ? '' : `<button class="pri" type="button" data-act="salvarRem" data-id="${esc(r.id)}">Salvar acompanhamento</button>`) +
+    (r.cancelada ? '' : `<button class="pri" type="button" data-act="salvarRem" data-id="${esc(r.id)}">Salvar acompanhamento</button>`)) +
     (podeReenviar || podeCancelar ? `<div class="acts" style="margin-top:12px">${podeReenviar ? `<button class="sec" type="button" data-act="reenviarRem" data-id="${esc(r.id)}">Reenviar e-mail</button>` : ''}${podeCancelar ? `<button class="sec" type="button" data-act="cancelarRem" data-id="${esc(r.id)}">${r.cancelada ? 'Desfazer cancelamento' : 'Cancelar remessa'}</button>` : ''}</div>` : '') +
     `<p class="note">${r.atualizado_por ? 'Última alteração: ' + esc(r.atualizado_por) + ' · ' + fDataHora(r.atualizado_em) + '. ' : ''}</p>`);
 }
@@ -1989,7 +2048,7 @@ async function novaRemessa() {
     `<div class="grid2"><div class="fld"><label for="nrData">Data da remessa</label><input class="in" id="nrData" type="date" value="${hojeIso()}"></div></div>` +
     `<div class="fld"><label for="nrObs">Observação (opcional)</label><textarea class="in" id="nrObs" rows="2" maxlength="500"></textarea></div>` +
     `<span class="lb">Enviar e-mail para</span><div class="chips" id="nrEmails"></div>` +
-    `<form class="add" data-form="emailRem" onsubmit="return false" style="margin-bottom:20px"><input class="in" type="email" autocapitalize="off" placeholder="Cadastrar outro e-mail" aria-label="Cadastrar outro e-mail para remessa"><button type="submit">Adicionar</button></form>` +
+    (isAdmin() ? `<form class="add" data-form="emailRem" style="margin-bottom:20px"><input class="in" type="email" autocapitalize="off" placeholder="nome@aperam.com" aria-label="Cadastrar outro e-mail para remessa"><button type="submit">Adicionar</button></form>` : '<div style="height:20px"></div>') +
     `<div class="totbar" id="nrTot" aria-live="polite"></div>` +
     `<button class="pri" type="button" data-act="criarRem" id="nrCriar" disabled>Criar remessa e enviar e-mail</button>` +
     `<p class="note">O e-mail sai em até 5 minutos.</p>`);
@@ -2030,12 +2089,12 @@ function nrTotais() {
 function nrEmails() {
   const n = S.nr; if (!n || !$('nrEmails')) return;
   const L = S.rem.emails || [];
-  $('nrEmails').innerHTML = L.length ? L.map(e => `<button type="button" class="chip${n.emails.has(e) ? ' on' : ''}" data-act="togEmailRem" data-email="${esc(e)}" aria-pressed="${n.emails.has(e)}">${esc(e)}</button>`).join('') : '<span class="note">Nenhum e-mail cadastrado. Cadastre abaixo.</span>';
+  $('nrEmails').innerHTML = L.length ? L.map(e => `<button type="button" class="chip${n.emails.has(e) ? ' on' : ''}" data-act="togEmailRem" data-email="${esc(e)}" aria-pressed="${n.emails.has(e)}">${esc(e)}</button>`).join('') : `<span class="note">Nenhum e-mail cadastrado. ${isAdmin() ? 'Cadastre abaixo.' : 'Peça ao Admin para cadastrar.'}</span>`;
   nrTotais();
 }
 async function adicionarEmailRem(inp) {
   const v = inp.value.trim().toLowerCase();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast('E-mail inválido.'); return; }
+  if (!EMAIL_APERAM.test(v)) { toast('Use um e-mail @aperam.com.'); return; }
   try {
     const r = await rpc('adicionar_email_remessa', {p_token: S.token, p_email: v});
     if (!r.ok) { toast(r.erro); return; }
@@ -2128,7 +2187,7 @@ function vAdmin() {
     const ds = S.destinatarios || [];
     h += `<section><h3>Destinatários de e-mail</h3><div class="etab" role="table" aria-label="O que cada opção envia"><div role="row" class="eh"><span role="columnheader">Opção</span><span role="columnheader">O que envia</span><span role="columnheader">Quando</span></div>${EMAILS.map(([o, q, w]) => `<div role="row"><b role="cell">${o}</b><span role="cell">${q}</span><span role="cell" class="ew">${w}</span></div>`).join('')}</div><p class="note">O envio de mangueiras para o teste não manda e-mail.</p>` +
       ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Semanal'], ['mensal', 'Mensal'], ['remessa', 'Remessa'], ['hidrante', 'Hidrante'], ['teste', 'TH']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}</div><button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover ${esc(d.email)}">×</button></div>`).join('') +
-      `<form class="add" data-form="dest" onsubmit="return false"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
+      `<form class="add" data-form="dest"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
     h += secaoPrecos();
   }
   return h + '</div>';
@@ -2137,7 +2196,7 @@ const listaDe = k => (k === 'nc_tipos' ? S.ncTipos : k === 'hid_tipos' ? S.hidTi
 function listaEditavel(chave, titulo, desc, itens) {
   return `<section><h3>${titulo}</h3>${desc ? `<p>${desc}</p>` : ''}` +
     itens.map((t, i) => `<div class="it"><div>${esc(t)}</div><div class="r"><button class="ib" type="button" data-act="subirItem" data-lista="${chave}" data-i="${i}" aria-label="Subir"${i ? '' : ' disabled'}>↑</button><button class="ib" type="button" data-act="delItem" data-lista="${chave}" data-i="${i}" aria-label="Remover">×</button></div></div>`).join('') +
-    `<form class="add" data-form="${chave}" onsubmit="return false"><input class="in" placeholder="Novo item" aria-label="Novo item em ${titulo}"><button type="submit">Adicionar</button></form></section>`;
+    `<form class="add" data-form="${chave}"><input class="in" placeholder="Novo item" aria-label="Novo item em ${titulo}"><button type="submit">Adicionar</button></form></section>`;
 }
 async function salvarLista(chave, itens) {
   try {
@@ -2157,7 +2216,7 @@ function formUsuario(u) {
     `<div class="fld"><label for="uEmail">E-mail</label><input class="in" id="uEmail" type="email" autocapitalize="off" value="${esc(u.email || '')}"${novo ? '' : ' disabled'}></div>` +
     `<div class="grid2"><div class="fld"><label for="uPerfil">Perfil</label><select class="in" id="uPerfil">${perfis.map(p => `<option${u.perfil === p ? ' selected' : ''}>${p}</option>`).join('')}</select></div>` +
     `<div class="fld"><label for="uGrupo">Grupo</label><select class="in" id="uGrupo"><option value="">Sem grupo</option>${['G1', 'G2', 'G3', 'G4'].map(g => `<option${u.grupo === g ? ' selected' : ''}>${g}</option>`).join('')}</select></div></div>` +
-    `<div class="fld"><label for="uPin">${novo ? 'PIN provisório (4 números)' : 'Redefinir PIN (deixe vazio para manter)'}</label><input class="in" id="uPin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"></div>` +
+    `<div class="fld"><label for="uPin">${novo ? 'PIN provisório' : 'Redefinir PIN'} (${S.pinTam} números${novo ? '' : '; vazio mantém o atual'})</label><input class="in" id="uPin" inputmode="numeric" pattern="[0-9]*" maxlength="${S.pinTam}" autocomplete="off"></div>` +
     (novo ? '' : `<label class="ck" style="margin-bottom:16px"><input type="checkbox" id="uAtivo"${u.ativo ? ' checked' : ''}>Usuário ativo</label>`) +
     `<button class="pri" type="button" data-act="salvarUsuario" data-novo="${novo ? 1 : 0}">${novo ? 'Cadastrar' : 'Salvar'}</button>`);
 }
@@ -2165,12 +2224,15 @@ async function salvarUsuario(novo, btn) {
   const p = {nome: $('uNome').value.trim(), email: $('uEmail').value.trim().toLowerCase(), perfil: $('uPerfil').value, grupo: $('uGrupo').value, pin: $('uPin').value.trim()};
   if (!novo) p.ativo = $('uAtivo').checked;
   if (!p.nome) { toast('Preencha o nome.'); return; }
-  if (novo && !/^\d{4}$/.test(p.pin)) { toast('O PIN provisório precisa ter 4 números.'); return; }
-  if (!novo && p.pin && !/^\d{4}$/.test(p.pin)) { toast('O PIN precisa ter 4 números.'); return; }
+  if ((novo || p.pin) && !(/^\d+$/.test(p.pin) && p.pin.length === S.pinTam)) { toast(`O PIN precisa ter ${S.pinTam} números.`); return; }
   ocupado(btn, true, 'Salvando…');
   try {
     const r = await rpc('salvar_usuario', {p_token: S.token, p});
-    if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
+    if (!r.ok) {
+      ocupado(btn, false); toast(r.erro);
+      if (S.pinTam === 4 && /PIN.*6 números/.test(r.erro)) { await definirPinTam(6); $('uPin').maxLength = 6; $('uPin').focus(); }
+      return;
+    }
     const d = await rpc('dados', {p_token: S.token, p_desde: new Date().toISOString()});
     if (d.usuarios) S.usuarios = d.usuarios;
     fecharSheet(); render();
@@ -2295,6 +2357,7 @@ document.addEventListener('click', async e => {
   }
 });
 document.addEventListener('submit', async e => {
+  e.preventDefault(); // nenhum formulário sai da página
   const f = e.target;
   if (f.id === 'cForm') return consultar();
   const k = f.dataset.form; if (!k) return;
@@ -2302,7 +2365,7 @@ document.addEventListener('submit', async e => {
   if (!v) return;
   if (k === 'emailRem') return adicionarEmailRem(inp);
   if (k === 'dest') {
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return toast('E-mail inválido.');
+    if (!EMAIL_APERAM.test(v)) return toast('Use um e-mail @aperam.com.');
     const L = (S.destinatarios || []).concat([{email: v.toLowerCase(), diario: true, mensal: true, remessa: false, hidrante: false, teste: false}]);
     if (await salvarLista('destinatarios', L)) inp.value = '';
     return;
@@ -2328,6 +2391,7 @@ document.addEventListener('change', async e => {
   if (t.dataset && t.dataset.mrec) { if (t.checked) S.msel.add(t.dataset.mrec); else S.msel.delete(t.dataset.mrec); guardarCamposEnvio(); atualizarPainelEnvio(); }
   if (t.closest && t.closest('#rcConf')) rcConfMudou();
   if (t.name === 'cg') cargaMudou(t.value);
+  if (t.id === 'cgOpc') $('cgBox').classList.toggle('hide', !t.checked);
   if (t.id === 'hFotoCad' && t.files && t.files[0] && S.hf) {
     try { S.hf.foto = await reduzirFoto(t.files[0], 1024, 0.6); $('hFotoPrev').innerHTML = `<img src="${S.hf.foto}" alt="Foto nova do hidrante">`; }
     catch (_) { toast('Não foi possível ler a foto.'); }
@@ -2343,6 +2407,7 @@ document.addEventListener('keydown', e => {
   if (!$('login').classList.contains('hide') && document.activeElement !== $('loginEmail')) {
     if (/^\d$/.test(e.key)) tecla(e.key);
     else if (e.key === 'Backspace') tecla('⌫');
+    else if (e.key === 'Enter' && document.activeElement.tagName !== 'BUTTON') tecla('ir');
   }
 });
 document.addEventListener('pointerdown', () => { S.ultimoToque = Date.now(); }, {passive: true});
@@ -2399,6 +2464,7 @@ async function iniciar() {
       (hid.irreg || []).forEach(i => S.irreg.set(i.id, i));
     }
     S.thCiclos = await kv.get('thCiclos').catch(() => null) || null;
+    S.pinTam = await kv.get('pinTam').catch(() => null) || 4;
   } catch (e) {
     toast('Este navegador bloqueou o armazenamento local. Use o Chrome atualizado.', 8000);
   }

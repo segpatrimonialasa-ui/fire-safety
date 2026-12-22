@@ -2,6 +2,8 @@
 <html lang="pt-BR" data-tema="brigada" data-modo="auto">
 <head>
 <meta charset="utf-8">
+<!-- Só roda código deste site e só conversa com o banco abaixo (o mesmo endereço do config.js). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://mhfqcbdehenwhluggasl.supabase.co; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Fire Safety 2.0</title>
 <meta name="theme-color" content="#121316">
@@ -10,10 +12,10 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,600..800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
+/* Fontes guardadas no próprio app (licença OFL em fontes/), sem chamar servidor de fora */
+@font-face{font-family:Archivo;font-weight:600 800;font-stretch:112%;font-display:swap;src:url(fontes/archivo.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Inter;font-weight:400 600;font-display:swap;src:url(fontes/inter.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 /* Temas: cada usuário escolhe o seu em Aparência. As cores de situação (conforme, aguardando,
    não conforme) ficam iguais em todos os temas para o significado não mudar. */
 :root{color-scheme:light dark;--red:light-dark(#c8102e,#f04a4c);--ok:light-dark(#1d7f47,#46c37b);--warn:light-dark(#a66300,#f0a640);--r:12px;--ease:cubic-bezier(.2,.7,.2,1)}
@@ -88,6 +90,9 @@ textarea.in{resize:vertical;min-height:72px}
 .pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;width:100%;max-width:340px;margin:0 auto}
 .pad button{min-height:56px;border-radius:14px;border:1px solid var(--line);background:var(--sf);font:600 22px/1 Archivo,Inter,sans-serif;font-stretch:112%;transition:transform .12s,background-color .12s;display:grid;place-items:center}
 .pad button:hover{background:var(--pan)}
+.pad .ir{visibility:hidden;opacity:0;background:var(--ac);border-color:var(--ac);color:var(--onAc);font:600 16px/1 Inter,system-ui,sans-serif;transition:opacity .15s,transform .12s}
+.pad .ir.on{visibility:visible;opacity:1}
+.pad .ir:hover{background:var(--ac);filter:brightness(1.1)}
 .pad button:active{transform:scale(.95);background:var(--pan)}
 .pad svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .err{color:var(--red);font-size:14px;min-height:20px;margin:0;text-align:center}
@@ -501,7 +506,7 @@ main{padding:36px clamp(16px,4vw,56px) 96px;max-width:1240px;width:100%}
 
 <section id="login" class="hide">
   <div class="lg-art"><img class="lg-fs" src="logo.webp" alt="Fire Safety" width="640" height="640"><img class="lg-sp" src="sp.webp" alt="Segurança Patrimonial" width="720" height="614"></div>
-  <form class="lg-form" id="lgForm" autocomplete="off" onsubmit="return false">
+  <form class="lg-form" id="lgForm" autocomplete="off">
     <h2 id="lgTitle">Entrar</h2>
     <div id="lgEmailBox"><label for="loginEmail">E-mail</label><input class="in" id="loginEmail" type="email" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="nome@aperam.com"></div>
     <div id="recentBox" class="hide"><span class="lb">Recentes</span><div class="chips" id="recent"></div></div>
@@ -523,7 +528,7 @@ main{padding:36px clamp(16px,4vw,56px) 96px;max-width:1240px;width:100%}
 <section id="consulta" class="hide">
   <button class="link" type="button" data-act="voltarLogin">Voltar</button>
   <h2 style="font-size:32px;margin:8px 0 20px">Consulta de inspeção</h2>
-  <form class="add" id="cForm" onsubmit="return false"><input class="in" id="cLe" inputmode="numeric" pattern="[0-9]*" placeholder="Número do LE" aria-label="Número do LE"><button type="submit" data-act="consultar">Consultar</button></form>
+  <form class="add" id="cForm"><input class="in" id="cLe" inputmode="numeric" pattern="[0-9]*" placeholder="Número do LE" aria-label="Número do LE"><button type="submit" data-act="consultar">Consultar</button></form>
   <div id="cRes" aria-live="polite"></div>
 </section>
 
