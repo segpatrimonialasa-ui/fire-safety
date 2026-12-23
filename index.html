@@ -556,6 +556,25 @@ select.in{appearance:none;-webkit-appearance:none;padding-right:38px;text-overfl
 }
 @media(max-width:374px){.bar #fGrupo{flex-basis:162px}.bar #fGrupo,.bar #fArea{font-size:15px}}
 
+/* 1.22: tratativas e resolução */
+.seg.visao{margin-bottom:14px}
+.adm.trat{grid-template-columns:240px minmax(0,1fr);gap:0 48px}.trat .aidx .sep{margin-top:20px;border-top:1px solid var(--line)}.trat .aidx button.on b{color:var(--ink)}
+.trat .volta{display:none;font:700 20px/1.25 Archivo,Inter,sans-serif;font-stretch:112%;text-decoration:none}
+.psel{display:flex;gap:8px;flex-wrap:wrap}
+.pgrid.duas{grid-template-columns:repeat(2,minmax(0,1fr))}
+.kband.qua{grid-template-columns:repeat(4,minmax(0,1fr))}
+.vcols.m31,.vax.m31{gap:2px}.m31 .vc.par{gap:1px}.m31 .vc.par i{border-radius:2px 2px 0 0}.vax.m31 span{overflow:visible;white-space:nowrap;min-width:0;width:0}
+.pilha .t1,.pleg .t1{--c:color-mix(in srgb,var(--ink) 16%,var(--sf))}.pilha .t2,.pleg .t2{--c:color-mix(in srgb,var(--ink) 38%,var(--sf))}.pilha .t3,.pleg .t3{--c:color-mix(in srgb,var(--ink) 62%,var(--sf))}.pilha .t4,.pleg .t4{--c:color-mix(in srgb,var(--ink) 88%,var(--sf))}
+.gtab{font-size:14px;border-bottom:1px solid var(--line)}
+.gtab>[role=row]{display:grid;grid-template-columns:minmax(0,1fr) repeat(var(--n),minmax(62px,auto));grid-template-columns:minmax(0,1fr) repeat(var(--n),74px);gap:0 8px;align-items:center;width:100%;min-height:44px;padding:6px 4px;border:0;border-top:1px solid var(--line);background:none;text-align:left;font-size:14px;transition:background-color .15s}
+.gtab>.gth{min-height:32px;border-top:0;font-size:12px;color:var(--mut)}.gtab>button:hover{background:var(--pan)}.gtab>button:active{background:var(--track)}
+.gtab b{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}.gth span:not(:first-child){text-align:right}.gtab small{display:block;font-size:12px;color:var(--mut)}
+.gtab>[role=row]>span:first-child{overflow-wrap:anywhere}
+.gtab.rola{max-height:356px;overflow-y:auto}.gtab.rola .gth{position:sticky;top:0;background:var(--bg)}
+@media(max-width:1100px){.pgrid.duas{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:860px){.adm.trat{grid-template-columns:minmax(0,1fr)}.trat .volta{display:inline-flex;margin:0 0 8px}.visao:has(+.dentro){display:none}.kband.qua{grid-template-columns:repeat(2,minmax(0,1fr))}.kband.qua>div:first-child{grid-column:auto}.kband.qua>div:nth-child(odd){border-left:0;padding-left:0}.kband.qua>div:nth-child(2){border-left:1px solid var(--line);padding-left:12px;border-bottom:1px solid var(--line)}.kband.qua+.pgrid{margin-top:40px}}
+@media(max-width:560px){.psel{width:100%;flex-wrap:nowrap}.psel .pmes{flex:1 1 0;min-width:0;padding-left:12px;padding-right:28px;background-position:right 10px center}.gtab>[role=row]{grid-template-columns:minmax(0,1fr) repeat(var(--n),58px);gap:0 4px;font-size:13.5px}.gth{font-size:11px!important}.pseg button{padding:6px 11px}.trat .bar #hGrupo{flex:0 0 171px}.trat .bar #hArea{flex:1 1 0;min-width:0}}
+
 /* 1.14: conta no alto, requisições, janelas e acabamento */
 .foto{display:block;flex:none;width:40px;height:40px;border-radius:50%;overflow:hidden;background:light-dark(#8b9098,#4b5058);box-shadow:inset 0 0 0 1px rgb(0 0 0/.08)}
 .foto svg{display:block;width:100%;height:100%;fill:#fff}.foto img{display:block;width:100%;height:100%;object-fit:cover}
