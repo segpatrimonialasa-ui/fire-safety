@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.15.1';
+const VERSAO = '1.17.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -162,7 +162,7 @@ const banco17 = () => S.bancoV >= '1.7';
 // envio das mangueiras para teste: só Admin e Líder, e só com o banco 1.7
 const podeMang = () => banco17() && ehGestor();
 // Operacional não altera validade e CII no cadastro nem o acompanhamento da remessa (vale também no banco 1.11)
-const podeCarga = ehGestor, podeAcompanhar = ehGestor;
+const podeCarga = () => ehGestor() || S.b117, podeAcompanhar = ehGestor, veHist = ehGestor; // validade e CII à mão: todos (banco 1.17), com registro na Auditoria; histórico: só Líder e Admin
 
 /* ------------------------------------------------------------------ interface básica */
 /* relógio do aparelho diferente do servidor: avisa uma vez por sessão (o servidor corrige o horário dos registros) */
@@ -173,7 +173,7 @@ function avisarRelogio(desvio) {
   setTimeout(() => toast(`Relógio do aparelho ${q} ${desvio > 0 ? 'atrasado' : 'adiantado'}. Ative data e hora automáticas.`, 6000), 1200);
 }
 /* registro que chegou ao servidor bem depois de feito (sem internet ou relógio mexido) */
-const localInsp = g => !g ? '' : `<small>${g.falha ? (g.falha === 'negada' ? 'Local: sem permissão no aparelho' : 'Local: sem leitura') : (g.dist == null ? (g.prec > 1000 ? 'Local impreciso' : 'Local registrado') : g.longe ? `<b class="red">A ${fDist(g.dist)} do ponto habitual</b>` : `A ${fDist(g.dist)} do ponto habitual`) + `, margem ${fDist(g.prec)}`}</small>${g.falha ? '' : `<a class="ib" href="${mapa(g.lat, g.lng)}" target="_blank" rel="noopener" aria-label="Ver no mapa" title="Ver no mapa">${PINO}</a>`}`;
+const localInsp = g => !g ? '' : `<small>${g.falha ? (g.falha === 'negada' ? 'Local: sem permissão no aparelho' : 'Local: sem leitura') : (g.dist == null ? (g.prec > 1000 ? 'Local impreciso' : 'Local registrado') : g.longe ? `<b class="red">A ${fDist(g.dist)} do ponto habitual</b>` : `A ${fDist(g.dist)} do ponto habitual`) + `, margem ${fDist(g.prec)}${g.poucas ? ' · poucas\u00a0leituras' : ''}`}</small>${g.falha ? '' : `<a class="ib" href="${mapa(g.lat, g.lng)}" target="_blank" rel="noopener" aria-label="Ver no mapa" title="Ver no mapa">${PINO}</a>`}`;
 const atraso = x => x && x.recebido_em && x.inspetor !== 'planilha' && Date.parse(x.recebido_em) - Date.parse(x.feito_em) > 3600e3 ? ' · enviado em ' + fDataHora(x.recebido_em) : '';
 function toast(t, ms = 2800) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
 function mostrar(id) { ['setup', 'login', 'app'].forEach(s => $(s).classList.toggle('hide', s !== id)); }
@@ -639,13 +639,14 @@ async function enviarFila() {
         for (const i of lote) { i.erro = e.message; i.tentativas++; await DB.put('fila', i); }
         continue;
       }
-      const okChaves = [];
+      const okChaves = [], ressalvas = [];
       for (const res of r.itens || []) {
         const i = lote.find(x => x.chave === res.chave);
         if (!i) continue;
-        if (res.ok) okChaves.push(i.chave);
-        else { i.erro = res.erro; i.tentativas++; await DB.put('fila', i); }
+        if (res.ok) okChaves.push(i.chave); else { i.erro = res.erro; i.tentativas++; await DB.put('fila', i); }
+        if (res.aviso && S.user && i.email === S.user.email) ressalvas.push((i.dados.numero || i.dados.le ? 'LE ' + (i.dados.numero || i.dados.le) + ': ' : i.dados.codigo ? i.dados.codigo + ': ' : '') + res.aviso);
       }
+      if (ressalvas.length && !document.querySelector('.janela')) janela({titulo: 'Confira', texto: ressalvas.slice(0, 3).join(' '), acoes: [['Entendi', null, 'pri']]});
       if (okChaves.length) {
         await DB.delMany('fila', okChaves);
         S.fila = S.fila.filter(f => !okChaves.includes(f.chave));
@@ -672,7 +673,7 @@ async function baixar() {
   let completoHid = !S.ultimaSync || (!S.hidOk && !S.hidSemBanco);
   let r = await rpc('dados', {p_token: S.token, p_desde: completoHid ? null : S.ultimaSync}, 90000);
   // virada do ciclo (1º de janeiro): baixa os recolhimentos do ciclo de novo. Primeira vez com o banco 1.12: falta a lista de relatos abertos
-  if (!completoHid && ((r.hid_ciclo && S.hidCiclo && r.hid_ciclo !== S.hidCiclo) || (Array.isArray(r.relatos) && !S.b112))) {
+  if (!completoHid && ((r.hid_ciclo && S.hidCiclo && r.hid_ciclo !== S.hidCiclo) || (Array.isArray(r.relatos) && !S.b112) || (r.nc_antigas && !S.b117))) {
     completoHid = true;
     r = await rpc('dados', {p_token: S.token, p_desde: null}, 90000);
   }
@@ -690,12 +691,14 @@ async function baixar() {
   S.aud = r.auditoria === true ? S.aud || {} : null;
   if (r.destinatarios) S.destinatarios = r.destinatarios;
   if (r.usuario) { if (LOC.cien[r.usuario.email]) r.usuario.ciente_em = LOC.cien[r.usuario.email]; S.user = Object.assign(S.user || {}, r.usuario); await kv.set('usr:' + r.usuario.email, r.usuario); await receberAparencia(r.usuario.aparencia); desenharEu(); receberFoto(r.usuario).catch(() => {}); }
-  await kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos});
+  if (completoHid) S.b117 = !!r.nc_antigas;
+  await kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos, b117: S.b117});
   S.ultimaSync = r.agora; await kv.set('ultimaSync', r.agora);
   avisarRelogio(Date.parse(r.agora) - Date.now());
-  // guarda só o mês atual e o anterior
+  // guarda só o mês atual e o anterior, e a última não conformidade ainda aberta, de qualquer data
   const lim = new Date(); lim.setDate(1); lim.setMonth(lim.getMonth() - 1); const limYm = mesDe(lim);
-  const velhos = [...S.insp.values()].filter(i => !i.pendente && mesDe(i.feito_em) < limYm).map(i => i.id);
+  const ult = new Map(); S.insp.forEach(i => { const u = ult.get(i.le); if (i.status !== 'ag' && (!u || i.feito_em > u.feito_em)) ult.set(i.le, i); });
+  const velhos = [...S.insp.values()].filter(i => !i.pendente && mesDe(i.feito_em) < limYm && !(i.status === 'nc' && ult.get(i.le) === i)).map(i => i.id);
   if (velhos.length) { velhos.forEach(id => S.insp.delete(id)); await DB.delMany('insp', velhos); }
   invalidar();
   const ur = await kv.get('reincEm');
@@ -863,13 +866,15 @@ function textoReinc(n) {
 // Não conforme só vira conforme com a correção registrada (regra do Samuel, 22/12; vale também no banco 1.10).
 // Vencido ou usado: extintor trocado (CII e validade novos) ou recarregado (validade nova). Outros motivos: marcar o que foi corrigido.
 const CARGA_NC = t => /^extintor (vencido|usado)$/i.test(String(t).trim());
-// último registro conforme/não conforme do LE desde o mês anterior (mesma janela da regra no banco)
+// último registro conforme/não conforme do LE (a não conformidade aberta vale de qualquer data, como no banco 1.17)
 function ultimoRegistro(n) {
-  const desde = mesMais(mesDe(Date.now()), -1);
   let u = null;
-  for (const i of S.insp.values()) if (i.le === n && i.status !== 'ag' && mesDe(i.feito_em) >= desde && (!u || i.feito_em > u.feito_em)) u = i;
+  for (const i of S.insp.values()) if (i.le === n && i.status !== 'ag' && (!u || i.feito_em > u.feito_em)) u = i;
   return u;
 }
+const FALTA_LOCAL = t => /^(falta extintor no local|extintor não está no local)/i.test(String(t).trim());
+const FORA_LOCAL = t => FALTA_LOCAL(t) || /fora do local/i.test(String(t)); // histórico de movimentação: pede o local encontrado
+const EXIGE_TEXTO = t => /^outro/i.test(String(t).trim());
 const nomeSit = st => (st === 'nc' ? 'Não conforme' : st === 'ok' ? 'Conforme' : 'Aguardando inspeção');
 function abrirLe(n) {
   const l = S.les.get(n); if (!l) return;
@@ -898,7 +903,7 @@ function abrirLe(n) {
     `<div class="opts" role="radiogroup" aria-label="Resultado">${[['ok', 'Conforme'], ['nc', 'Não conforme'], ['ag', 'Aguardando inspeção']].map(([v, t]) => `<button type="button" class="opt" data-v="${v}" role="radio" aria-checked="false">${t}${ult && ult.status === v ? '<small>último registro</small>' : ''}</button>`).join('')}</div>` +
     `<div id="det"></div><button class="pri" id="salvarInsp" type="button" disabled data-n="${n}">Salvar inspeção</button>` +
     `<dl class="kv pe"><dt>Responsável</dt><dd>${esc(S.user.nome)}</dd><dt>Reincidência</dt><dd>${textoReinc(n)}</dd></dl>` +
-    `<div class="mais${S.b112 ? ' tres ficha' : ''}">${S.b112 ? `<button class="sec" type="button" data-act="trocarLe" data-n="${n}">Trocar extintor</button>` : ''}<button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button><button class="sec" type="button" data-act="historico" data-n="${n}">Histórico</button></div>`);
+    `<div class="mais${S.b112 && veHist() ? ' tres ficha' : ''}">${S.b112 ? `<button class="sec" type="button" data-act="trocarLe" data-n="${n}">Trocar extintor</button>` : ''}<button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button>${veHist() ? `<button class="sec" type="button" data-act="historico" data-n="${n}">Histórico</button>` : ''}</div>`);
   S.sel = null; S.foto = null; S.selVenc = venc; S.prevNc = prevNc; S.selRel = rl;
   mostrarContatos();
 }
@@ -912,18 +917,17 @@ function detalhe(v) {
   if (v === 'ok') {
     const x = exigeCorrecao();
     if (S.selRel.length) h += `<span class="lb">Relato da área: ${esc(problemasDe(S.selRel).join(', '))}</span><div class="checks dois"><label class="ck"><input type="radio" name="relRes" value="corrigido">Problema corrigido</label><label class="ck"><input type="radio" name="relRes" value="nao_encontrado">Problema não encontrado</label></div>`;
-    if (!x.carga && !podeCarga()) h += `<div class="checks"><label class="ck"><input type="checkbox" id="cgOpc">Extintor ${S.b112 ? '' : 'trocado ou '}recarregado</label></div>`;
-    if (x.carga || !podeCarga()) {
-      h += `<div id="cgBox"${x.carga ? '' : ' class="hide"'}><span class="lb">Carga do extintor</span>${S.b112 ? `<button class="sec full" type="button" data-act="trocarLe" data-n="${$('salvarInsp').dataset.n}">Foi trocado: registrar a troca</button>` : ''}<div class="checks">${S.b112 ? '' : '<label class="ck"><input type="radio" name="cg" value="trocado">Trocado: CII e validade novos</label>'}<label class="ck"><input type="radio" name="cg" value="recarregado">Recarregado: mesmo CII, validade nova</label></div>` +
-        `<div class="grid2"><div class="fld"><label for="cgCii">CII</label><input class="in" id="cgCii" autocomplete="off" disabled></div><div class="fld"><label for="cgVal">Validade nova</label><input class="in" id="cgVal" type="month" min="${mesDe(Date.now())}"></div></div></div>`;
-    }
-    if (x.itens.length) h += `<span class="lb">O que foi corrigido</span><div class="checks">${x.itens.map(t => `<label class="ck"><input type="checkbox" name="corr" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
+    if (!x.carga) h += `<div class="checks"><label class="ck"><input type="checkbox" id="cgOpc">Extintor ${S.b112 ? '' : 'trocado ou '}recarregado</label></div>`;
+    h += `<div id="cgBox"${x.carga ? '' : ' class="hide"'}><span class="lb">Carga do extintor</span>${S.b112 ? `<button class="sec full" type="button" data-act="trocarLe" data-n="${$('salvarInsp').dataset.n}">Foi trocado: registrar a troca</button>` : ''}<div class="checks">${S.b112 ? '' : '<label class="ck"><input type="radio" name="cg" value="trocado">Trocado: CII e validade novos</label>'}<label class="ck"><input type="radio" name="cg" value="recarregado">Recarregado: mesmo CII, validade nova</label></div>` +
+      `<div class="grid2"><div class="fld"><label for="cgCii">CII</label><input class="in" id="cgCii" autocomplete="off" disabled></div><div class="fld"><label for="cgVal">Validade nova</label><input class="in" id="cgVal" type="month" min="${mesDe(Date.now())}"></div></div></div>`;
+    if (x.itens.length) h += `<span class="lb">O que foi corrigido</span><div class="checks">${x.itens.map(t => `<label class="ck"><input type="checkbox" name="corr" value="${esc(t)}">${FORA_LOCAL(t) ? 'Extintor voltou ao local' : esc(t)}</label>`).join('')}</div>`;
   }
   if (v === 'nc') {
-    const marcados = new Set((S.prevNc ? S.prevNc.tipos : []).concat(problemasDe(S.selRel).map(p => REL_NC[p])));
+    const marcados = new Set((S.prevNc ? S.prevNc.tipos : []).concat(problemasDe(S.selRel).map(p => REL_NC[p] || p)));
     if (S.selRel.length) h += `<p class="note">Ao salvar, o relato da área fica confirmado.</p>`;
     const tv = S.selVenc ? TIPO_VENCIDO() : null; if (tv) marcados.add(tv);
-    h += `<span class="lb">Não conformidades</span><div class="checks">${S.ncTipos.map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}"${marcados.has(t) ? ' checked' : ''}>${esc(t)}</label>`).join('')}</div>`;
+    const ab = S.prevNc ? S.prevNc.tipos : [];
+    h += `<span class="lb">Não conformidades</span>${ab.length ? '<p class="note" style="margin:-4px 0 10px">Desmarque só o que já foi corrigido.</p>' : ''}<div class="checks">${[...new Set(S.ncTipos.concat(ab))].map(t => { const a = ab.includes(t); return `<label class="ck"><input type="checkbox" value="${esc(t)}"${marcados.has(t) ? ' checked' : ''}${a || t === tv ? ' data-ab="1"' : ''}><span>${esc(t)}${a ? `<small>Em aberto desde ${fData(S.prevNc.feito_em).slice(0, 5)}</small>` : ''}</span></label>${FORA_LOCAL(t) ? `<div class="loc${marcados.has(t) ? '' : ' hide'}"><label>Local encontrado${a ? ' (opcional)' : ''}<input class="in" data-loc="${a ? '' : '1'}" maxlength="120" autocomplete="off"></label>${FALTA_LOCAL(t) ? '<label class="ck"><input type="checkbox" class="nao">Não foi encontrado</label>' : ''}</div>` : ''}`; }).join('')}</div>`;
     h += `<span class="lb">Foto (opcional)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>`;
   }
   if (v === 'ag') h += `<span class="lb">Motivo</span><div class="checks">${S.motivos.map(t => `<label class="ck"><input type="radio" name="mot" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
@@ -966,10 +970,20 @@ async function salvarInspecao(n, btn) {
     auto = [troca ? (troca.modo === 'trocado' ? `Extintor trocado: CII ${troca.cii}, validade ${fValidade(troca.validade)}` : `Extintor recarregado: validade ${fValidade(troca.validade)}`) : '', corrigidos.length ? 'Corrigido: ' + corrigidos.join(', ') : '', relRes ? `Relato da área (${problemasDe(S.selRel).join(', ')}): ${relRes === 'corrigido' ? 'corrigido' : 'não encontrado'}` : ''].filter(Boolean).join(' · ');
   }
   if (S.sel === 'nc') {
-    tipos = [...document.querySelectorAll('#det input[type=checkbox]:checked')].map(i => i.value); if (!tipos.length) { toast('Marque ao menos um tipo de não conformidade.'); return; }
-    if (S.selRel.length) auto = 'Relato da área: ' + problemasDe(S.selRel).join(', ');
+    tipos = [...document.querySelectorAll('#det input[type=checkbox]:checked:not(.nao)')].map(i => i.value); if (!tipos.length) { toast(S.prevNc ? 'Se tudo foi corrigido, registre como conforme.' : 'Marque ao menos um tipo de não conformidade.', 4000); return; }
+    corrigidos = (S.prevNc ? S.prevNc.tipos : []).filter(t => !tipos.includes(t));
+    if (corrigidos.length) auto = 'Corrigido: ' + corrigidos.join(', ');
+    const locs = []; // por onde o extintor andou
+    for (const b of document.querySelectorAll('#det .loc:not(.hide)')) {
+      const c = b.querySelector('[data-loc]'), onde = c.value.trim().replace(/\s+/g, ' '), nao = c.disabled;
+      if (!onde && !nao && c.dataset.loc) { toast(b.querySelector('.nao') ? 'Informe o local encontrado ou marque que não foi encontrado.' : 'Informe o local encontrado.', 4000); c.focus(); return; }
+      if (onde || nao) locs.push(nao ? 'Extintor não encontrado' : 'Encontrado em: ' + onde);
+    }
+    if (locs.length) auto = [auto, ...new Set(locs)].filter(Boolean).join(' · ');
+    if (S.selRel.length) auto = [auto, 'Relato da área: ' + problemasDe(S.selRel).join(', ')].filter(Boolean).join(' · ');
   }
   if (S.sel === 'ag') { const r = document.querySelector('#det input[name=mot]:checked'); if (!r) { toast('Escolha o motivo.'); return; } motivo = r.value; }
+  if (EXIGE_TEXTO(motivo || '') && !$('obs').value.trim()) { toast('Escreva o motivo na observação.'); $('obs').focus(); return; }
   ocupado(btn, true, 'Salvando…');
   const obs = [auto, ($('obs').value || '').trim()].filter(Boolean).join(' · ').slice(0, 500) || null;
   const insp = {id: uuid(), le: n, status: S.sel, tipos, motivo, obs, inspetor: S.user.email, feito_em: new Date().toISOString(), pendente: true};
@@ -1007,7 +1021,7 @@ function formLe(l) {
     `<div class="fld"><label for="eCii">CII</label><input class="in" id="eCii" value="${esc(l.cii || '')}"${trava}></div></div>` +
     `<div class="grid2"><div class="fld"><label for="eCarga">Carga</label><input class="in" id="eCarga" inputmode="decimal" value="${l.carga != null ? esc(String(l.carga).replace('.', ',')) : ''}"></div>` +
     `<div class="fld"><label for="eUnid">Unidade</label><select class="in" id="eUnid">${['KG', 'LT'].map(u => `<option${(l.unidade || 'KG') === u ? ' selected' : ''}>${u}</option>`).join('')}</select></div></div>` +
-    `<div class="fld"><label for="eVal">Validade da carga (mês e ano)</label><input class="in" id="eVal" type="month" value="${vm}"${trava}>${trava ? '<p class="note">Validade e CII mudam ao registrar a troca ou a recarga na inspeção.</p>' : ''}</div>` +
+    `<div class="fld"><label for="eVal">Validade da carga (mês e ano)</label><input class="in" id="eVal" type="month" value="${vm}"${trava}>${trava ? '<p class="note">Validade e CII mudam ao registrar a troca ou a recarga na inspeção.</p>' : l.numero ? '<p class="note">Validade e CII: só para corrigir erro de digitação. Troca e recarga são registradas na inspeção.</p>' : ''}</div>` +
     (l.numero && ehGestor() ? `<label class="ck" style="margin-bottom:16px"><input type="checkbox" id="eAtivo"${l.ativo !== false ? ' checked' : ''}>LE ativo (desmarque se o local deixou de existir)</label>` : '');
 }
 function lerFormLe() {
@@ -1035,10 +1049,12 @@ async function salvarLe(n, btn) {
   const l = S.les.get(n); const f = lerFormLe(); if (!f) return;
   const mud = {};
   if (!podeCarga()) { delete f.validade; delete f.cii; }
+  if (f.validade && mesValidade(f.validade) === mesValidade(l.validade)) delete f.validade; // o cadastro guarda mês e ano
   for (const [k, v] of Object.entries(f)) {
     const atual = l[k] == null ? '' : String(l[k]);
     if (atual !== String(v)) mud[k] = v;
   }
+  const rep = lesComCii(mud.cii, n); if (rep.length && !await tirarCii(mud.cii, rep, $('eCii'))) return;
   const at = lerAtivo();
   if (at !== undefined && at !== (l.ativo !== false)) {
     if (!at && !confirmarDesativar(n)) return;
@@ -1063,8 +1079,10 @@ function novoLe() {
 async function criarLe(btn) {
   const f = lerFormLe(); if (!f) return;
   if (!f.area || !f.localizacao) { toast('Preencha área e localização.'); return; }
+  const rep = lesComCii(f.cii, 0); if (rep.length && !await tirarCii(f.cii, rep, $('eCii'))) return;
   ocupado(btn, true, 'Criando…');
   try {
+    if (rep.length) await sincronizar(); // o servidor precisa saber antes que o CII saiu do outro LE
     const r = await rpc('criar_le', {p_token: S.token, p: f});
     if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
     S.les.set(r.le.numero, r.le); await DB.put('les', r.le);
@@ -1672,7 +1690,7 @@ function abrirHid(c) {
     (h.obs ? `<dt>Observação</dt><dd>${esc(h.obs)}</dd>` : '') + '</dl>' +
     (rl.length ? caixaRel('rhid', c, rl) + `<div class="acts" id="relHidActs"><button class="sec" type="button" data-act="irregRel" data-cod="${esc(c)}">Registrar irregularidade</button><button class="sec" type="button" data-act="resolverRel" data-cod="${esc(c)}">Resolver</button></div>` : '') +
     `<button class="pri" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar teste hidrostático</button>` +
-    `<div class="mais tres${banco17() ? ' quatro' : ''}"><button class="sec" type="button" data-act="irregHid" data-cod="${esc(c)}">Notificar irregularidade</button><button class="sec" type="button" data-act="fotoGpsHid" data-cod="${esc(c)}">Foto e GPS</button><button class="sec" type="button" data-act="editarHid" data-cod="${esc(c)}">Editar cadastro</button>${banco17() ? `<button class="sec" type="button" data-act="historicoHid" data-cod="${esc(c)}">Histórico</button>` : ''}</div>` +
+    `<div class="mais tres${banco17() && veHist() ? ' quatro' : ''}"><button class="sec" type="button" data-act="irregHid" data-cod="${esc(c)}">Notificar irregularidade</button><button class="sec" type="button" data-act="fotoGpsHid" data-cod="${esc(c)}">Foto e GPS</button><button class="sec" type="button" data-act="editarHid" data-cod="${esc(c)}">Editar cadastro</button>${banco17() && veHist() ? `<button class="sec" type="button" data-act="historicoHid" data-cod="${esc(c)}">Histórico</button>` : ''}</div>` +
     (e.irreg.length ? `<h3 class="sh3">Irregularidades abertas</h3><ul class="tl">${e.irreg.map(i => `<li><b class="red">${esc(i.tipos.join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}` +
       `<small>${i.inspetor === 'planilha' ? 'Registrada no AppSheet' : fDataHora(i.feito_em) + ' · ' + esc(nomeDe(i.inspetor))}${i.pendente ? ' · na fila' : ''}</small><span id="fi_${esc(i.id)}"></span>` +
       `<span class="acts" style="margin:6px 0 0">${i.tem_foto && !i.pendente ? `<button class="tog" type="button" data-act="fotoIrr" data-id="${esc(i.id)}">Ver foto</button>` : ''}<button class="tog" type="button" data-act="resolverIrr" data-id="${esc(i.id)}">Marcar como resolvida</button></span></li>`).join('')}</ul>` : '') +
@@ -1733,7 +1751,7 @@ async function fotoIrr(id, btn) {
 const ACAO_HID = {'Falta mangueira': 'Mangueira reposta', 'Falta ou dano no esguicho': 'Esguicho reposto ou reparado', 'Falta chave Storz': 'Chave Storz reposta',
   'Falta ou dano no tampão': 'Tampão reposto ou reparado', 'Caixa de mangueira aberta ou danificada': 'Caixa fechada ou reparada', 'Vazamento no hidrante': 'Vazamento corrigido',
   'Hidrante sem lacre': 'Hidrante lacrado', 'Outro (ver comentário)': 'Resolvido (ver comentário)'};
-const acaoHid = t => ACAO_HID[t] || 'Corrigido: ' + t;
+const acaoHid = t => ACAO_HID[t] || (/sem lacre$/i.test(t) ? 'Hidrante lacrado' : EXIGE_TEXTO(t) ? 'Resolvido (ver comentário)' : 'Corrigido: ' + t);
 function resolverIrr(id, btn) {
   const i = S.irreg.get(id), li = btn.closest('li'); if (!i || !li || li.querySelector('.resol')) return;
   btn.hidden = true;
@@ -1759,6 +1777,7 @@ const storzHid = h => (h.tipo === 'HE' ? 4 : 2);
 const esgHid = h => (h.tipo === 'HE' ? 2 : 1);
 // limite de reposição por registro: vale o que o banco informa; sem essa informação, o limite antigo do banco
 const maxMat = (h, k) => { const L = S.hidLim && S.hidLim[h.tipo]; if (L && L[k] != null) return +L[k]; return k === 'rep_storz' ? storzHid(h) : k === 'rep_esguicho' ? 1 : 10; };
+const tipoLacre = () => S.hidTipos.find(t => /sem lacre$/i.test(t)) || 'Hidrante sem lacre', tipoOutro = () => S.hidTipos.find(EXIGE_TEXTO) || 'Outro (ver comentário)'; // o Admin pode ter mudado o nome
 const TIPO_CAIXA = 'Caixa de mangueira aberta ou danificada';
 const tipoCaixa = () => (S.hidTipos.includes(TIPO_CAIXA) ? TIPO_CAIXA : 'Falta ou dano na caixa de mangueira');
 // Conforme = mangueiras completas + estes quatro itens. Item sem marcar abre irregularidade.
@@ -1847,7 +1866,7 @@ async function salvarRecolh(btn) {
   const agora = new Date().toISOString();
   const conforme = !falta && !semMarcar.length;
   const x = Object.assign({id: uuid(), hidrante: h.codigo, ciclo: cicloHid()}, r.q, r.m, {conforme, esperado: h.mangueiras, faltantes: falta, justificativa: falta ? just : null, obs: obs || null, inspetor: S.user.email, feito_em: agora, pendente: true});
-  const irr = semMarcar.length ? {id: uuid(), hidrante: h.codigo, tipos: semMarcar.map(c => c[0] === 'caixa' ? tipoCaixa() : c[2]), comentario: 'Conferência do teste hidrostático', feito_em: agora} : null;
+  const irr = semMarcar.length ? {id: uuid(), hidrante: h.codigo, tipos: semMarcar.map(c => c[0] === 'caixa' ? tipoCaixa() : c[0] === 'lacre' ? tipoLacre() : c[2]), comentario: 'Conferência do teste hidrostático', feito_em: agora} : null;
   try {
     await enfileirar('recolh', Object.assign({id: x.id, hidrante: x.hidrante}, r.q, r.m, {conforme, justificativa: x.justificativa, obs: x.obs, feito_em: agora}));
     if (irr) await enfileirar('irreg', irr);
@@ -1902,6 +1921,7 @@ async function salvarIrreg(c, btn) {
   const tipos = [...document.querySelectorAll('#irTipos input:checked')].map(i => i.value);
   if (!tipos.length) { toast('Marque o que está irregular.'); return; }
   const com = ($('irCom').value || '').trim();
+  if (!com && tipos.some(EXIGE_TEXTO)) { toast('Escreva no comentário o que está irregular.'); $('irCom').focus(); return; }
   ocupado(btn, true, 'Salvando…');
   const agora = new Date().toISOString(), id = uuid();
   const dados = {id, hidrante: c, tipos, comentario: com || null, feito_em: agora};
@@ -1918,13 +1938,13 @@ async function salvarIrreg(c, btn) {
 
 /* Cadastro do hidrante: dados, GPS e foto */
 function formHid(h, novo) {
-  const g = S.hf.gps;
+  const g = S.hf.gps, trava = !novo && !isAdmin() ? ' disabled' : ''; // o tipo define quantas mangueiras faltam no teste: só o Admin muda
   return (novo ? `<div class="fld"><label for="hCod">Código</label><input class="in" id="hCod" autocapitalize="characters" autocomplete="off" placeholder="Ex.: HI-174" maxlength="40"></div>` : '') +
-    `<div class="grid2"><div class="fld"><label for="hTipo">Tipo</label><select class="in" id="hTipo">${[['HI', 'Interno (HI)'], ['HE', 'Externo (HE)']].map(([v, t]) => `<option value="${v}"${h.tipo === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>` +
+    `<div class="grid2"><div class="fld"><label for="hTipo">Tipo</label><select class="in" id="hTipo"${trava}>${[['HI', 'Interno (HI)'], ['HE', 'Externo (HE)']].map(([v, t]) => `<option value="${v}"${h.tipo === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>` +
     `<div class="fld"><label for="hGrupo">Grupo</label><select class="in" id="hGrupo"><option value="">Sem grupo</option>${['G1', 'G2', 'G3', 'G4'].map(x => `<option${h.grupo === x ? ' selected' : ''}>${x}</option>`).join('')}</select></div></div>` +
+    `<p class="note" style="margin:-8px 0 14px">Interno tem 2 mangueiras e externo, 4.${trava ? ' O tipo só o Admin altera.' : ''}</p>` +
     `<div class="fld"><label for="hArea2">Área</label><input class="in" id="hArea2" list="dlHAreas" value="${esc(h.area || '')}"><datalist id="dlHAreas">${areasHid().map(a => `<option value="${esc(a)}">`).join('')}</datalist></div>` +
     `<div class="fld"><label for="hLoc">Localização</label><input class="in" id="hLoc" value="${esc(h.localizacao || '')}"></div>` +
-    `<div class="grid2"><div class="fld"><label for="hMang">Mangueiras previstas</label><input class="in" id="hMang" inputmode="numeric" pattern="[0-9]*" maxlength="2" value="${h.mangueiras ?? ''}"></div></div>` +
     `<span class="lb">Localização GPS</span><div class="gps"><span id="hGps">${g ? `${fCoord(g.lat)}, ${fCoord(g.lng)} · ±${g.precisao_m} m` : h.lat != null ? `${fCoord(h.lat)}, ${fCoord(h.lng)}${h.precisao_m ? ' · ±' + h.precisao_m + ' m' : ''}` : 'Não registrada'}</span>` +
     `<button class="sec" type="button" data-act="capturarGps">${h.lat != null || g ? 'Capturar de novo' : 'Capturar localização'}</button></div>` +
     `<p class="note" style="margin:-8px 0 14px">Faça a captura em frente ao hidrante, com o GPS do aparelho ligado.</p>` +
@@ -1933,9 +1953,7 @@ function formHid(h, novo) {
     (!novo && ehGestor() ? `<label class="ck" style="margin-bottom:16px"><input type="checkbox" id="hAtivo"${h.ativo !== false ? ' checked' : ''}>Hidrante ativo (desmarque se o hidrante deixou de existir)</label>` : '');
 }
 function lerFormHid() {
-  const m = $('hMang').value.trim();
-  if (!/^\d{1,2}$/.test(m) || +m > 20) { toast('Mangueiras previstas: informe um número de 0 a 20.'); return null; }
-  return {tipo: $('hTipo').value, grupo: $('hGrupo').value || '', area: $('hArea2').value.trim().replace(/\s+/g, ' ').toUpperCase(), localizacao: $('hLoc').value.trim().replace(/\s+/g, ' '), mangueiras: +m, obs: $('hObs').value.trim()};
+  return {tipo: $('hTipo').value, grupo: $('hGrupo').value || '', area: $('hArea2').value.trim().replace(/\s+/g, ' ').toUpperCase(), localizacao: $('hLoc').value.trim().replace(/\s+/g, ' '), mangueiras: $('hTipo').value === 'HE' ? 4 : 2, obs: $('hObs').value.trim()};
 }
 function editarHid(c) {
   const h = S.hid.get(c); if (!h) return;
@@ -2488,9 +2506,24 @@ function vAud() {
   // local
   const c = d.ciencia, tot = c.sim + c.falta.length;
   h += bloco('aloc', 'Local das inspeções', nf(G.longe_n), `<div class="pgrid">` +
-    secao('Longe do ponto habitual', G.longe.length ? G.longe.map(l => `<div class="alo"><button type="button" class="lk" data-le="${l.le}"><span><b>LE ${l.le}</b><small>${esc(l.nome)} · ${fData(l.em).slice(0, 5)}, ${fHora(l.em)}</small></span><span class="r"><b class="red">${fDist(l.dist)}</b><small>margem ${fDist(l.prec)}${l.ref < 2 ? ' · só 1 leitura' : ''}</small></span></button><a class="ib" href="${mapa(l.lat, l.lng)}" target="_blank" rel="noopener" aria-label="Ver no mapa a leitura do LE ${l.le}" title="Ver no mapa">${PINO}</a></div>`).join('') + (G.longe_n > G.longe.length ? `<p class="note">As ${G.longe.length} mais recentes de ${nf(G.longe_n)}.</p>` : '') : '<p class="note">Nenhuma no mês.</p>', 'Mais de 100 m, além da margem do GPS, das outras leituras do mesmo LE. É um indício, não uma prova.') +
+    secao('Longe do ponto habitual', G.longe.length ? G.longe.map(l => `<div class="alo"><button type="button" class="lk" data-le="${l.le}"><span><b>LE ${l.le}</b><small>${esc(l.nome)} · ${fData(l.em).slice(0, 5)}, ${fHora(l.em)}</small></span><span class="r"><b class="red">${fDist(l.dist)}</b><small>margem ${fDist(l.prec)}${l.ref < 3 ? ' · poucas\u00a0leituras' : ''}</small></span></button><a class="ib" href="${mapa(l.lat, l.lng)}" target="_blank" rel="noopener" aria-label="Ver no mapa a leitura do LE ${l.le}" title="Ver no mapa">${PINO}</a></div>`).join('') + (G.longe_n > G.longe.length ? `<p class="note">As ${G.longe.length} mais recentes de ${nf(G.longe_n)}.</p>` : '') : '<p class="note">Nenhuma no mês.</p>', 'Mais de 100 m, além da margem do GPS, das outras leituras do mesmo LE. É um indício, não uma prova.') +
     '<div class="acol">' + secao('Leitura por pessoa', gp.length ? gp.map(p => `<div class="prow"><span>${esc(p.nome)}${p.negada ? `<small>${plural(p.negada, 'sem permissão', 'sem permissão')} no aparelho</small>` : ''}</span><b>${pctTxt(p.ok, p.n)}</b></div>`).join('') : '<p class="note">Aparece depois da primeira inspeção com o aviso aceito.</p>', 'Inspeções com leitura confiável, até 100 m de margem') +
     secao('Ciência do aviso', `<p class="psub" style="margin:0 0 12px">${nf(c.sim)} de ${plural(tot, 'pessoa', 'pessoas')}</p>` + (c.falta.length ? `<details class="ap"${abre('ap-ciencia')}><summary><span>Falta dar ciência</span><span class="pr">${nf(c.falta.length)}</span></summary><p class="note">${c.falta.map(esc).join(', ')}</p></details>` : '')) + '</div></div>');
+  // validade e CII corrigidos à mão (banco 1.17)
+  if (d.cadastro) {
+    const C = d.cadastro, val = (c, v) => (v == null || v === '' ? 'vazio' : c === 'validade' ? fValidade(v) : esc(v));
+    h += bloco('acad', 'Validade e CII corrigidos', nf(C.n), `<section><p class="psub" style="margin-top:0">Mudanças feitas em Editar dados, fora de troca e recarga.${C.venc ? ` Em ${plural(C.venc, 'caso', 'casos')} a validade estava vencida.` : ''}</p>` +
+      (C.itens.length ? C.itens.map(x => `<div class="alo"><button type="button" class="lk" data-le="${x.le}"><span><b>LE ${x.le}</b><small>${esc(x.nome)} · ${fData(x.em).slice(0, 5)}, ${fHora(x.em)}</small></span><span class="r">${val(x.campo, x.antes)} → ${val(x.campo, x.depois)}<small>${x.campo === 'cii' ? 'CII' : x.venc ? '<span class="red">validade estava vencida</span>' : 'Validade'}</small></span></button></div>`).join('') + (C.n > C.itens.length ? `<p class="note">${C.itens.length} de ${nf(C.n)}.</p>` : '') : '<p class="note">Nenhuma no mês.</p>') + '</section>');
+  }
+  // CII em mais de um LE: sai do cadastro que já está no aparelho
+  const porCii = new Map(); lesAtivos().forEach(l => { const k = chaveCii(l.cii); if (k) porCii.has(k) ? porCii.get(k).push(l) : porCii.set(k, [l]); });
+  const rep = [...porCii].filter(x => x[1].length > 1).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'pt-BR', {numeric: true}));
+  const lCii = ([k, L]) => `<details class="ap"${abre('cii-' + k)}><summary><span><b>CII ${esc(k)}</b><small>LE ${L.map(l => l.numero).slice(0, 6).join(', ')}${L.length > 6 ? '…' : ''}</small></span><span class="pr">${nf(L.length)}</span></summary>${L.map(l => `<div class="alo"><button type="button" class="lk" data-le="${l.numero}"><span><b>LE ${l.numero}</b><small>${esc(l.area || '')}${l.localizacao ? ' · ' + esc(l.localizacao) : ''}</small></span><span class="r">${esc(l.tipo || '')} ${esc(fCarga(l))}<small>${fValidade(l.validade)}</small></span></button></div>`).join('')}</details>`;
+  h += bloco('acii', 'CII repetido', nf(rep.length), `<section><p class="psub" style="margin-top:0">O mesmo CII em mais de um LE ativo.${rep.length ? ` ${plural(rep.length, 'CII', 'CIIs')} em ${nf(rep.reduce((a, x) => a + x[1].length, 0))} LEs.` : ''}</p>` +
+    (rep.length ? rep.slice(0, 10).map(lCii).join('') + (rep.length > 10 ? `<details class="ap"${abre('cii-mais')}><summary><span>Ver os outros</span><span class="pr">${nf(rep.length - 10)}</span></summary>${rep.slice(10).map(lCii).join('')}</details>` : '') : '<p class="note">Nenhum.</p>') + '</section>');
+  // erros de PIN (banco 1.16)
+  if (d.pin) h += bloco('apin', 'Erros de PIN', nf(d.pin.length), '<section><p class="psub" style="margin-top:0">Contas bloqueadas ou com 5 erros ou mais no mês. Guardado por 90 dias.</p>' +
+    (d.pin.length ? d.pin.map(p => `<div class="prow alta"><span>${p.nome ? esc(p.nome) : 'E-mails sem cadastro'}<small>${plural(p.n, 'erro', 'erros')} · último em ${fData(p.em).slice(0, 5)}, ${fHora(p.em)}</small></span>${p.bloq ? `<b class="red">${plural(p.bloq, 'bloqueio', 'bloqueios')}</b>` : ''}</div>`).join('') : '<p class="note">Nenhuma no mês.</p>') + '</section>');
   return h;
 }
 
@@ -2509,7 +2542,7 @@ function vAdmin() {
   if (S.b112) P.push(['qr', 'QR code das áreas', '', secaoQr()]);
   for (const [k, t, L] of [['nc_tipos', 'Tipos de não conformidade', S.ncTipos], ['motivos', 'Motivos de aguardando inspeção', S.motivos], ['hid_tipos', 'Tipos de irregularidade de hidrante', S.hidTipos]]) P.push([k, t, L.length, listaEditavel(k, t, '', L)]);
   const ds = S.destinatarios || [];
-  h = `<section><h3>Destinatários de e-mail</h3><div class="etab" role="table" aria-label="O que cada opção envia"><div role="row" class="eh"><span role="columnheader">Opção</span><span role="columnheader">O que envia</span><span role="columnheader">Quando</span></div>${EMAILS.map(([o, q, w]) => `<div role="row"><b role="cell">${o}</b><span role="cell">${q}</span><span role="cell" class="ew">${w}</span></div>`).join('')}</div><p class="note">O envio de mangueiras para o teste não manda e-mail. Os relatos da página do QR code vão para o Google Chat: aviso em até 1 minuto, quem atendeu e um lembrete às 7h dos que seguem abertos.</p>` +
+  h = `<section><h3>Destinatários de e-mail</h3><div class="etab" role="table" aria-label="O que cada opção envia"><div role="row" class="eh"><span role="columnheader">Opção</span><span role="columnheader">O que envia</span><span role="columnheader">Quando</span></div>${EMAILS.map(([o, q, w]) => `<div role="row"><b role="cell">${o}</b><span role="cell">${q}</span><span role="cell" class="ew">${w}</span></div>`).join('')}</div><p class="note">O envio de mangueiras para o teste não manda e-mail. Os relatos da página do QR code e os hidrantes não conformes vão para o Google Chat em até 1 minuto. Às 7h sai um lembrete dos relatos abertos.</p>` +
     ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Semanal'], ['mensal', 'Mensal'], ['remessa', 'Remessa'], ['hidrante', 'Hidrante'], ['teste', 'TH']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}</div><button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover ${esc(d.email)}">×</button></div>`).join('') +
     `<form class="add" data-form="dest"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
   P.push(['dest', 'Destinatários de e-mail', ds.length, h], ['prec', 'Tabela da remessa', S.rem ? S.rem.precos.length : '', secaoPrecos()]);
@@ -2535,7 +2568,7 @@ async function salvarLista(chave, itens) {
     const r = await rpc('salvar_lista', {p_token: S.token, p_lista: chave, p_itens: itens});
     if (!r.ok) { toast(r.erro); return false; }
     if (chave === 'nc_tipos') S.ncTipos = itens; else if (chave === 'motivos') S.motivos = itens; else if (chave === 'hid_tipos') { S.hidTipos = itens; salvarHid(); } else { S.destinatarios = itens; S.remEm = 0; }
-    await kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos});
+    await kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos, b117: S.b117});
     render(); toast('Lista salva.');
     return true;
   } catch (e) { toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); return false; }
@@ -2612,7 +2645,7 @@ const REL_NC = {'Inspeção ou manutenção vencida': 'Extintor vencido', 'Extin
 const REL_FIM = {corrigido: 'Problema corrigido', nao_encontrado: 'Problema não encontrado', confirmado: 'Confirmado pela brigada', trocado: 'Extintor trocado'};
 const QUEM_TROCA = {area: 'pedida pela área', sp: 'pela Segurança Patrimonial'};
 const problemasDe = rel => [...new Set(rel.flatMap(x => x.problemas || []))];
-const tipoRelHid = p => { const t = {'Vazamento': 'Vazamento no hidrante', 'Caixa aberta ou lacre rompido': tipoCaixa()}[p] || p; return S.hidTipos.includes(t) ? t : 'Outro (ver comentário)'; };
+const tipoRelHid = p => { const t = {'Vazamento': 'Vazamento no hidrante', 'Caixa aberta ou lacre rompido': tipoCaixa()}[p] || p; return S.hidTipos.includes(t) ? t : tipoOutro(); };
 const idsRel = f => f.dados.relatos || (f.tipo === 'relato_ok' ? f.dados.ids : []);
 /* S.relatos = o que está aberto no servidor. O que já foi atendido neste aparelho e ainda está na fila fica escondido;
    se o registro for descartado da fila, o relato volta para a lista. */
@@ -2720,7 +2753,27 @@ async function confirmarRel(c, btn) {
 
 /* Trocar extintor (regra do Samuel, 22/12; o servidor confere de novo):
    LE sem inspeção no mês = vale como a inspeção, conforme; não conforme = reinspeção conforme; já conforme = só muda os dados. */
-const NC_DA_TROCA = t => CARGA_NC(t) || /^falta extintor no local$/i.test(String(t).trim()); // a própria troca resolve
+const NC_DA_TROCA = t => CARGA_NC(t) || FALTA_LOCAL(t); // a própria troca resolve
+// Cada extintor tem um CII só. Se o número já está em outro LE, ou foi digitado errado, ou o extintor saiu de lá.
+const chaveCii = c => String(c || '').trim().toUpperCase().replace(/\s+/g, ' ');
+const lesComCii = (cii, n) => { const k = chaveCii(cii); return k ? lesAtivos().filter(l => l.numero !== n && chaveCii(l.cii) === k) : []; };
+// Em vários LEs, o cadastro antigo é que está errado: ninguém apaga o CII de todos de uma vez. A troca entra e a repetição fica na Auditoria.
+function tirarCii(cii, L, campo, troca) {
+  return new Promise(fim => {
+    const um = L.length === 1, l = L[0], onde = um ? `no LE ${l.numero}${l.area ? ', ' + l.area : ''}${l.localizacao ? ', ' + l.localizacao : ''}` : `nos LEs ${L.map(x => x.numero).slice(0, 6).join(', ')}${L.length > 6 ? '…' : ''}`;
+    let ok = false;
+    const d = janela({titulo: 'CII já cadastrado', texto: `O CII ${chaveCii(cii)} está ${onde}. Cada extintor tem um CII só.${um ? '' : troca ? ' Confira o número no extintor.' : ' Peça ao Admin para acertar os repetidos.'}`,
+      acoes: [['Corrigir o número', null, 'pri'], ...(um || troca ? [[um ? `O extintor saiu de lá: tirar do LE ${l.numero}` : 'O número está certo: registrar a troca', () => { ok = true; }, 'sec']] : [])]});
+    const fechar = d.fechar;
+    d.fechar = async () => {
+      fechar();
+      if (!ok) { if (campo.isConnected) { campo.focus(); campo.select(); } return fim(false); }
+      try { if (um) for (const x of L) { const v = Object.assign({}, x, {cii: null}); S.les.set(v.numero, v); await DB.put('les', v); await enfileirar('le', {numero: v.numero, cii: ''}); } }
+      catch (e) { toast('Não foi possível salvar no aparelho: ' + e.message); return fim(false); }
+      fim(campo.isConnected);
+    };
+  });
+}
 function trocarLe(n) {
   const l = S.les.get(n); if (!l) return;
   const e = indice().porLe.get(n), ult = ultimoRegistro(n), rl = relLe(n), pt = relTro(n), noMes = !!(e && e.ultima);
@@ -2750,6 +2803,7 @@ async function salvarTroca(n, btn) {
     : cii === String(l.cii || '').trim() ? 'O CII é o mesmo do extintor atual. Informe o do extintor novo.' : !val ? 'Informe a validade do extintor novo.' : val < hoje || val > mesMais(hoje, 120) ? 'Confira a validade do extintor novo.'
     : !tipo ? 'Escolha o tipo.' : !/^\d{1,4}(\.\d{1,2})?$/.test(carga) || !+carga ? 'Carga inválida. Use só números, ex.: 6 ou 2,5.' : '';
   if (falta) { toast(falta, 4000); return; }
+  const rep = lesComCii(cii, n); if (rep.length && !await tirarCii(cii, rep, $('trCii'), true)) return;
   const e = indice().porLe.get(n), ult = ultimoRegistro(n), rl = relLe(n), pt = relTro(n);
   const pend = ult && ult.status === 'nc' ? ult.tipos : [], corrigidos = pend.filter(NC_DA_TROCA).concat([...document.querySelectorAll('input[name=trCorr]:checked')].map(i => i.value));
   const resta = pend.filter(t => !corrigidos.includes(t)), gera = !(e && e.ultima && e.ultima.status === 'ok') || rl.length > 0;
@@ -3093,6 +3147,13 @@ document.addEventListener('change', async e => {
   if (t.dataset && t.dataset.mrec) { if (t.checked) S.msel.add(t.dataset.mrec); else S.msel.delete(t.dataset.mrec); guardarCamposEnvio(); atualizarPainelEnvio(); }
   if (t.closest && t.closest('#rcConf')) rcConfMudou();
   if (t.name === 'cg') cargaMudou(t.value);
+  if (t.classList.contains('nao')) { const c = t.closest('.loc').querySelector('[data-loc]'); c.disabled = t.checked; if (t.checked) c.value = ''; }
+  const lb = t.type === 'checkbox' && t.parentNode.nextElementSibling;
+  if (lb && lb.classList.contains('loc')) { lb.classList.toggle('hide', !t.checked); const c = lb.querySelector('[data-loc]'); if (t.checked && c.dataset.loc) c.focus(); }
+  if (t.dataset && t.dataset.ab) { // item que já estava em aberto
+    if (!t.checked && CARGA_NC(t.value)) { t.checked = true; toast('Para tirar este item, registre a troca ou a recarga do extintor.', 4000); return; }
+    const sm = t.parentNode.querySelector('small'); if (sm) { if (!t.dataset.tx) t.dataset.tx = sm.textContent; sm.textContent = t.checked ? t.dataset.tx : 'Corrigido'; }
+  }
   if (t.id === 'ctFoto' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; return trocarFoto(f); }
   if (t.id === 'cgOpc') $('cgBox').classList.toggle('hide', !t.checked);
   if (t.id === 'hFotoCad' && t.files && t.files[0] && S.hf) {
@@ -3245,7 +3306,7 @@ async function iniciar() {
     les.forEach(l => S.les.set(l.numero, l));
     insp.forEach(i => S.insp.set(i.id, i));
     S.fila = fila.sort((a, b) => a.criado.localeCompare(b.criado));
-    if (listas) { S.ncTipos = listas.ncTipos || []; S.motivos = listas.motivos || []; }
+    if (listas) { S.ncTipos = listas.ncTipos || []; S.motivos = listas.motivos || []; S.b117 = !!listas.b117; }
     S.reinc = reinc || {};
     S.ultimaSync = ultima || null;
     if (hid) {
