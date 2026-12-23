@@ -1,10 +1,11 @@
 /* Fire Safety 2.0 — service worker: guarda o app no tablet para abrir sem internet.
    Ao publicar uma nova versão do app, aumente o número abaixo. */
-const VERSAO = 'fs2-v1.13.0';
+const VERSAO = 'fs2-v1.14.0';
 const ARQUIVOS = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'emblema.webp', 'logo.webp', 'sp.webp', 'fontes/inter.woff2', 'fontes/archivo.woff2'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSAO).then(c => c.addAll(ARQUIVOS)));
+  // sempre da internet, sem passar pela cópia do navegador: senão a versão nova poderia nascer com um arquivo antigo
+  e.waitUntil(caches.open(VERSAO).then(c => c.addAll(ARQUIVOS.map(a => new Request(a, {cache: 'no-cache'})))));
 });
 
 self.addEventListener('activate', e => {

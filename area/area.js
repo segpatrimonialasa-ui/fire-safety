@@ -33,6 +33,10 @@ async function rpc(fn, args) {
   return r.json();
 }
 
+const NS = 'http://www.w3.org/2000/svg', LUPA = 'M9 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM13.5 13.5 18 18', XIS = 'M5 5l10 10M15 5 5 15';
+const icone = d => { const s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); s.setAttribute('viewBox', '0 0 20 20'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', d); s.append(p); return s; };
+const botaoLimpar = (rot, f) => { const b = el('button', 'limpar'); b.type = 'button'; b.setAttribute('aria-label', rot); b.append(icone(XIS)); b.addEventListener('click', f); return b; };
+
 /* ---- busca com lista: digita o número e toca no certo. Nada é escolhido sozinho: quem digita 20 pode querer o 200. */
 const buscas = {};
 function criarBusca(raiz) {
@@ -40,9 +44,8 @@ function criarBusca(raiz) {
   const lb = el('label'), cx = el('div', 'lupa'), inp = el('input'), ul = el('ul', 'lista'), esc = el('p', 'esc');
   inp.id = 'b_' + k; lb.htmlFor = inp.id; inp.type = 'search'; inp.maxLength = 20; inp.autocomplete = 'off'; inp.spellcheck = false;
   ul.hidden = true; ul.setAttribute('aria-label', 'Resultados'); esc.setAttribute('aria-live', 'polite');
-  const NS = 'http://www.w3.org/2000/svg', icone = d => { const s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); s.setAttribute('viewBox', '0 0 20 20'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', d); s.append(p); return s; };
-  const lp = el('button', 'limpar'); lp.type = 'button'; lp.setAttribute('aria-label', 'Limpar número'); lp.append(icone('M5 5l10 10M15 5 5 15')); lp.addEventListener('click', () => { b.limpar(); inp.focus(); });
-  cx.append(icone('M9 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM13.5 13.5 18 18'), inp, lp); raiz.append(lb, cx, ul, esc);
+  const lp = botaoLimpar('Limpar número', () => { b.limpar(); inp.focus(); });
+  cx.append(icone(LUPA), inp, lp); raiz.append(lb, cx, ul, esc);
   if (k === 'con') raiz.insertBefore($('res'), ul); // na consulta o resultado vem logo abaixo do campo
   b.mudarTipo = v => {
     b.tipo = v; lb.textContent = v === 'LE' ? 'Número do LE' : 'Número do hidrante';
@@ -83,6 +86,36 @@ function criarBusca(raiz) {
   b.foco = () => inp.focus(); b.abrir = n => { inp.value = n; lp.hidden = false; buscar(true); }; b.mudarTipo('LE'); buscas[k] = b;
 }
 
+/* ---- área (opcional): a lista inteira abre com um toque e a busca acha pela sigla ou por parte do nome. Só vale o que for tocado
+   ou a sigla escrita certa; texto solto não segue com o relato. */
+const areas = {}, semAcento = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+let siglas = [];
+function criarArea(raiz) {
+  const k = raiz.dataset.area, a = {sel: null, raiz}, lb = el('label', '', 'Sua área (opcional)'), cx = el('div', 'lupa'), inp = el('input'), ul = el('ul', 'lista'), esc = el('p', 'esc');
+  inp.id = 'a_' + k; lb.htmlFor = inp.id; inp.type = 'search'; inp.maxLength = 40; inp.autocomplete = 'off'; inp.spellcheck = false; inp.placeholder = 'Sigla ou nome da área'; inp.setAttribute('autocapitalize', 'characters');
+  ul.hidden = true; ul.setAttribute('aria-label', 'Áreas'); esc.setAttribute('aria-live', 'polite');
+  const lp = botaoLimpar('Limpar área', () => { a.limpar(); inp.focus(); }); lp.hidden = true;
+  cx.append(icone(LUPA), inp, lp); raiz.append(lb, cx, ul, esc);
+  const listar = () => {
+    const q = semAcento(inp.value), L = a.sel ? siglas : siglas.filter(([s, n]) => !q || semAcento(s).includes(q) || semAcento(n).includes(q));
+    if (q && !a.sel) L.sort((x, y) => semAcento(y[0]).startsWith(q) - semAcento(x[0]).startsWith(q)); // a sigla que começa igual vem primeiro
+    ul.replaceChildren(...L.map(x => { const li = el('li'), bt = el('button'); bt.type = 'button'; bt.append(el('b', '', x[0]), el('span', '', x[1])); bt.addEventListener('click', () => { a.escolher(x); inp.blur(); }); li.append(bt); return li; }));
+    ul.hidden = !L.length; ul.scrollTop = 0; esc.className = 'esc' + (L.length ? '' : ' ruim'); esc.textContent = L.length ? '' : 'Área não encontrada. Confira ou deixe em branco.';
+  };
+  a.escolher = x => { a.sel = x; inp.value = x[0]; lp.hidden = false; ul.hidden = true; esc.className = 'esc'; esc.textContent = x[1]; };
+  a.limpar = () => { a.sel = null; inp.value = ''; lp.hidden = true; ul.hidden = true; ul.replaceChildren(); esc.textContent = ''; };
+  const fechar = () => { ul.hidden = true; const q = semAcento(inp.value), x = !a.sel && q && siglas.find(([s]) => semAcento(s) === q); if (x) a.escolher(x); else if (a.sel) a.escolher(a.sel); };
+  // sigla escolhida, vazio, ou null quando há texto que não é uma sigla
+  a.valor = () => { fechar(); return a.sel ? a.sel[0] : inp.value.trim() ? null : ''; };
+  a.foco = () => inp.focus();
+  inp.addEventListener('focus', () => { inp.select(); listar(); setTimeout(() => raiz.scrollIntoView({block: 'start', behavior: 'smooth'}), 250); }); // com o teclado aberto, a lista precisa do espaço de baixo
+  inp.addEventListener('input', () => { a.sel = null; lp.hidden = !inp.value; listar(); });
+  inp.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); else if (e.key === 'Enter') { e.preventDefault(); const u = ul.children.length === 1 && ul.querySelector('button'); if (u) u.click(); else fechar(); } });
+  document.addEventListener('pointerdown', e => { if (!ul.hidden && !raiz.contains(e.target)) fechar(); });
+  raiz.addEventListener('focusout', e => { if (e.relatedTarget && !raiz.contains(e.relatedTarget)) fechar(); });
+  areas[k] = a;
+}
+
 /* ---- menu e telas */
 let aba = 'menu', estado = codigo ? 'ok' : 'codigo';
 function envio(st) {
@@ -92,16 +125,15 @@ function envio(st) {
   $('priv').hidden = estado !== 'ok' || !['rel', 'tro'].includes(aba);
 }
 /* lista de áreas: vem do servidor na primeira vez que um formulário abre. Sem ela o campo não aparece, porque é opcional. */
-let areas = 0;
+let pediu = false;
 async function listarAreas() {
-  if (areas || estado !== 'ok') return;
-  areas = 1;
+  if (pediu || estado !== 'ok') return;
+  pediu = true;
   try {
     const r = await rpc('area_buscar', {p_tipo: 'AREA', p_texto: '', p_codigo: codigo}), L = r.lista;
     envio(r.envio); // código antigo ou página pausada: avisa antes de a pessoa preencher
-    if (!L.length) return;
-    ['relSig', 'troSig'].forEach(id => { $(id).append(...L.map(([s, n]) => { const o = el('option', '', s + ' · ' + n); o.value = s; return o; })); $(id).parentNode.hidden = false; });
-  } catch (_) { areas = 0; }
+    siglas = L; Object.values(areas).forEach(a => { a.raiz.hidden = !L.length; });
+  } catch (_) { pediu = false; }
 }
 function mostrar(v) {
   aba = v; if (v === 'rel' || v === 'tro') listarAreas();
@@ -120,7 +152,7 @@ function ir(v, tipo) {
 function abrir(v, tipo) {
   const f = v === 'rel' ? $('fRel') : v === 'tro' ? $('fTro') : null;
   if (!f || !f.querySelector('.pri').disabled) {
-    if (f) { f.reset(); f.querySelector('.erro').textContent = ''; }
+    if (f) { f.reset(); areas[v].limpar(); f.querySelector('.erro').textContent = ''; }
     if (v === 'rel') onde(tipo || 'LE'); else if (buscas[v]) buscas[v].limpar();
     rotuloDetalhe();
   }
@@ -140,8 +172,8 @@ function rotuloDetalhe() { $('relDetLb').textContent = marcados().includes('Outr
 const pend = {};
 async function enviar(k, dados, titulo) {
   const f = k === 'rel' ? $('fRel') : $('fTro'), erro = f.querySelector('.erro'), bt = f.querySelector('.pri'), b = buscas[k], s = b.sel;
-  const falta = !s ? 'LOCAL' : k === 'tro' ? '' : !dados.problemas.length ? 'PROBLEMA' : dados.problemas.includes('Outro') && !dados.detalhe ? 'DETALHE' : '';
-  if (falta) { erro.textContent = ERROS[falta]; if (falta === 'LOCAL') b.foco(); else if (falta === 'DETALHE') $('relDet').focus(); return; }
+  const falta = !s ? 'LOCAL' : k === 'tro' ? '' : !dados.problemas.length ? 'PROBLEMA' : dados.problemas.includes('Outro') && !dados.detalhe ? 'DETALHE' : '', erra = falta || (dados.sigla === null ? 'SIGLA' : '');
+  if (erra) { erro.textContent = ERROS[erra]; if (erra === 'LOCAL') b.foco(); else if (erra === 'DETALHE') $('relDet').focus(); return; }
   if (bt.disabled) return;
   const p = Object.assign({c: codigo, assunto: k === 'rel' ? 'irreg' : 'troca', tipo: s.tipo, local: s.v}, dados), chave = JSON.stringify(p);
   if (!pend[k] || pend[k].chave !== chave) pend[k] = {chave, id: novoId()};
@@ -149,14 +181,14 @@ async function enviar(k, dados, titulo) {
   try {
     const r = await rpc('relatar', {p});
     if (!r.ok) { if (PAUSA[String(r.erro).toLowerCase()]) envio(String(r.erro).toLowerCase()); else erro.textContent = ERROS[r.erro] || FALHA; return; }
-    delete pend[k]; f.reset(); b.limpar(); rotuloDetalhe();
+    delete pend[k]; f.reset(); b.limpar(); areas[k].limpar(); rotuloDetalhe();
     $('fimTit').textContent = titulo; $('fimTx').textContent = [nome(s), s.area].filter(Boolean).join(' · ') + '. Já está na lista da brigada.'; ir('fim'); $('fimTit').focus();
   } catch (e) { erro.textContent = e instanceof SemRede ? SEM_REDE : FALHA; }
   finally { bt.disabled = false; bt.textContent = tx; if (erro.textContent && aba !== k) ir(k, s.tipo); } // saiu da tela antes da resposta: volta para mostrar o que houve
 }
 const v = id => $(id).value.trim();
-$('fRel').addEventListener('submit', e => { e.preventDefault(); enviar('rel', {problemas: marcados(), detalhe: v('relDet'), sigla: v('relSig'), contato: v('relCon')}, 'Relato enviado'); });
-$('fTro').addEventListener('submit', e => { e.preventDefault(); enviar('tro', {detalhe: v('troDet'), sigla: v('troSig'), contato: v('troCon')}, 'Pedido enviado'); });
+$('fRel').addEventListener('submit', e => { e.preventDefault(); enviar('rel', {problemas: marcados(), detalhe: v('relDet'), sigla: areas.rel.valor(), contato: v('relCon')}, 'Relato enviado'); });
+$('fTro').addEventListener('submit', e => { e.preventDefault(); enviar('tro', {detalhe: v('troDet'), sigla: areas.tro.valor(), contato: v('troCon')}, 'Pedido enviado'); });
 $('probs').addEventListener('change', rotuloDetalhe);
 ['fRel', 'fTro'].forEach(f => $(f).addEventListener('input', () => { $(f).querySelector('.erro').textContent = ''; }));
 document.addEventListener('click', e => {
@@ -166,7 +198,7 @@ document.addEventListener('click', e => {
   else if (t.dataset.levar) levar(t.dataset.levar);
 });
 
-todos('[data-busca]').forEach(criarBusca);
+todos('[data-busca]').forEach(criarBusca); todos('[data-area]').forEach(criarArea);
 buscas.con.aoMudar = (s, r) => {
   $('res').hidden = !r; if (!r) return;
   $('resNum').textContent = nome(s);
