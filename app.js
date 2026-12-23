@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.21.0';
+const VERSAO = '1.21.1';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -114,7 +114,7 @@ const S = {
   les: new Map(), insp: new Map(), fila: [],
   reinc: {}, ncTipos: [], motivos: [], usuarios: null, destinatarios: null,
   ultimaSync: null,
-  view: 'les', q: '', area: '', grupo: '', st: '', limite: PAGINA,
+  view: 'les', q: '', por: 'le', area: '', grupo: '', st: '', limite: PAGINA,
   pin: '', pinOcupado: false, loginEmail: '', modoPin: 'entrar', novoPin: null,
   ultimoToque: Date.now(),
   idx: null,
@@ -659,7 +659,7 @@ function iniciarSessao() {
   S.vAnim = null; S.asec = ''; S.rqf = ''; S.rsel = null;
   carregarFotos([S.user.email]).then(desenharEu); desenharEu();
   aparenciaDaConta().catch(() => {});
-  S.view = 'les'; S.q = ''; S.area = ''; S.grupo = ''; S.st = ''; S.limite = PAGINA; S.pview = 'ext';
+  S.view = 'les'; S.q = ''; S.por = 'le'; S.area = ''; S.grupo = ''; S.st = ''; S.limite = PAGINA; S.pview = 'ext';
   S.hq = ''; S.harea = ''; S.hgrupo = ''; S.hst = '';
   mostrar('app'); marcarUso(true);
   render();
@@ -872,7 +872,8 @@ function render() {
 }
 // digitando na busca: troca só o que vem depois do campo, para o teclado não piscar nem o acento se perder
 function renderBusca(campo) {
-  const n = document.createElement('div'), v = $('view'), bar = campo.parentElement; n.innerHTML = conteudo();
+  const n = document.createElement('div'), v = $('view'), bar = campo.closest('.bar'); n.innerHTML = conteudo();
+  if (campo.parentElement !== bar) campo = campo.parentElement; // o campo do extintor vem junto do seletor LE | CII
   const nova = n.querySelector('.bar'); if (!nova) return render();
   v.classList.remove('entra');
   while (campo.nextSibling) campo.nextSibling.remove();
@@ -916,8 +917,8 @@ const FALHA_NI = new Set(['Não inspecionado', 'Aguardando sem inspeção']);
 const reincNc = n => Object.entries(S.reinc[String(n)] || {}).filter(([k]) => !FALHA_NI.has(k)).sort((a, b) => b[1] - a[1]);
 const somaReinc = n => reincNc(n).reduce((a, [, v]) => a + v, 0);
 const filtroSit = k => (SITUACOES.find(x => x[0] === k) || SITUACOES[0])[2];
-/* Busca da lista: número do LE, CII, área ou localização (pedido do Samuel, 23/12).
-   LE e CII usam a mesma faixa de números: quem bate pelo LE vem primeiro, e a linha mostra o CII quando foi por ele. */
+/* Busca da lista (pedido do Samuel, 23/12): só números procura no que estiver marcado ao lado do campo, LE ou CII, sem misturar os dois,
+   porque eles usam a mesma faixa de números. Com letras, procura em área e localização. */
 // "LB04", "lb-04" e "LB 4" viram a mesma coisa; acento, hífen e zero à esquerda não contam
 const normBusca = s => String(s || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9]+/g, ' ')
   .replace(/[A-Z](?=[0-9])|[0-9](?=[A-Z])/g, '$& ').replace(/\b0+(?=[0-9])/g, '').trim();
@@ -929,22 +930,22 @@ function chavesDe(l) {
   return k;
 }
 // devolve como o LE foi achado: 0 não achou, 1 número do LE, 2 CII igual, 3 começo do CII, 4 área ou localização
-let ultBusca = {q: null, f: null};
-function buscaLe(q) {
-  if (ultBusca.q === q) return ultBusca.f;
-  const cru = soLetraNum(q), m = /^(LE|CII)?0*([0-9]+)$/.exec(cru), tipo = m && m[1], num = m && m[2];
-  const porCii = (c, x) => c && c === x ? 2 : c && x.length >= 3 && c.startsWith(x) ? 3 : 0; // com 1 ou 2 números, só o CII igual
+let ultBusca = {q: null, por: null, f: null};
+function buscaLe(q, por = S.por) {
+  if (ultBusca.q === q && ultBusca.por === por) return ultBusca.f;
+  const cru = soLetraNum(q), m = /^(LE|CII)?0*([0-9]+)$/.exec(cru), tipo = m && (m[1] || por.toUpperCase()), num = m && m[2];
+  const porCii = (c, x) => c && c === x ? 2 : c && c.startsWith(x) ? 3 : 0;
   const partes = q.split(/\s+/).map(p => normBusca(p).replace(/(^| )0$/, '')).filter(Boolean).map(p => ' ' + p + (/[0-9]$/.test(p) ? ' ' : ''));
   const f = !cru ? () => 1
-    : num && !tipo ? l => String(l.numero).startsWith(num) ? 1 : porCii(chavesDe(l).n, num)
     : tipo === 'CII' ? l => porCii(chavesDe(l).n, num)
-    : l => { const k = chavesDe(l); return tipo && String(l.numero) === num ? 1 : (/[0-9]/.test(cru) && porCii(k.c, cru)) || (partes.length && partes.every(p => k.t.includes(p)) ? 4 : 0); };
-  ultBusca = {q, f};
+    : num && !m[1] ? l => String(l.numero).startsWith(num) ? 1 : 0
+    : l => { const k = chavesDe(l); return tipo && String(l.numero) === num ? 1 : (por === 'cii' && /[0-9]/.test(cru) && porCii(k.c, cru)) || (partes.length && partes.every(p => k.t.includes(p)) ? 4 : 0); };
+  ultBusca = {q, por, f};
   return f;
 }
 function filtrar(opts) {
-  const o = Object.assign({q: S.q, area: S.area, grupo: S.grupo, st: S.st}, opts);
-  const acha = buscaLe(o.q || '');
+  const o = Object.assign({q: S.q, por: S.por, area: S.area, grupo: S.grupo, st: S.st}, opts);
+  const acha = buscaLe(o.q || '', o.por);
   const f = filtroSit(o.st);
   return lesAtivos().filter(l => (!o.q || acha(l)) && (!o.area || l.area === o.area) && (!o.grupo || (o.grupo === 'Sem grupo' ? !l.grupo : l.grupo === o.grupo)) && f(l));
 }
@@ -955,20 +956,23 @@ const feito = k => { const f = S.feito, t = f && f.k === k ? Date.now() - f.t : 
 function linha(l) {
   const s = stH(stLe(l.numero)), u = ultimaDoMes(l.numero), rl = relLe(l.numero), pt = relTro(l.numero);
   const pendFila = S.fila.some(f => (f.tipo === 'insp' || f.tipo === 'troca') && f.dados.le === l.numero);
-  const av = [], b = S.q ? buscaLe(S.q)(l) : 0, pCii = b === 2 || b === 3 ? `<b>CII ${esc(l.cii)}</b> · ` : '';
+  const av = [], b = S.q ? buscaLe(S.q)(l) : 0, pCii = b === 2 || b === 3 || (S.por === 'cii' && l.cii) ? `<b>CII ${esc(l.cii)}</b> · ` : '';
   if (S.st === 'rc') av.push(reincNc(l.numero).filter(([, v]) => v >= 2).map(([k, v]) => `${k} ${v}x`).join(' · '));
   if (S.st === 'venc' || (vencido(l) && S.st !== '')) av.push('Validade ' + fValidade(l.validade));
   if (S.st === 'nc' && u && u.status === 'nc' && u.tipos && u.tipos.length) av.push(u.tipos.join(', '));
   if (rl.length) av.push('Relato da área: ' + problemasDe(rl).join(', '));
   return `<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${pCii}${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${av.length ? `<span class="sub red">${esc(av.join(' · '))}</span>` : ''}</span><span class="r">${s}${pt.length ? '<span class="q">troca pedida</span>' : ''}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
 }
+const EX_BUSCA = {le: 'Nº do LE, área ou local', cii: 'Nº do CII, área ou local'};
 function vLes() {
-  const como = buscaLe(S.q), L = filtrar().sort((a, b) => (S.q && como(a) - como(b)) || (S.st === 'rc' && somaReinc(b.numero) - somaReinc(a.numero)) || a.numero - b.numero);
+  const como = buscaLe(S.q), nCii = l => +chavesDe(l).n;
+  const L = filtrar().sort((a, b) => (S.q && (como(a) - como(b) || (como(a) === 3 && nCii(a) - nCii(b)))) || (S.st === 'rc' && somaReinc(b.numero) - somaReinc(a.numero)) || a.numero - b.numero);
   // contagens de cada situação respeitam busca, área e grupo; as de grupo respeitam busca, área e situação
   const sits = situacoes(), nSit = sits.map(([k]) => filtrar({st: k}).length);
   const gs = grupos(); if (lesAtivos().some(l => !l.grupo)) gs.push('Sem grupo');
   const nGr = gs.map(g => filtrar({grupo: g}).length);
-  let h = `<div class="bar"><input class="in" id="q" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="60" placeholder="LE, CII, área ou local" value="${esc(S.q)}" aria-label="Buscar pelo número do LE, CII, área ou localização">` +
+  let h = `<div class="bar"><div class="busca"><div class="por" role="group" aria-label="Procurar o número em">${[['le', 'LE'], ['cii', 'CII']].map(([k, x]) => `<button type="button" data-por="${k}" aria-pressed="${S.por === k}">${x}</button>`).join('')}</div>` +
+    `<input class="in" id="q" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="60" placeholder="${EX_BUSCA[S.por]}" value="${esc(S.q)}" aria-label="Buscar pelo número marcado, área ou localização"></div>` +
     `<select class="in" id="fGrupo" aria-label="Grupo"><option value="">Todos os grupos</option>${gs.map((g, i) => `<option value="${esc(g)}"${S.grupo === g ? ' selected' : ''}>${esc(g)} · ${nf(nGr[i])}</option>`).join('')}</select>` +
     `<select class="in" id="fArea" aria-label="Área"><option value="">Todas as áreas</option>${areas().map(a => `<option${S.area === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
   h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${sits.map(([k, t], i) => `<button type="button" data-st="${k}" class="${S.st === k ? 'on' : ''}"${S.st === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nf(nSit[i])}</span></button>`).join('')}</div></div>`;
@@ -978,7 +982,10 @@ function vLes() {
     const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 8);
     if (top.length > 1) h += `<div class="chips atalho" style="margin-bottom:16px" aria-label="Atalho por área">${top.map(([a, n]) => `<button type="button" class="chip" data-parea="${esc(a)}">${esc(a)} · ${n}</button>`).join('')}</div>`;
   }
-  if (!L.length) h += `<div class="empty">Nenhum LE com estes filtros.</div>`;
+  if (!L.length) { // número digitado com o outro marcado: oferece trocar
+    const ou = S.por === 'le' ? 'cii' : 'le', n = /[0-9]/.test(S.q) ? filtrar({por: ou}).length : 0;
+    h += n ? `<div class="empty">Nenhum ${S.por.toUpperCase()} com este número. <button type="button" class="link" data-por="${ou}">Procurar no ${ou.toUpperCase()} (${nf(n)})</button></div>` : `<div class="empty">Nenhum LE com estes filtros.</div>`;
+  }
   h += `<div class="list">${L.slice(0, S.limite).map(linha).join('')}</div>`;
   if (L.length > S.limite) h += `<button class="ghost more" type="button" data-act="mais">Mostrar mais ${Math.min(PAGINA, L.length - S.limite)}</button>`;
   return h;
@@ -3165,6 +3172,11 @@ document.addEventListener('click', async e => {
   if (d.asec !== undefined) { S.asec = d.asec; render(); scrollTo(0, 0); return; }
   if (d.st !== undefined && t.closest('.seg')) { S.st = d.st; S.limite = PAGINA; render(); return; }
   if (d.parea !== undefined) { S.area = d.parea; S.limite = PAGINA; render(); return; }
+  if (d.por) { // troca LE | CII sem recriar o campo: o texto e o cursor ficam
+    const q = $('q'); S.por = d.por; S.limite = PAGINA; q.placeholder = EX_BUSCA[S.por];
+    document.querySelectorAll('.por [data-por]').forEach(x => x.setAttribute('aria-pressed', x.dataset.por === S.por));
+    renderBusca(q); if (!q.value) q.focus(); return;
+  }
   if (d.irarea !== undefined) { S.view = 'les'; S.st = 'pe'; S.area = d.irarea; S.q = ''; S.grupo = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
   if (d.pview && t.closest('.seg')) { S.pview = d.pview; S.vAnim = null; render(); return; }
   if (d.hano && t.closest('.seg')) { S.hano = +d.hano; S.hcobTodas = false; render(); return; }
