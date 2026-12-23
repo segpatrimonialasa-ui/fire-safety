@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.20.0';
+const VERSAO = '1.21.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -534,8 +534,14 @@ async function tecla(k) {
     else if (S.modoPin === 'novo2') await confirmarNovoPin(pin);
   } finally { S.pinOcupado = false; }
 }
+// PIN fácil de adivinhar: a mesma regra do servidor (alterar_pin). Recusa só 1 ou 2 algarismos diferentes (111111, 121212),
+// sequência (123456, 654321), metade repetida (123123), espelho (123321), pares (112233) e os desenhos mais comuns do teclado
+const PIN_COMUNS = ['102030', '123654', '147258', '147369', '147852', '159357', '159753', '258369', '321654', '456123', '741852', '789456', '963852'];
+const pinFacil = p => new Set(p).size <= 2 || '01234567890'.includes(p) || '09876543210'.includes(p) || p.slice(0, 3) === p.slice(3)
+  || p === [...p].reverse().join('') || /^([0-9])\1([0-9])\2([0-9])\3$/.test(p) || PIN_COMUNS.includes(p);
 function novoPinDigitado(pin) {
   if (pin === S.pinAtual) { erroLogin('Crie um PIN diferente do atual.'); return; }
+  if (pinFacil(pin)) { erroLogin('PIN fácil de adivinhar. Evite sequências e números repetidos.'); return; }
   S.novoPin = pin; S.modoPin = 'novo2'; S.pin = ''; pontos();
   $('pinLabel').textContent = 'Repita para salvar'; avisoLogin(PIN_VALE, true);
 }
@@ -847,6 +853,8 @@ function desliza(el, de) {
   el.animate([{transform: `translate(${de.left - p.left}px,${de.top - p.top}px)`}, {transform: 'none'}], {duration: 260, easing: 'cubic-bezier(.2,.7,.2,1)'});
 }
 const btNovo = (act, txt) => `<button class="ghost novo" type="button" data-act="${act}" aria-label="${txt}"><span>${txt}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>`;
+// filtro ativo sempre à vista no celular
+function centrarFiltro(v) { v.querySelectorAll('.seg > .on').forEach(b => { const s = b.parentElement; if (s.scrollWidth > s.clientWidth) s.scrollLeft = b.getBoundingClientRect().left - s.getBoundingClientRect().left - (s.clientWidth - b.offsetWidth) / 2; }); }
 function render() {
   if (!S.user) return;
   rail(); pillSync();
@@ -858,9 +866,19 @@ function render() {
   S.vAnim = S.view; S.sub = '';
   v.classList.toggle('entra', nova);
   v.innerHTML = conteudo();
-  v.querySelectorAll('.seg > .on').forEach(b => { const s = b.parentElement; if (s.scrollWidth > s.clientWidth) s.scrollLeft = b.getBoundingClientRect().left - s.getBoundingClientRect().left - (s.clientWidth - b.offsetWidth) / 2; }); // filtro ativo sempre à vista no celular
+  centrarFiltro(v);
   $('vSub').textContent = S.sub;
   agendarHist();
+}
+// digitando na busca: troca só o que vem depois do campo, para o teclado não piscar nem o acento se perder
+function renderBusca(campo) {
+  const n = document.createElement('div'), v = $('view'), bar = campo.parentElement; n.innerHTML = conteudo();
+  const nova = n.querySelector('.bar'); if (!nova) return render();
+  v.classList.remove('entra');
+  while (campo.nextSibling) campo.nextSibling.remove();
+  while (bar.nextSibling) bar.nextSibling.remove();
+  nova.firstElementChild.remove(); bar.append(...nova.childNodes); nova.remove(); v.append(...n.childNodes);
+  centrarFiltro(v);
 }
 function conteudo() {
   if (S.view === 'remessas') return vRemessas();
@@ -898,11 +916,37 @@ const FALHA_NI = new Set(['Não inspecionado', 'Aguardando sem inspeção']);
 const reincNc = n => Object.entries(S.reinc[String(n)] || {}).filter(([k]) => !FALHA_NI.has(k)).sort((a, b) => b[1] - a[1]);
 const somaReinc = n => reincNc(n).reduce((a, [, v]) => a + v, 0);
 const filtroSit = k => (SITUACOES.find(x => x[0] === k) || SITUACOES[0])[2];
+/* Busca da lista: número do LE, CII, área ou localização (pedido do Samuel, 23/12).
+   LE e CII usam a mesma faixa de números: quem bate pelo LE vem primeiro, e a linha mostra o CII quando foi por ele. */
+// "LB04", "lb-04" e "LB 4" viram a mesma coisa; acento, hífen e zero à esquerda não contam
+const normBusca = s => String(s || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9]+/g, ' ')
+  .replace(/[A-Z](?=[0-9])|[0-9](?=[A-Z])/g, '$& ').replace(/\b0+(?=[0-9])/g, '').trim();
+const soLetraNum = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const chavesBusca = new WeakMap(); // texto já preparado de cada LE; refaz quando o cadastro muda
+function chavesDe(l) {
+  const s = [l.area, l.localizacao, l.cii].join('|'); let k = chavesBusca.get(l);
+  if (!k || k.s !== s) chavesBusca.set(l, k = {s, t: ` ${normBusca((l.area || '') + ' ' + (l.localizacao || ''))} `, c: soLetraNum(l.cii), n: String(l.cii || '').replace(/[^0-9]/g, '').replace(/^0+/, '')});
+  return k;
+}
+// devolve como o LE foi achado: 0 não achou, 1 número do LE, 2 CII igual, 3 começo do CII, 4 área ou localização
+let ultBusca = {q: null, f: null};
+function buscaLe(q) {
+  if (ultBusca.q === q) return ultBusca.f;
+  const cru = soLetraNum(q), m = /^(LE|CII)?0*([0-9]+)$/.exec(cru), tipo = m && m[1], num = m && m[2];
+  const porCii = (c, x) => c && c === x ? 2 : c && x.length >= 3 && c.startsWith(x) ? 3 : 0; // com 1 ou 2 números, só o CII igual
+  const partes = q.split(/\s+/).map(p => normBusca(p).replace(/(^| )0$/, '')).filter(Boolean).map(p => ' ' + p + (/[0-9]$/.test(p) ? ' ' : ''));
+  const f = !cru ? () => 1
+    : num && !tipo ? l => String(l.numero).startsWith(num) ? 1 : porCii(chavesDe(l).n, num)
+    : tipo === 'CII' ? l => porCii(chavesDe(l).n, num)
+    : l => { const k = chavesDe(l); return tipo && String(l.numero) === num ? 1 : (/[0-9]/.test(cru) && porCii(k.c, cru)) || (partes.length && partes.every(p => k.t.includes(p)) ? 4 : 0); };
+  ultBusca = {q, f};
+  return f;
+}
 function filtrar(opts) {
   const o = Object.assign({q: S.q, area: S.area, grupo: S.grupo, st: S.st}, opts);
-  const q = (o.q || '').replace(/\D/g, '');
+  const acha = buscaLe(o.q || '');
   const f = filtroSit(o.st);
-  return lesAtivos().filter(l => (!q || String(l.numero).startsWith(q)) && (!o.area || l.area === o.area) && (!o.grupo || (o.grupo === 'Sem grupo' ? !l.grupo : l.grupo === o.grupo)) && f(l));
+  return lesAtivos().filter(l => (!o.q || acha(l)) && (!o.area || l.area === o.area) && (!o.grupo || (o.grupo === 'Sem grupo' ? !l.grupo : l.grupo === o.grupo)) && f(l));
 }
 // selo do LE: o não conforme do mês (ou relato da área em aberto) aparece como não conforme; a conta de inspecionados não muda
 const stLe = n => { const u = ultimaDoMes(n); return relLe(n).length || (u && u.status === 'nc') ? 'nc' : status(n); };
@@ -911,20 +955,20 @@ const feito = k => { const f = S.feito, t = f && f.k === k ? Date.now() - f.t : 
 function linha(l) {
   const s = stH(stLe(l.numero)), u = ultimaDoMes(l.numero), rl = relLe(l.numero), pt = relTro(l.numero);
   const pendFila = S.fila.some(f => (f.tipo === 'insp' || f.tipo === 'troca') && f.dados.le === l.numero);
-  const av = [];
+  const av = [], b = S.q ? buscaLe(S.q)(l) : 0, pCii = b === 2 || b === 3 ? `<b>CII ${esc(l.cii)}</b> · ` : '';
   if (S.st === 'rc') av.push(reincNc(l.numero).filter(([, v]) => v >= 2).map(([k, v]) => `${k} ${v}x`).join(' · '));
   if (S.st === 'venc' || (vencido(l) && S.st !== '')) av.push('Validade ' + fValidade(l.validade));
   if (S.st === 'nc' && u && u.status === 'nc' && u.tipos && u.tipos.length) av.push(u.tipos.join(', '));
   if (rl.length) av.push('Relato da área: ' + problemasDe(rl).join(', '));
-  return `<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${av.length ? `<span class="sub red">${esc(av.join(' · '))}</span>` : ''}</span><span class="r">${s}${pt.length ? '<span class="q">troca pedida</span>' : ''}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
+  return `<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${pCii}${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${av.length ? `<span class="sub red">${esc(av.join(' · '))}</span>` : ''}</span><span class="r">${s}${pt.length ? '<span class="q">troca pedida</span>' : ''}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
 }
 function vLes() {
-  const L = filtrar().sort(S.st === 'rc' ? (a, b) => somaReinc(b.numero) - somaReinc(a.numero) || a.numero - b.numero : (a, b) => a.numero - b.numero);
+  const como = buscaLe(S.q), L = filtrar().sort((a, b) => (S.q && como(a) - como(b)) || (S.st === 'rc' && somaReinc(b.numero) - somaReinc(a.numero)) || a.numero - b.numero);
   // contagens de cada situação respeitam busca, área e grupo; as de grupo respeitam busca, área e situação
   const sits = situacoes(), nSit = sits.map(([k]) => filtrar({st: k}).length);
   const gs = grupos(); if (lesAtivos().some(l => !l.grupo)) gs.push('Sem grupo');
   const nGr = gs.map(g => filtrar({grupo: g}).length);
-  let h = `<div class="bar"><input class="in" id="q" inputmode="numeric" pattern="[0-9]*" placeholder="Nº do LE" value="${esc(S.q)}" aria-label="Buscar pelo número do LE">` +
+  let h = `<div class="bar"><input class="in" id="q" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="60" placeholder="LE, CII, área ou local" value="${esc(S.q)}" aria-label="Buscar pelo número do LE, CII, área ou localização">` +
     `<select class="in" id="fGrupo" aria-label="Grupo"><option value="">Todos os grupos</option>${gs.map((g, i) => `<option value="${esc(g)}"${S.grupo === g ? ' selected' : ''}>${esc(g)} · ${nf(nGr[i])}</option>`).join('')}</select>` +
     `<select class="in" id="fArea" aria-label="Área"><option value="">Todas as áreas</option>${areas().map(a => `<option${S.area === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
   h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${sits.map(([k, t], i) => `<button type="button" data-st="${k}" class="${S.st === k ? 'on' : ''}"${S.st === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nf(nSit[i])}</span></button>`).join('')}</div></div>`;
@@ -2700,7 +2744,7 @@ function sortearPin() {
   return String(a[0] % n).padStart(PIN_TAM, '0');
 }
 function mostrarPin(u, pin, novo) {
-  const msg = `Fire Safety: seu acesso\n\n1. Abra ${new URL('./', location.href).href}\n2. E-mail: ${u.email}\n3. PIN provisório: ${pin}\n\nNa primeira entrada, crie o seu PIN de ${PIN_TAM} números e espere aparecer “PIN criado”.`;
+  const msg = `Fire Safety: seu acesso\n\n1. Abra ${new URL('./', location.href).href}\n2. E-mail: ${u.email}\n3. PIN provisório: ${pin}\n\nNa primeira entrada, crie o seu PIN de ${PIN_TAM} números (sem sequência, número repetido ou data de nascimento) e espere aparecer “PIN criado”.`;
   const d = sheet(cab(novo ? 'Usuário cadastrado' : 'PIN redefinido', u.nome) +
     `<div class="pinp"><small>PIN provisório</small><b>${pin.slice(0, 3)} ${pin.slice(3)}</b></div>` +
     `<label class="lb" for="pinMsg">Mensagem para enviar</label><textarea class="in" id="pinMsg" rows="9" readonly></textarea>` +
@@ -3240,7 +3284,7 @@ document.addEventListener('submit', async e => {
 });
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'q') { S.q = t.value; S.limite = PAGINA; const pos = t.selectionStart; render(); const n = $('q'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} }
+  if (t.id === 'q') { S.q = t.value; S.limite = PAGINA; renderBusca(t); return; }
   if (t.id === 'hq') { S.hq = t.value; S.limite = PAGINA; const pos = t.selectionStart; render(); const n = $('hq'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} return; }
   if (t.dataset && t.dataset.rq !== undefined) { const v = t.value.replace(/\D/g, ''); if (v !== t.value) t.value = v; return rcQtd(t.dataset.rq, v); }
   if (t.dataset && t.dataset.mq !== undefined) { const v = t.value.replace(/\D/g, ''); if (v !== t.value) t.value = v; return mtQtd(t.dataset.mq, v); }
