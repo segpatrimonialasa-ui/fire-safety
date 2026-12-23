@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.15.0';
+const VERSAO = '1.15.1';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -273,6 +273,7 @@ function pillSync() {
   el.classList.toggle('run', S.sincronizando);
   $('syncN').textContent = n || '';
   $('syncTx').textContent = (S.sincronizando ? 'Sincronizando' : S.online ? 'Online' : 'Sem sinal') + (n ? ' · ' + n + ' na fila' : '');
+  el.setAttribute('aria-label', $('syncTx').textContent);
 }
 
 /* ------------------------------------------------------------------ aparência (tema e modo de cada usuário) */
@@ -375,11 +376,25 @@ function abrirConta() {
 }
 
 /* ------------------------------------------------------------------ PIN local (login sem sinal) */
+// Fica no aparelho só um pedaço do resultado (8 de 256 bits): confere o PIN sem sinal, mas não serve para descobri-lo,
+// porque milhares de PINs dão o mesmo pedaço. Quem confere de verdade é o servidor. O Admin entra só com sinal: dele não fica nada.
 async function hashPin(email, pin) {
   const enc = new TextEncoder();
   const k = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({name: 'PBKDF2', salt: enc.encode('fs2:' + email), iterations: 120000, hash: 'SHA-256'}, k, 256);
-  return [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('');
+  return new Uint8Array(bits)[0].toString(16).padStart(2, '0');
+}
+async function guardarPin(u, pin) {
+  await kv.del('erroPin:' + u.email);
+  if (u.perfil === 'Admin') await kv.del('pin:' + u.email); else await kv.set('pin:' + u.email, await hashPin(u.email, pin));
+}
+// versões até a 1.15 guardavam o resultado inteiro: encurta o que já está no aparelho e apaga o dos Admins
+async function encurtarPins() {
+  const nomes = (await DB.tx('kv', 'readonly', s => s.getAllKeys(IDBKeyRange.bound('pin:', 'pin:\uffff')))) || [];
+  for (const k of nomes) {
+    const u = await kv.get('usr:' + k.slice(4)), h = await kv.get(k);
+    if (!u || u.perfil === 'Admin') await kv.del(k); else if (h.length > 2) await kv.set(k, h.slice(0, 2));
+  }
 }
 
 /* ------------------------------------------------------------------ login */
@@ -457,7 +472,7 @@ async function entrar(pin) {
     }
     await kv.set('tok:' + email, r.token);
     await kv.set('usr:' + email, r.usuario);
-    await kv.set('pin:' + email, await hashPin(email, pin));
+    await guardarPin(r.usuario, pin);
     await addRecente(r.usuario);
     S.user = r.usuario; S.token = r.token;
     await limparChaves().catch(() => {});
@@ -467,10 +482,15 @@ async function entrar(pin) {
   } catch (e) {
     if (!(e instanceof ErroRede)) { erroLogin(msgErro(e.message)); return; }
     S.online = false;
-    const h = await kv.get('pin:' + email);
-    if (!h) { erroLogin('Sem sinal. O primeiro acesso de cada usuário neste tablet precisa de internet.'); return; }
-    if (h !== await hashPin(email, pin)) { erroLogin('PIN incorreto.'); return; }
-    S.user = await kv.get('usr:' + email); S.token = (await kv.get('tok:' + email)) || ''; // sem chave guardada: os registros esperam na fila e o PIN é pedido quando o sinal voltar
+    const h = await kv.get('pin:' + email), u = await kv.get('usr:' + email), t = (await kv.get('erroPin:' + email)) || {n: 0, ate: 0};
+    if (!h) { erroLogin(u && u.perfil === 'Admin' ? 'Sem sinal. A conta de administrador entra só com internet.' : 'Sem sinal. O primeiro acesso de cada usuário neste tablet precisa de internet.'); return; }
+    if (t.ate > Date.now()) { erroLogin(`Muitas tentativas sem sinal. Tente depois de ${fHora(t.ate)} ou entre com internet.`); return; }
+    if (h !== await hashPin(email, pin)) { // mesma regra do servidor: 8 erros, 2 horas
+      await kv.set('erroPin:' + email, t.n >= 7 ? {n: 0, ate: Date.now() + 72e5} : {n: t.n + 1, ate: 0});
+      erroLogin('PIN incorreto.'); return;
+    }
+    await kv.del('erroPin:' + email);
+    S.user = u; S.token = (await kv.get('tok:' + email)) || ''; // sem chave guardada: os registros esperam na fila e o PIN é pedido quando o sinal voltar
     toast('Entrou sem sinal. Os registros serão enviados quando a conexão voltar.');
     iniciarSessao();
   }
@@ -490,7 +510,7 @@ async function confirmarNovoPin(pin) {
     // o servidor salvou e a resposta se perdeu (ou a troca foi feita em outro aparelho)
     if (r.erro === 'PIN_INCORRETO') { await sair(); avisoLogin('O PIN já foi trocado. Entre com o novo.'); return; }
     if (!r.ok) { reiniciarNovoPin(msgErro(r.erro)); return; }
-    await kv.set('pin:' + S.user.email, await hashPin(S.user.email, pin));
+    await guardarPin(S.user, pin);
     S.pinAtual = null;
     toast('PIN criado. Entre sempre com os 6 números.', 5000);
     iniciarSessao();
@@ -501,7 +521,8 @@ async function confirmarNovoPin(pin) {
 async function sair() {
   const fx = $('faixa'); if (fx) fx.remove();
   fecharSheet();
-  const email = S.user ? S.user.email : '';
+  const email = S.user ? S.user.email : '', tk = S.token;
+  if (tk && navigator.onLine && !S.sincronizando && !S.fila.some(i => i.email === email) && !LOC.cien[email] && !LOC.itens.some(i => i.e === email)) rpc('sair', {p_token: tk}).catch(() => {});
   fecharJanela(); esquecerSessao();
   S.user = null; S.token = null; S.rem = null; S.remEm = 0; S.relAdm = null; S.rsel = null; S.usuarios = null; S.destinatarios = null; S.aud = null;
   await limparChaves().catch(() => {}); await soltarChaves().catch(() => {}); enviarLocais().catch(() => {});
@@ -3219,7 +3240,7 @@ async function iniciar() {
   if (leUrl || location.hash === '#consulta') { location.replace('area/' + (leUrl ? '?le=' + leUrl : '')); return; } // endereço antigo da consulta
   if (!temConfig()) { await intro; pularSplash(); mostrar('setup'); return; }
   try {
-    await DB.abrir();
+    await DB.abrir(); await encurtarPins();
     const [les, insp, fila, listas, reinc, ultima, hid] = await Promise.all([DB.all('les'), DB.all('insp'), DB.all('fila'), kv.get('listas'), kv.get('reinc'), kv.get('ultimaSync'), kv.get('hid')]);
     les.forEach(l => S.les.set(l.numero, l));
     insp.forEach(i => S.insp.set(i.id, i));
