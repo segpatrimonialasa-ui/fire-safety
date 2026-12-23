@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.19.0';
+const VERSAO = '1.20.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -101,7 +101,7 @@ async function rpc(fn, args, tempo = 30000) {
   if (!r.ok) {
     let m = txt;
     try { m = JSON.parse(txt).message || txt; } catch (_) {}
-    if (r.status >= 500 || r.status === 0) throw new ErroRede(m);
+    if (r.status >= 500 || [0, 402, 429].includes(r.status)) throw new ErroRede(m); // 402 e 429: o Supabase cortou por limite de uso. Os registros esperam na fila
     throw new ErroServidor(m);
   }
   return txt ? JSON.parse(txt) : null;
@@ -109,7 +109,7 @@ async function rpc(fn, args, tempo = 30000) {
 
 /* ------------------------------------------------------------------ estado */
 const S = {
-  online: navigator.onLine, sincronizando: false, ultimoErro: null,
+  online: navigator.onLine, sincronizando: false, ultimoErro: null, manut: null, bManut: false, fora: 0,
   user: null, token: null,
   les: new Map(), insp: new Map(), fila: [],
   reinc: {}, ncTipos: [], motivos: [], usuarios: null, destinatarios: null,
@@ -120,7 +120,7 @@ const S = {
   idx: null,
   rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
   hid: new Map(), recolh: new Map(), irreg: new Map(), hidCiclo: null, hidTipos: [], hidLim: null, pview: 'ext', pgAb: new Set(), asec: '', bancoV: '', rview: 'ext', mfar: 'envio', msel: new Set(), hidOk: false, hidSemBanco: false, hidx: null,
-  hq: '', hst: 'pe', hgrupo: '', harea: '', hview: '', rc: null, hf: null,
+  hq: '', hst: '', hgrupo: '', harea: '', hview: '', rc: null, hf: null,
   relatos: new Map(), b112: false, b114: false, relx: null, rqf: '', rsel: null, fotos: new Map(), sujo: false, feito: null, relAdm: null, irrRel: null, tano: null,
   pano: {}, panoCarr: {}, panoErr: {}, panoSem: {}, pmes: null, thCiclos: null, hano: null, eano: null, mano: null, hcobTodas: false, lc: {}, lcOn: null, remTent: 0,
 };
@@ -268,12 +268,60 @@ function pillSync() {
   const el = $('sync'); if (!el) return;
   const n = S.fila.length;
   const comErro = S.fila.filter(f => f.erro).length;
-  el.classList.toggle('off', !S.online);
+  el.classList.toggle('off', !S.online && !foraDoAr());
+  el.classList.toggle('fora', foraDoAr()); // a faixa já explica: no celular fica só o ponto
   el.classList.toggle('bad', S.online && comErro > 0);
   el.classList.toggle('run', S.sincronizando);
   $('syncN').textContent = n || '';
-  $('syncTx').textContent = (S.sincronizando ? 'Sincronizando' : S.online ? 'Online' : 'Sem sinal') + (n ? ' · ' + n + ' na fila' : '');
+  $('syncTx').textContent = (S.sincronizando && !foraDoAr() ? 'Sincronizando' : S.online ? 'Online' : semTx()) + (n ? ' · ' + n + ' na fila' : '');
   el.setAttribute('aria-label', $('syncTx').textContent);
+  faixaManut();
+}
+
+/* ------------------------------------------------------------------ manutenção
+   Dois casos, com o mesmo cuidado de dizer que nada se perde:
+   1. o Admin ligou o aviso (vem do banco);
+   2. o banco não responde e o aparelho tem internet, porque o site abre. Aí o aviso do banco não chegaria: o app percebe sozinho. */
+async function siteNoAr() { // HEAD passa direto pela internet, sem a cópia guardada no aparelho
+  if (!navigator.onLine) return false;
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 8000);
+  try { return (await fetch('config.js?n=' + Date.now(), {method: 'HEAD', cache: 'no-store', signal: c.signal})).ok; } catch (_) { return false; } finally { clearTimeout(t); }
+}
+const foraDoAr = () => !S.online && S.fora >= 2; // duas tentativas seguidas: uma só pode ser sinal fraco
+const semTx = () => (foraDoAr() ? 'Sistema fora do ar' : 'Sem sinal');
+async function conferirFora() {
+  S.fora = await siteNoAr() ? S.fora + 1 : 0;
+  if (S.fora === 1) setTimeout(() => { if (S.user && S.fora === 1) sincronizar(); }, 12000);
+  pillSync(); avisarManut();
+}
+function receberManut(r) {
+  const antes = S.manut; S.bManut = !!r.aviso_manutencao; S.manut = r.manutencao || null;
+  if (antes && !S.manut) toast('Manutenção encerrada.');
+}
+function faixaManut() {
+  const e = $('manu'), fora = foraDoAr(), h = !S.user || !(S.manut || fora) ? ''
+    : S.manut ? `<span><b>Aplicativo em manutenção</b> desde ${fHora(S.manut)}. Pode continuar: os registros ficam salvos.</span>${isAdmin() && S.online ? '<button type="button" data-act="manutFim">Encerrar</button>' : ''}`
+      : '<span><b>Sistema fora do ar.</b> Pode continuar: os registros ficam salvos.</span>';
+  if (e.innerHTML !== h) e.innerHTML = h;
+  e.classList.toggle('hide', !h);
+}
+// a janela aparece uma vez por pessoa em cada manutenção; depois fica só a faixa
+function avisarManut() {
+  const fora = !S.manut && foraDoAr(); if (!S.user || !(S.manut || fora) || $('app').classList.contains('hide') || $('splash') || preenchendo() || janelaAberta()) return;
+  const k = (S.manut || 'fora ' + hojeIso()) + ' ' + S.user.email; let L = []; try { L = JSON.parse(localStorage.getItem('fs-manut')) || []; } catch (_) {}
+  if (L.includes(k)) return;
+  try { localStorage.setItem('fs-manut', JSON.stringify([...L, k].slice(-40))); } catch (_) {}
+  janela({titulo: fora ? 'Sistema fora do ar' : 'Aplicativo em manutenção', texto: (fora ? 'O aparelho tem internet, mas o servidor não responde. Pode ser uma manutenção. ' : 'O sistema está sendo atualizado e pode aparecer sem sinal por alguns minutos. ') +
+    'Continue as inspeções normalmente: tudo fica salvo neste aparelho e é enviado sozinho depois.', acoes: [['Entendi', null, 'pri']], tipo: 'manut'});
+}
+async function ligarManut(ligar, btn) {
+  ocupado(btn, true);
+  try {
+    const r = await rpc('avisar_manutencao', {p_token: S.token, p_ligar: ligar}); if (!r.ok) { ocupado(btn, false); return toast(r.erro); }
+    S.manut = r.manutencao || null;
+    if (S.manut) try { localStorage.setItem('fs-manut', JSON.stringify([...(JSON.parse(localStorage.getItem('fs-manut')) || []), S.manut + ' ' + S.user.email].slice(-40))); } catch (_) {} // quem ligou já sabe
+    pillSync(); render(); toast(S.manut ? 'Aviso ligado. A equipe vê em até 1 minuto.' : 'Manutenção encerrada.');
+  } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal. Tente de novo.' : msgErro(e.message)); }
 }
 
 /* ------------------------------------------------------------------ aparência (tema e modo de cada usuário) */
@@ -399,36 +447,68 @@ async function encurtarPins() {
 
 /* ------------------------------------------------------------------ login */
 async function recentes() { return (await kv.get('recentes')) || []; }
+/* Tablet compartilhado: as contas que já entraram aqui, em ordem alfabética, sempre no mesmo lugar.
+   Com a lista cheia, a conta nova entra no lugar de outra. Quem sai continua no sistema: só o nome e o PIN sem sinal saem deste aparelho. */
+const MAX_CONTAS = 16;
 async function addRecente(u) {
-  const r = (await recentes()).filter(x => x.email !== u.email);
-  r.unshift({email: u.email, nome: u.nome});
-  await kv.set('recentes', r.slice(0, 12)); // tablet compartilhado: as contas que já entraram aqui
+  const r = await recentes(), c = {email: u.email, nome: u.nome, em: Date.now()};
+  let i = r.findIndex(x => x.email === u.email);
+  if (i < 0 && r.length < MAX_CONTAS) i = r.length;
+  if (i < 0) {
+    const sai = await pedirTroca(u, r);
+    if (!sai) return kv.del('pin:' + u.email); // sem nome na lista, não fica nada para entrar sem sinal
+    i = r.findIndex(x => x.email === sai);
+    await DB.tx('kv', 'readwrite', s => { for (const k of ['pin:', 'erroPin:', 'usr:', 'tok:', 'foto:']) s.delete(k + sai); }); S.fotos.delete(sai);
+  }
+  r[i] = c;
+  await kv.set('recentes', r);
 }
-async function telaLogin(email) {
+const porNome = r => [...r].sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+// nome curto repetido na lista aparece inteiro
+const nomesDe = r => { const n = {}; r.forEach(u => { const c = nomeCurto(u.nome); n[c] = (n[c] || 0) + 1; }); return u => (n[nomeCurto(u.nome)] > 1 ? u.nome : nomeCurto(u.nome)); };
+function pedirTroca(u, r) {
+  return new Promise(res => {
+    const L = porNome(r), nome = nomesDe(L), fila = e => S.fila.filter(f => f.email === e).length; let sai = '';
+    const d = janela({titulo: 'Lista cheia neste aparelho', texto: `São ${MAX_CONTAS} nomes no máximo. Escolha quem sai para ${nomeCurto(u.nome)} entrar. A conta e o histórico de quem sai continuam no sistema.`,
+      corpo: `<div class="trq" role="radiogroup" aria-label="Quem sai da lista">${L.map(x => { const f = fila(x.email); return `<button type="button" role="radio" aria-checked="false" data-sai="${esc(x.email)}">${avatar(x.email)}<span>${esc(nome(x))}<small>${f ? `${f} por enviar` : x.em ? 'Entrou em ' + fDia(new Date(x.em).toLocaleDateString('sv')) : '&nbsp;'}</small></span></button>`; }).join('')}</div>`,
+      acoes: [['Substituir', () => res(sai), 'pri'], ['Entrar sem guardar o nome', () => res(''), 'sec']], fixa: true, tipo: 'troca'});
+    const b = d.querySelector('.pri'); b.disabled = true;
+    d.querySelector('.trq').addEventListener('click', e => {
+      const t = e.target.closest('[data-sai]'); if (!t) return;
+      sai = t.dataset.sai; b.disabled = false; b.textContent = 'Substituir ' + nomeCurto(L.find(x => x.email === sai).nome);
+      d.querySelectorAll('[data-sai]').forEach(x => x.setAttribute('aria-checked', x === t));
+    });
+  });
+}
+async function telaLogin(email, volta) {
   S.pin = ''; S.modoPin = 'entrar'; S.novoPin = null; S.pinAtual = null;
-  const r = await recentes(); await carregarFotos(r.map(u => u.email));
+  const r = porNome(await recentes()), nome = nomesDe(r), muitos = r.length > 4; await carregarFotos(r.map(u => u.email));
   S.recentes = r;
   $('lgTitle').textContent = 'Entrar';
   $('lgConsulta').classList.remove('hide');
   avisoLogin('');
   $('recentBox').classList.toggle('hide', !r.length);
-  $('recent').innerHTML = r.map(u => `<button type="button" class="quem" data-recent="${esc(u.email)}">${avatar(u.email)}<span>${esc(nomeCurto(u.nome))}</span></button>`).join('') +
-    '<button type="button" class="quem" data-recent=""><span class="foto outra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span>Outra conta</span></button>';
-  escolherConta(r.some(u => u.email === email) || !r.length ? email || '' : r[0].email);
+  $('recent').innerHTML = r.map(u => `<button type="button" class="quem" data-recent="${esc(u.email)}">${avatar(u.email)}<span>${esc(nome(u))}</span></button>`).join('');
+  $('recent').style.cssText = `--c4:${Math.min(r.length, 4)};--c8:${Math.min(r.length, 8)}`;
+  // muitas contas: os nomes ocupam o painel ao lado e o teclado fica sozinho
+  $('login').classList.toggle('muitos', muitos);
+  if (muitos) document.querySelector('.lg-art').append($('recentBox')); else $('lgTitle').after($('recentBox'));
+  escolherConta(!r.length || (volta && r.some(u => u.email === email)) ? email || '' : r.length === 1 ? r[0].email : null); // com mais de uma conta, ninguém fica escolhido: evita PIN no nome errado
   pontos();
   mostrar('login'); agendarHist();
-  const on = $('recent').querySelector('.on'); if (on) $('recent').scrollLeft = on.offsetLeft - $('recent').clientWidth / 2 + on.offsetWidth / 2;
 }
 const nomeCurto = n => { const p = String(n || '').trim().split(/\s+/), u = p[p.length - 1]; return p.length > 1 ? p[0] + ' ' + u : p[0]; };
-// conta escolhida na lista: só falta o PIN. "Outra conta" abre o campo de e-mail
+// conta escolhida na lista: só falta o PIN. "Outra conta" ('') abre o campo de e-mail; null = ninguém escolhido ainda
 function escolherConta(email, tocou) {
   const u = (S.recentes || []).find(x => x.email === email);
-  S.loginEmail = email; S.pin = ''; $('loginEmail').value = email;
-  $('lgEmailBox').classList.toggle('hide', !!u);
-  $('pinLabel').textContent = u ? 'PIN de ' + nomeCurto(u.nome) : 'PIN';
-  document.querySelectorAll('[data-recent]').forEach(b => { const on = b.dataset.recent === (u ? email : ''); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  S.loginEmail = email || ''; S.pin = ''; $('loginEmail').value = email || '';
+  S.semConta = email === null; $('lgForm').classList.toggle('espera', S.semConta);
+  $('lgEmailBox').classList.toggle('hide', !!u || S.semConta);
+  $('pinLabel').textContent = u ? 'PIN de ' + nomeCurto(u.nome) : S.semConta ? 'Toque no seu nome' : 'PIN';
+  document.querySelectorAll('[data-recent]').forEach(b => { const on = b.dataset.recent === (u ? email : S.semConta ? null : ''); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   avisoLogin(''); pontos();
   if (tocou && !u) $('loginEmail').focus();
+  else if (tocou && innerHeight < $('login').scrollHeight) $('pad').scrollIntoView({block: 'end', behavior: 'smooth'});
 }
 function pontos() { [...$('dots').children].forEach((x, i) => x.classList.toggle('on', i < S.pin.length)); if (S.modoPin === 'entrar' && S.pin) avisoLogin(''); }
 function montarTeclado() {
@@ -441,6 +521,7 @@ function reiniciarNovoPin(m) { S.modoPin = 'novo1'; S.novoPin = null; $('pinLabe
 function erroLogin(m) { avisoLogin(m); $('dots').classList.remove('shake'); void $('dots').offsetWidth; $('dots').classList.add('shake'); S.pin = ''; pontos(); }
 async function tecla(k) {
   if (S.pinOcupado) return;
+  if (S.semConta) return avisoLogin('Toque no seu nome antes de digitar o PIN.');
   if (k === '⌫') { S.pin = S.pin.slice(0, -1); pontos(); return; }
   if (S.pin.length >= PIN_TAM) return;
   S.pin += k; pontos();
@@ -482,8 +563,9 @@ async function entrar(pin) {
   } catch (e) {
     if (!(e instanceof ErroRede)) { erroLogin(msgErro(e.message)); return; }
     S.online = false;
+    const fora = await siteNoAr(), sem = fora ? 'Sistema fora do ar ou em manutenção.' : 'Sem sinal.';
     const h = await kv.get('pin:' + email), u = await kv.get('usr:' + email), t = (await kv.get('erroPin:' + email)) || {n: 0, ate: 0};
-    if (!h) { erroLogin(u && u.perfil === 'Admin' ? 'Sem sinal. A conta de administrador entra só com internet.' : 'Sem sinal. O primeiro acesso de cada usuário neste tablet precisa de internet.'); return; }
+    if (!h) { erroLogin(u && u.perfil === 'Admin' ? sem + (fora ? ' A conta de administrador só entra quando ele voltar.' : ' A conta de administrador entra só com internet.') : sem + (fora ? ' O primeiro acesso neste aparelho precisa dele. Tente mais tarde.' : ' O primeiro acesso de cada usuário neste tablet precisa de internet.')); return; }
     if (t.ate > Date.now()) { erroLogin(`Muitas tentativas sem sinal. Tente depois de ${fHora(t.ate)} ou entre com internet.`); return; }
     if (h !== await hashPin(email, pin)) { // mesma regra do servidor: 8 erros, 2 horas
       await kv.set('erroPin:' + email, t.n >= 7 ? {n: 0, ate: Date.now() + 72e5} : {n: t.n + 1, ate: 0});
@@ -491,14 +573,15 @@ async function entrar(pin) {
     }
     await kv.del('erroPin:' + email);
     S.user = u; S.token = (await kv.get('tok:' + email)) || ''; // sem chave guardada: os registros esperam na fila e o PIN é pedido quando o sinal voltar
-    toast('Entrou sem sinal. Os registros serão enviados quando a conexão voltar.');
+    if (fora) S.fora = 1;
+    toast(fora ? 'O sistema está fora do ar. Os registros ficam salvos e são enviados quando ele voltar.' : 'Entrou sem sinal. Os registros serão enviados quando a conexão voltar.', 4000);
     iniciarSessao();
   }
 }
 function pedirNovoPin() {
   S.modoPin = 'novo1'; S.pin = ''; pontos();
   $('lgTitle').textContent = `Crie seu PIN de ${PIN_TAM} números`;
-  $('lgEmailBox').classList.add('hide'); $('recentBox').classList.add('hide'); $('lgConsulta').classList.add('hide');
+  $('login').classList.remove('muitos'); $('lgEmailBox').classList.add('hide'); $('recentBox').classList.add('hide'); $('lgConsulta').classList.add('hide');
   $('pinLabel').textContent = 'Digite o PIN novo';
   avisoLogin(PIN_VALE, true);
 }
@@ -508,7 +591,7 @@ async function confirmarNovoPin(pin) {
   try {
     const r = await rpc('alterar_pin', {p_token: S.token, p_atual: S.pinAtual, p_novo: pin});
     // o servidor salvou e a resposta se perdeu (ou a troca foi feita em outro aparelho)
-    if (r.erro === 'PIN_INCORRETO') { await sair(); avisoLogin('O PIN já foi trocado. Entre com o novo.'); return; }
+    if (r.erro === 'PIN_INCORRETO') { await sair(true); avisoLogin('O PIN já foi trocado. Entre com o novo.'); return; }
     if (!r.ok) { reiniciarNovoPin(msgErro(r.erro)); return; }
     await guardarPin(S.user, pin);
     S.pinAtual = null;
@@ -518,7 +601,7 @@ async function confirmarNovoPin(pin) {
     reiniciarNovoPin(e instanceof ErroRede ? 'Sem sinal. Digite o PIN novo outra vez quando a internet voltar.' : msgErro(e.message));
   }
 }
-async function sair() {
+async function sair(volta) { // volta = a sessão caiu com a pessoa usando: o nome dela já vem escolhido
   const fx = $('faixa'); if (fx) fx.remove();
   fecharSheet();
   const email = S.user ? S.user.email : '', tk = S.token;
@@ -527,7 +610,7 @@ async function sair() {
   S.user = null; S.token = null; S.rem = null; S.remEm = 0; S.relAdm = null; S.rsel = null; S.usuarios = null; S.destinatarios = null; S.aud = null;
   await limparChaves().catch(() => {}); await soltarChaves().catch(() => {}); enviarLocais().catch(() => {});
   $('view').textContent = ''; $('eu').textContent = ''; // a tela anterior (contatos, usuários) não fica escondida atrás do PIN
-  await telaLogin(email);
+  await telaLogin(email, volta);
 }
 
 /* ------------------------------------------------------------------ sessão
@@ -571,7 +654,7 @@ function iniciarSessao() {
   carregarFotos([S.user.email]).then(desenharEu); desenharEu();
   aparenciaDaConta().catch(() => {});
   S.view = 'les'; S.q = ''; S.area = ''; S.grupo = ''; S.st = ''; S.limite = PAGINA; S.pview = 'ext';
-  S.hq = ''; S.harea = ''; S.hgrupo = ''; S.hst = 'pe';
+  S.hq = ''; S.harea = ''; S.hgrupo = ''; S.hst = '';
   mostrar('app'); marcarUso(true);
   render();
   sincronizar().then(abrirLink);
@@ -685,7 +768,7 @@ async function baixar() {
     await DB.putMany('insp', novos);
   }
   receberHid(r, completoHid);
-  receberRelatos(r, completoHid);
+  receberRelatos(r, completoHid); receberManut(r);
   S.ncTipos = r.nc_tipos || S.ncTipos; S.motivos = r.motivos || S.motivos;
   if (r.usuarios) S.usuarios = r.usuarios;
   S.aud = r.auditoria === true ? S.aud || {} : null;
@@ -715,21 +798,21 @@ async function sincronizar() {
     await enviarLocais();
     await enviarAparencia();
     await baixar();
-    S.online = true; S.ultimoErro = null;
+    S.online = true; S.ultimoErro = null; S.fora = 0;
   } catch (e) {
-    if (e instanceof ErroRede) S.online = false;
+    if (e instanceof ErroRede) { S.online = false; conferirFora(); }
     else {
       S.ultimoErro = e.message;
       if (/SESSAO_INVALIDA/.test(e.message) && S.user) {
         if (preenchendo()) return; // com ficha aberta, espera: nada em preenchimento se perde
-        toast(ERROS.SESSAO_INVALIDA); S.sincronizando = false; pillSync(); sair(); return;
+        toast(ERROS.SESSAO_INVALIDA); S.sincronizando = false; pillSync(); sair(true); return;
       }
     }
   } finally {
     S.sincronizando = false; pillSync();
   }
   if (S.user && !sheetAberto() && !janelaAberta()) render(); else S.atrasada = true;
-  pedirCiencia();
+  pedirCiencia(); avisarManut();
 }
 
 /* ------------------------------------------------------------------ navegação */
@@ -1145,7 +1228,7 @@ async function descartarDaFila(k) {
 function abrirFila() {
   const nomes = {insp: 'Inspeção', foto: 'Foto', le: 'Edição de LE', recolh: 'Recolhimento de mangueiras', irreg: 'Irregularidade', irreg_ok: 'Irregularidade resolvida', hid: 'Edição de hidrante', troca: 'Troca de extintor', relato_ok: 'Relato da área'};
   const L = S.fila;
-  sheet(cab('Sincronização', S.online ? 'Online' : 'Sem sinal') +
+  sheet(cab('Sincronização', S.online ? 'Online' : semTx()) +
     `<p>${L.length ? `${L.length} registro${L.length > 1 ? 's' : ''} aguardando envio.` : 'Tudo enviado ao banco.'}</p>` +
     `<p class="note">Última atualização da base: ${S.ultimaSync ? fDataHora(S.ultimaSync) : 'ainda não'} · versão ${VERSAO}</p>` +
     (S.ultimoErro ? `<div class="warnbox">Último erro do servidor: ${esc(S.ultimoErro)}</div>` : '') +
@@ -1617,11 +1700,14 @@ const hidStatus = h => (hidE(h.codigo).visitas.length ? 'ok' : h.mangueiras > 0 
 const faltaHid = h => { const e = hidE(h.codigo); return e.visitas.length ? Math.max(h.mangueiras - e.rec - e.rep, 0) : 0; };
 const HST = {ok: 'Recolhido', pe: 'Pendente', na: 'Sem mangueiras'};
 const hStH = s => `<span class="st ${s === 'ok' ? 'ok' : 'pe'}" title="${HST[s]}"><i>${s === 'ok' ? CK : ''}</i><span class="tx">${HST[s]}</span></span>`;
+// condição = irregularidade aberta ou relato da área. O teste hidrostático é outra coisa e aparece por escrito
+const hidNc = h => hidE(h.codigo).irreg.length > 0 || relHid(h.codigo).length > 0;
+const hStC = nc => `<span class="st ${nc ? 'nc' : 'ok'}" title="${nc ? 'Não conforme' : 'Sem irregularidade aberta'}"><i>${nc ? '!' : CK}</i><span class="tx">${nc ? 'Não conforme' : 'Conforme'}</span></span>`;
 const HID_SIT = [
   ['', 'Todos', () => true],
-  ['pe', 'Pendentes', h => hidStatus(h) === 'pe'],
-  ['ok', 'Recolhidos', h => hidStatus(h) === 'ok'],
-  ['irr', 'Não conformes', h => hidE(h.codigo).irreg.length > 0 || relHid(h.codigo).length > 0],
+  ['irr', 'Não conformes', hidNc],
+  ['pe', 'Teste: pendentes', h => hidStatus(h) === 'pe'],
+  ['ok', 'Teste: recolhidos', h => hidStatus(h) === 'ok'],
   ['cad', 'Sem GPS ou foto', h => h.lat == null || !h.tem_foto],
 ];
 const areasHid = () => [...new Set(hidsAtivos().map(h => h.area).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
@@ -1636,13 +1722,13 @@ function filtrarHid(opts) {
 const naFilaHid = c => S.fila.some(f => TIPOS_FILA_HID.includes(f.tipo) && (f.dados.hidrante || f.dados.codigo) === c);
 function linhaHid(h) {
   const e = hidE(h.codigo), s = hidStatus(h), falta = faltaHid(h);
-  const rl = relHid(h.codigo), av = [];
-  if (S.hst === 'cad') av.push([h.lat == null ? 'Sem GPS' : '', !h.tem_foto ? (h.lat == null ? 'sem foto' : 'Sem foto') : ''].filter(Boolean).join(' e '));
+  const rl = relHid(h.codigo), av = [], at = []; // av = não conforme (vermelho); at = o que falta no teste ou no cadastro
+  if (S.hst === 'cad') at.push([h.lat == null ? 'Sem GPS' : '', !h.tem_foto ? (h.lat == null ? 'sem foto' : 'Sem foto') : ''].filter(Boolean).join(' e '));
   if (e.irreg.length) av.push('Não conforme: ' + e.irreg[0].tipos.join(', '));
   if (rl.length) av.push('Relato da área: ' + problemasDe(rl).join(', '));
-  if (falta) av.push(falta === 1 ? 'Falta 1 mangueira' : `Faltam ${falta} mangueiras`);
-  return `<button type="button" class="row hrow" data-hid="${esc(h.codigo)}"><span class="le">${esc(h.codigo)}</span><span><span class="t1">${esc(h.localizacao || 'Localização não informada')}</span><span class="sub">${[h.area || 'Área não informada', h.grupo, qtdM(h.mangueiras).replace(' ', '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${av.length ? `<span class="sub red">${esc(av.join(' · '))}</span>` : ''}</span>` +
-    `<span class="r">${hStH(s)}${naFilaHid(h.codigo) ? '<span class="q">na fila</span>' : ''}</span></button>`;
+  if (falta) at.push(falta === 1 ? 'Falta 1 mangueira no teste' : `Faltam ${falta} mangueiras no teste`);
+  return `<button type="button" class="row hrow" data-hid="${esc(h.codigo)}"><span class="le">${esc(h.codigo)}</span><span><span class="t1">${esc(h.localizacao || 'Localização não informada')}</span><span class="sub">${[h.area || 'Área não informada', h.grupo, s === 'na' ? 'sem mangueiras' : 'teste\u00a0' + HST[s].toLowerCase()].filter(Boolean).map(esc).join(' · ')}</span>${av.length ? `<span class="sub red">${esc(av.join(' · '))}</span>` : ''}${at.length ? `<span class="sub warn">${esc(at.join(' · '))}</span>` : ''}</span>` +
+    `<span class="r">${hStC(hidNc(h))}${naFilaHid(h.codigo) ? '<span class="q">na fila</span>' : ''}</span></button>`;
 }
 function vHid() {
   if (!S.hid.size) {
@@ -1663,7 +1749,7 @@ function vHid() {
   }
   let h = segV + `<div class="bar"><input class="in" id="hq" autocapitalize="characters" autocomplete="off" placeholder="Código ou local" value="${esc(S.hq)}" aria-label="Buscar hidrante pelo código ou local">` +
     selGr + selArea + `</div>`;
-  h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${HID_SIT.map(([k, t], i) => `<button type="button" data-hst="${k}" class="${S.hst === k ? 'on' : ''}"${S.hst === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nf(nSit[i])}</span></button>`).join('')}</div></div>`;
+  h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${HID_SIT.map(([k, t], i) => `<button type="button" data-hst="${k}" class="${S.hst === k ? 'on' : ''}"${S.hst === k ? ' aria-pressed="true"' : ''}>${t}<span class="n${k === 'irr' && nSit[i] ? ' nc' : ''}">${nf(nSit[i])}</span></button>`).join('')}</div></div>`;
   if (!S.thCiclos) carregarPainelAno('hid', null);
   const th = thVenc();
   h += `<p class="count">${L.length} hidrante${L.length === 1 ? '' : 's'} · teste hidrostático ${cicloHid().slice(0, 4)} · ${feitos} de ${comM.length} recolhidos${th ? ` · <span class="${th.dias < 60 ? 'red' : ''}" title="1º teste em ${fDia(th.inicio)} (TH ${th.ano})">TH vence em ${fDia(th.venc)}, ${txtDias(th.dias)}</span>` : ''}</p>`;
@@ -1691,7 +1777,7 @@ function textoVisita(x) {
 function abrirHid(c) {
   const h = S.hid.get(c); if (!h) return;
   const e = hidE(c), s = hidStatus(h), falta = faltaHid(h), rl = relHid(c);
-  const ncH = e.irreg.length || rl.length, sit = s === 'ok' ? `${e.rec} recolhida${e.rec === 1 ? '' : 's'}${e.rep ? ` e ${e.rep} reposta${e.rep === 1 ? '' : 's'}` : ''} · ${e.rec + e.rep} de ${h.mangueiras} neste ciclo${falta ? ` · <span class="red">faltam ${falta}</span>` : ''}`
+  const ncH = hidNc(h), sit = s === 'ok' ? `${e.rec} recolhida${e.rec === 1 ? '' : 's'}${e.rep ? ` e ${e.rep} reposta${e.rep === 1 ? '' : 's'}` : ''} · ${e.rec + e.rep} de ${h.mangueiras} neste ciclo${falta ? ` · <span class="red">faltam ${falta}</span>` : ''}`
     : s === 'pe' ? 'Ainda sem recolhimento neste ciclo' : 'Sem mangueiras previstas no cadastro';
   const gps = h.lat != null ? `${fCoord(h.lat)}, ${fCoord(h.lng)}${h.precisao_m ? ' · ±' + h.precisao_m + ' m' : ''}<br><a class="link" href="https://www.google.com/maps?q=${encodeURIComponent(h.lat + ',' + h.lng)}" target="_blank" rel="noopener">Abrir no mapa</a>`
     : '<span class="red">Não registrado</span>';
@@ -2147,7 +2233,7 @@ async function carregarRemessas(forcar) {
     kv.set('remessas', d).catch(() => {});
   } catch (e) {
     S.remErro = e instanceof ErroRede ? 'Sem sinal.' : /Could not find the function|schema cache/i.test(e.message) ? 'O banco ainda não tem a atualização das remessas (rodar o schema.sql no Supabase).' : msgErro(e.message);
-    if (/SESSAO_INVALIDA/.test(e.message) && S.user) { S.remCarregando = false; toast(ERROS.SESSAO_INVALIDA); sair(); return; }
+    if (/SESSAO_INVALIDA/.test(e.message) && S.user) { S.remCarregando = false; toast(ERROS.SESSAO_INVALIDA); sair(true); return; }
   } finally { S.remCarregando = false; }
   if (S.user && (S.view === 'remessas' || S.view === 'admin' || S.view === 'painel')) render();
 }
@@ -2556,6 +2642,9 @@ function vAdmin() {
   const inativos = [...S.les.values()].filter(l => l.ativo === false).sort((a, b) => a.numero - b.numero);
   if (inativos.length) h = `<section><h3>LEs desativados</h3><p>Fora das listas e do painel.</p>` +
     inativos.map(l => `<div class="it"><div>LE ${l.numero}<small>${esc(l.area || '')} · ${esc(l.localizacao || '')}</small></div><div class="r"><button class="tog" type="button" data-act="reativar" data-n="${l.numero}">Reativar</button></div></div>`).join('') + '</section>', P.push(['des', 'LEs desativados', inativos.length, h]);
+  const hInat = [...S.hid.values()].filter(x => x.ativo === false).sort(ordCod);
+  if (hInat.length) P.push(['hdes', 'Hidrantes desativados', hInat.length, `<section><h3>Hidrantes desativados</h3><p>Fora das listas e do painel. O histórico continua guardado.</p>` +
+    hInat.map(x => `<div class="it"><div>${esc(x.codigo)}<small>${esc(x.area || '')} · ${esc(x.localizacao || '')}</small></div><div class="r"><button class="tog" type="button" data-act="reativarHid" data-cod="${esc(x.codigo)}">Reativar</button></div></div>`).join('') + '</section>']);
   if (S.b112) P.push(['qr', 'QR code das áreas', '', secaoQr()]);
   for (const [k, t, L] of [['nc_tipos', 'Tipos de não conformidade', S.ncTipos], ['motivos', 'Motivos de aguardando inspeção', S.motivos], ['hid_tipos', 'Tipos de irregularidade de hidrante', S.hidTipos]]) P.push([k, t, L.length, listaEditavel(k, t, '', L)]);
   const ds = S.destinatarios || [];
@@ -2563,8 +2652,10 @@ function vAdmin() {
     ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Semanal'], ['mensal', 'Mensal'], ['remessa', 'Remessa'], ['hidrante', 'Hidrante'], ['teste', 'TH']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}</div><button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover ${esc(d.email)}">×</button></div>`).join('') +
     `<form class="add" data-form="dest"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
   P.push(['dest', 'Destinatários de e-mail', ds.length, h], ['prec', 'Tabela da remessa', S.rem ? S.rem.precos.length : '', secaoPrecos()]);
+  if (S.bManut) P.push(['manut', 'Aviso de manutenção', S.manut ? 'Ligado' : '', `<section><h3>Aviso de manutenção</h3><p>Ligue antes de mexer no sistema. A equipe vê o aviso em até 1 minuto e continua inspecionando.</p>` +
+    `<div class="it"><div>Aplicativo em manutenção<small>${S.manut ? 'Ligado às ' + fHora(S.manut) + '. ' : ''}Desliga sozinho depois de 12 horas</small></div><button class="tog${S.manut ? ' on' : ''}" type="button" data-act="manut" aria-pressed="${!!S.manut}">${S.manut ? 'Ligado' : 'Desligado'}</button></div></section>`]);
   const at = P.find(x => x[0] === S.asec) || (estreito() ? null : P[0]);
-  return `<div class="adm${at && S.asec ? ' dentro' : ''}"><nav class="aidx" aria-label="Seções">${P.map(([k, t, n]) => `<button type="button" data-asec="${k}"${at && at[0] === k ? ' class="on" aria-current="true"' : ''}><span>${t}</span>${n !== '' ? `<b>${nf(n)}</b>` : ''}</button>`).join('')}</nav>` +
+  return `<div class="adm${at && S.asec ? ' dentro' : ''}"><nav class="aidx" aria-label="Seções">${P.map(([k, t, n]) => `<button type="button" data-asec="${k}"${at && at[0] === k ? ' class="on" aria-current="true"' : ''}><span>${t}</span>${n !== '' ? `<b>${typeof n === 'number' ? nf(n) : n}</b>` : ''}</button>`).join('')}</nav>` +
     (at ? `<div class="acon"><button class="link volta" type="button" data-asec="">Voltar</button>${at[3]}</div>` : '') + '</div>';
 }
 // "×" das listas do Admin: o primeiro toque pergunta, o segundo apaga; sem resposta em 4 s, volta ao normal
@@ -3120,6 +3211,9 @@ document.addEventListener('click', async e => {
     case 'confRel': return confirmarRel(d.cod, t);
     case 'qrLigar': return configurarQr({ligado: !(S.relAdm && S.relAdm.ligado)}, t);
     case 'qrTrocar': return mudarCodigoQr({novo_codigo: true}, t);
+    case 'manut': return ligarManut(!S.manut, t);
+    case 'manutFim': return ligarManut(false, t);
+    case 'reativarHid': { const c = d.cod, h = Object.assign({}, S.hid.get(c), {ativo: true}); S.hid.set(c, h); salvarHid(); await enfileirar('hid', {codigo: c, ativo: true}); invalidarHid(); render(); toast(c + ' reativado.'); return sincronizar(); }
     case 'qrAnterior': return mudarCodigoQr({desativar_anterior: true}, t);
     case 'qrImprimir': return imprimirCartaz();
     case 'qrBaixar': return baixarQr();
@@ -3195,7 +3289,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('pointerdown', () => marcarUso(), {passive: true});
 window.addEventListener('popstate', aoVoltar);
 window.addEventListener('online', () => { S.online = true; pillSync(); sincronizar(); procurarVersao(); });
-window.addEventListener('offline', () => { S.online = false; pillSync(); });
+window.addEventListener('offline', () => { S.online = false; S.fora = 0; pillSync(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { verificarInatividade(); if (S.user) sincronizar(); procurarVersao(); } });
 
 /* ------------------------------------------------------------------ aviso de registro e local da inspeção (banco 1.15)
@@ -3289,6 +3383,7 @@ function depoisDaFicha() {
   if (S.atrasada && S.user && !sheetAberto() && !janelaAberta()) { S.atrasada = false; render(); } // chegou dado novo com a ficha aberta
   if (SW.recarregar) { if (SW.indo || !S.user || !preenchendo()) { SW.recarregar = false; location.reload(); } return; }
   if (!$('splash')) pedirCiencia();
+  avisarManut();
   if (!SW.espera || SW.indo || Date.now() < SW.adiada || $('splash') || janelaAberta() || preenchendo()) return;
   if (!S.user) { if (S.modoPin === 'entrar' && !S.pin && document.activeElement !== $('loginEmail') && !$('login').classList.contains('hide')) atualizar(); return; }
   janela({titulo: 'Atualização disponível', texto: 'Há uma versão nova do aplicativo. Leva poucos segundos e os registros feitos continuam salvos.', acoes: [['Atualizar agora', b => { atualizar(b); return false; }, 'pri']], fixa: true, tipo: 'versao'});
@@ -3344,7 +3439,7 @@ async function iniciar() {
   pularSplash();
   const segue = await continuarSessao().catch(() => false); await limparChaves().catch(() => {});
   if (segue) faixaConta();
-  else { const r = await recentes().catch(() => []); await telaLogin(r[0] ? r[0].email : ''); }
+  else { await telaLogin(''); }
   if (S.atualizou) toast('Aplicativo atualizado para a versão ' + VERSAO + '.', 4000);
   depoisDaFicha();
   setInterval(() => {
