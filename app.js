@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.14.0';
+const VERSAO = '1.15.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -173,6 +173,7 @@ function avisarRelogio(desvio) {
   setTimeout(() => toast(`Relógio do aparelho ${q} ${desvio > 0 ? 'atrasado' : 'adiantado'}. Ative data e hora automáticas.`, 6000), 1200);
 }
 /* registro que chegou ao servidor bem depois de feito (sem internet ou relógio mexido) */
+const localInsp = g => !g ? '' : `<small>${g.falha ? (g.falha === 'negada' ? 'Local: sem permissão no aparelho' : 'Local: sem leitura') : (g.dist == null ? (g.prec > 1000 ? 'Local impreciso' : 'Local registrado') : g.longe ? `<b class="red">A ${fDist(g.dist)} do ponto habitual</b>` : `A ${fDist(g.dist)} do ponto habitual`) + `, margem ${fDist(g.prec)}`}</small>${g.falha ? '' : `<a class="ib" href="${mapa(g.lat, g.lng)}" target="_blank" rel="noopener" aria-label="Ver no mapa" title="Ver no mapa">${PINO}</a>`}`;
 const atraso = x => x && x.recebido_em && x.inspetor !== 'planilha' && Date.parse(x.recebido_em) - Date.parse(x.feito_em) > 3600e3 ? ' · enviado em ' + fDataHora(x.recebido_em) : '';
 function toast(t, ms = 2800) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
 function mostrar(id) { ['setup', 'login', 'app'].forEach(s => $(s).classList.toggle('hide', s !== id)); }
@@ -245,7 +246,7 @@ function aoVoltar(e) {
   const n = e.state.n || 0, subiu = n > H.n; H.n = n; H.toque = false;
   if (subiu) { if (janelaAberta() && janelaAberta().dataset.tipo === 'saida') fecharJanela(); return agendarHist(); }
   const j = janelaAberta();
-  if (j) { if (j.dataset.tipo !== 'versao') j.fechar(); return mover(1); }
+  if (j) { if (!['versao', 'ciencia'].includes(j.dataset.tipo)) j.fechar(); return mover(1); }
   if (sheetAberto() && nivel() > n) { if (S.sujo) { mover(1); return pedirFechar(); } fecharSheet(); }
   if (S.view === 'admin' && S.asec && estreito() && nivel() > n) { S.asec = ''; render(); }
   if (S.view !== 'les' && nivel() > n) { S.view = 'les'; S.asec = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); }
@@ -502,8 +503,8 @@ async function sair() {
   fecharSheet();
   const email = S.user ? S.user.email : '';
   fecharJanela(); esquecerSessao();
-  S.user = null; S.token = null; S.rem = null; S.remEm = 0; S.relAdm = null; S.rsel = null; S.usuarios = null; S.destinatarios = null;
-  await limparChaves().catch(() => {});
+  S.user = null; S.token = null; S.rem = null; S.remEm = 0; S.relAdm = null; S.rsel = null; S.usuarios = null; S.destinatarios = null; S.aud = null;
+  await limparChaves().catch(() => {}); await soltarChaves().catch(() => {}); enviarLocais().catch(() => {});
   $('view').textContent = ''; $('eu').textContent = ''; // a tela anterior (contatos, usuários) não fica escondida atrás do PIN
   await telaLogin(email);
 }
@@ -523,6 +524,10 @@ async function limparChaves() {
   if (!navigator.onLine) return;
   const u = S.user, tk = S.token;
   await DB.tx('kv', 'readwrite', s => { s.delete(IDBKeyRange.bound('tok:', 'tok:\uffff')); if (u && tk) s.put(tk, 'tok:' + u.email); });
+}
+// Registro recusado pelo servidor fica na fila até a pessoa entrar de novo, sem a chave dela no aparelho (renovarFila põe a nova).
+async function soltarChaves() {
+  for (const i of S.fila) if (i.erro && i.token && !(S.user && S.user.email === i.email)) { i.token = ''; await DB.put('fila', i); }
 }
 function esquecerSessao() { try { localStorage.removeItem(SESSAO); } catch (_) {} }
 async function continuarSessao() {
@@ -661,8 +666,9 @@ async function baixar() {
   receberRelatos(r, completoHid);
   S.ncTipos = r.nc_tipos || S.ncTipos; S.motivos = r.motivos || S.motivos;
   if (r.usuarios) S.usuarios = r.usuarios;
+  S.aud = r.auditoria === true ? S.aud || {} : null;
   if (r.destinatarios) S.destinatarios = r.destinatarios;
-  if (r.usuario) { S.user = Object.assign(S.user || {}, r.usuario); await kv.set('usr:' + r.usuario.email, r.usuario); await receberAparencia(r.usuario.aparencia); desenharEu(); receberFoto(r.usuario).catch(() => {}); }
+  if (r.usuario) { if (LOC.cien[r.usuario.email]) r.usuario.ciente_em = LOC.cien[r.usuario.email]; S.user = Object.assign(S.user || {}, r.usuario); await kv.set('usr:' + r.usuario.email, r.usuario); await receberAparencia(r.usuario.aparencia); desenharEu(); receberFoto(r.usuario).catch(() => {}); }
   await kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos});
   S.ultimaSync = r.agora; await kv.set('ultimaSync', r.agora);
   avisarRelogio(Date.parse(r.agora) - Date.now());
@@ -681,7 +687,8 @@ async function sincronizar() {
   if (!temConfig() || S.sincronizando) return;
   S.sincronizando = true; pillSync();
   try {
-    await enviarFila();
+    await enviarFila(); await soltarChaves();
+    await enviarLocais();
     await enviarAparencia();
     await baixar();
     S.online = true; S.ultimoErro = null;
@@ -698,6 +705,7 @@ async function sincronizar() {
     S.sincronizando = false; pillSync();
   }
   if (S.user && !sheetAberto() && !janelaAberta()) render(); else S.atrasada = true;
+  pedirCiencia();
 }
 
 /* ------------------------------------------------------------------ navegação */
@@ -708,15 +716,17 @@ const IC = {
   remessas: '<path d="M2 7h12v10H2zM14 10h4l4 4v3h-8"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>',
   checklist: '<path d="M9 4h6v3H9zM7 5H5v16h14V5h-2"/><path d="M8.5 13.5l2.5 2.5 4.5-5"/>',
   req: '<path d="M4 13l2.4-7.5h11.2L20 13v5.5H4z"/><path d="M4 13h4.6l1.4 2.4h4L15.4 13H20"/>',
+  aud: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/><path d="M7.6 10.8l2.1 2.1 3.8-4.2"/>',
   admin: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
-const TITULOS = {les: 'Extintores', hid: 'Hidrantes', painel: 'Painel', remessas: 'Remessas', checklist: 'Checklist veicular', req: 'Requisições', admin: 'Administração'};
+const TITULOS = {les: 'Extintores', hid: 'Hidrantes', painel: 'Painel', remessas: 'Remessas', checklist: 'Checklist veicular', req: 'Requisições', aud: 'Auditoria', admin: 'Administração'};
 function rail() {
   const pend = lesAtivos().filter(l => status(l.numero) !== 'ok').length;
   const pendH = S.hid.size ? hidsAtivos().filter(h => hidStatus(h) === 'pe').length : 0;
   const it = [['les', 'Extintores', pend], ['hid', 'Hidrantes', pendH]];
   if (S.b112) it.push(['req', 'Requisições', reqGrupos().length, 'requisições em aberto']);
   it.push(['painel', 'Painel'], ['remessas', 'Remessas']);
+  if (isAdmin() && S.aud && !estreito()) it.push(['aud', 'Auditoria']); // no celular fica dentro de Admin
   if (isAdmin()) it.push(['admin', 'Admin']); // só o Admin vê e, no servidor, só ele altera
   const antes = $('rail').querySelector('.nm'), de = antes && antes.getBoundingClientRect(), tela = rail.tela; rail.tela = S.view;
   $('rail').innerHTML = '<div class="brand"><img src="emblema.webp" alt="" width="40" height="40"><div><b>FIRE SAFETY</b><small>Segurança Patrimonial</small></div></div>' +
@@ -733,7 +743,7 @@ const btNovo = (act, txt) => `<button class="ghost novo" type="button" data-act=
 function render() {
   if (!S.user) return;
   rail(); pillSync();
-  $('vTitle').textContent = TITULOS[S.view];
+  $('vTitle').textContent = TITULOS[S.view === 'admin' && S.asec === 'aud' && estreito() ? 'aud' : S.view];
   $('topExtra').innerHTML = S.view === 'les' ? btNovo('novoLe', 'Novo LE')
     : S.view === 'remessas' && !(podeMang() && S.rview === 'mang') ? btNovo('novaRemessa', 'Nova remessa')
     : S.view === 'hid' && S.hid.size ? btNovo('novoHid', 'Novo hidrante') : '';
@@ -749,10 +759,11 @@ function conteudo() {
   if (S.view === 'remessas') return vRemessas();
   if (S.view === 'hid') return vHid();
   if (S.view === 'checklist') return '<div class="empty">Em definição.</div>';
-  if (!S.les.size && S.view !== 'admin' && S.view !== 'req') return `<div class="empty">${S.sincronizando ? 'Baixando a base de LEs pela primeira vez…' : S.online ? 'Nenhum LE carregado ainda.' : 'Sem sinal. A base de LEs será baixada quando a conexão voltar.'}</div>`;
+  if (!S.les.size && S.view !== 'admin' && S.view !== 'aud' && S.view !== 'req') return `<div class="empty">${S.sincronizando ? 'Baixando a base de LEs pela primeira vez…' : S.online ? 'Nenhum LE carregado ainda.' : 'Sem sinal. A base de LEs será baixada quando a conexão voltar.'}</div>`;
   if (S.view === 'les') return vLes();
   if (S.view === 'painel') return vPainel();
   if (S.view === 'req') return vReq();
+  if (S.view === 'aud') return isAdmin() && S.aud ? vAud() : '';
   if (S.view === 'admin') return isAdmin() ? vAdmin() : '';
   return '';
 }
@@ -950,7 +961,7 @@ async function salvarInspecao(n, btn) {
     await DB.put('insp', insp);
     S.insp.set(insp.id, insp); invalidar();
     if (troca && lv) { lv.validade = troca.validade; if (troca.cii) lv.cii = troca.cii; await DB.put('les', lv); }
-    await enfileirar('insp', env); S.feito = {k: n, t: Date.now()};
+    await enfileirar('insp', env); S.feito = {k: n, t: Date.now()}; anotarLocal(insp.id);
     if (S.foto && S.sel === 'nc') await enfileirar('foto', {id: insp.id, dados: S.foto});
   } catch (e) {
     ocupado(btn, false); toast('Não foi possível salvar no tablet: ' + e.message); return;
@@ -1047,12 +1058,13 @@ async function historico(n) {
   if (!S.online) { toast('O histórico completo precisa de sinal.'); return; }
   const d = sheet(cab('Histórico', 'LE ' + n) + '<p class="note">Carregando…</p>');
   try {
-    const r = await rpc('historico_le', {p_token: S.token, p_numero: n});
+    const [r, lc] = await Promise.all([rpc('historico_le', {p_token: S.token, p_numero: n}), S.aud ? rpc('locais_le', {p_token: S.token, p_numero: n}).catch(() => null) : null]);
     if (!d.isConnected) return;
+    const local = new Map(((lc && lc.itens) || []).map(g => [g.em, g])); // só o Admin recebe
     const nomeSt = {ok: 'Conforme', nc: 'Não conforme', ag: 'Aguardando inspeção'};
     d.firstChild.innerHTML = cab('Histórico', 'LE ' + n) +
       `<div class="rec"><b>Reincidência (12 meses)</b><br>${textoReinc(n)}</div>` +
-      `<h3 style="font-size:18px;margin-bottom:6px">Inspeções</h3><ul class="tl">${(r.inspecoes || []).map(i => `<li><b>${nomeSt[i.status]}</b>${i.tipos && i.tipos.length ? ' · ' + esc(i.tipos.join(', ')) : ''}${i.motivo ? ' · ' + esc(i.motivo) : ''}${i.obs ? '<br>' + esc(i.obs) : ''}<small>${fDataHora(i.feito_em)} · ${esc(nomeDe(i.inspetor))}${atraso(i)}</small></li>`).join('') || '<li>Nenhuma inspeção registrada.</li>'}</ul>` +
+      `<h3 style="font-size:18px;margin-bottom:6px">Inspeções</h3><ul class="tl">${(r.inspecoes || []).map(i => `<li${local.size ? ' class="gp"' : ''}><b>${nomeSt[i.status]}</b>${i.tipos && i.tipos.length ? ' · ' + esc(i.tipos.join(', ')) : ''}${i.motivo ? ' · ' + esc(i.motivo) : ''}${i.obs ? '<br>' + esc(i.obs) : ''}<small>${fDataHora(i.feito_em)} · ${esc(nomeDe(i.inspetor))}${atraso(i)}</small>${localInsp(local.get(i.feito_em))}</li>`).join('') || '<li>Nenhuma inspeção registrada.</li>'}</ul>` +
       (r.trocas ? `<h3 style="font-size:18px;margin-bottom:6px">Trocas de extintor</h3><ul class="tl">${r.trocas.map(t => `<li><b>${t.motivo ? 'Trocado por ' + t.motivo : 'Trocado'}</b>${t.solicitante ? ' · ' + QUEM_TROCA[t.solicitante] + (t.sigla ? ' (' + esc(t.sigla) + ')' : '') : ''}<br>CII ${esc((t.antes && t.antes.cii) || 'não informado')} → ${esc(t.cii)} · ${esc(t.tipo || '')} ${esc(fCarga(t))} · validade ${fValidade(t.validade)}${t.obs ? '<br>' + esc(t.obs) : ''}<small>${fDataHora(t.feito_em)} · ${esc(nomeDe(t.inspetor))}${atraso(t)}</small></li>`).join('') || '<li>Nenhuma troca registrada.</li>'}</ul>` : '') +
       histRelatos(r.relatos) +
       `<h3 style="font-size:18px;margin-bottom:6px">Alterações de cadastro</h3><ul class="tl">${(r.alteracoes || []).map(a => `<li><b>${esc(a.campo)}</b>: ${esc(a.antes ?? 'vazio')} → ${esc(a.depois ?? 'vazio')}<small>${fDataHora(a.em)} · ${esc(nomeDe(a.por))}</small></li>`).join('') || '<li>Nenhuma alteração registrada.</li>'}</ul>`;
@@ -2412,10 +2424,60 @@ const EMAILS = [
   ['TH', 'Aviso para agendar o teste hidrostático das mangueiras', '01/05, 01/06 e 01/07'],
 ];
 const LAPIS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
+/* ------------------------------------------------------------------ Auditoria: só o Admin, e o servidor também só responde a ele.
+   Um mês por vez, buscado na hora. Nada disso fica guardado no aparelho. */
+async function carregarAud(mes) {
+  const x = S.aud[mes] = S.aud[mes] || {}, tk = S.token;
+  if (x.carr || Date.now() - (x.em || 0) < 120e3 || Date.now() - (x.erro || 0) < 30e3) return;
+  x.carr = true;
+  try { const d = await rpc('auditoria', {p_token: tk, p_mes: mes + '-01'}); if (!d.ok) throw new Error(d.erro); x.d = d; x.em = Date.now(); x.erro = 0; }
+  catch (_) { x.erro = Date.now(); }
+  x.carr = false;
+  if (S.token === tk && (S.view === 'aud' || S.asec === 'aud') && !sheetAberto() && !janelaAberta()) render();
+}
+const dur = m => m == null ? '–' : m < 120 ? Math.max(1, m) + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' dias';
+const abre = k => ` data-pg="${esc(k)}"${S.pgAb.has(k) ? ' open' : ''}`; // continua aberto quando a tela atualiza
+const fDist = m => m < 1000 ? nf(m) + ' m' : (m / 1000).toLocaleString('pt-BR', {maximumFractionDigits: 1}) + ' km';
+const mapa = (la, ln) => 'https://www.google.com/maps?q=' + encodeURIComponent(la + ',' + ln);
+const PINO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
+function vAud() {
+  const atual = mesDe(Date.now()), mes = S.ames || atual, x = S.aud[mes] || {}, d = x.d;
+  if (S.online) carregarAud(mes);
+  const ms = [...new Set([atual, mes, ...((d || Object.values(S.aud).map(y => y.d).find(Boolean) || {}).meses || [])])].sort().reverse();
+  S.sub = cap(nomeMes(mes));
+  const topo = `<div class="ptop"><select class="in pmes" id="aMes" aria-label="Mês da auditoria">${ms.map(m => `<option value="${m}"${m === mes ? ' selected' : ''}>${cap(nomeMes(m))}</option>`).join('')}</select></div>`;
+  if (!d) return topo + `<div class="empty">${!S.online ? 'A auditoria precisa de sinal.' : x.erro ? 'Não foi possível carregar agora.' : 'Carregando…'}</div>`;
+  const so = k => d.areas.reduce((a, r) => a + r[k], 0), n = so('n'), at = so('atend'), de = so('descart'), ab = so('abertas');
+  const R = d.rapidas, rn = R.reduce((a, p) => a + p.n, 0), G = d.local, gp = G.pessoas, gn = gp.reduce((a, p) => a + p.n, 0), gk = gp.reduce((a, p) => a + p.ok, 0);
+  let h = topo + `<section class="kband"><div><div class="kh"><b>${nf(n)}</b><span>${n === 1 ? 'requisição das áreas' : 'requisições das áreas'}</span></div><p class="note" style="margin:14px 0 0">${n ? `${plural(at, 'atendida', 'atendidas')} · ${plural(de, 'descartada', 'descartadas')} · ${nf(ab)} em aberto` : 'Nenhuma no mês'}</p></div>` +
+    kpiH(dur(d.tempo), 'Tempo até atender', at ? 'metade levou menos que isso' : '') +
+    kpiH(nf(rn), 'Inspeções em sequência rápida', rn ? plural(R.length, 'pessoa', 'pessoas') : 'nenhuma no mês') +
+    kpiH(nf(G.longe_n), 'Longe do ponto habitual', gn ? `${pctTxt(gk, gn)} com leitura confiável` : 'sem leituras no mês', G.longe_n > 0) + '</section>';
+  // requisições
+  const sArea = secao('Por área', d.areas.length ? `<div class="atab" role="table" aria-label="Requisições por área"><div class="eh" role="row"><span role="columnheader">Área</span><span role="columnheader">Recebidas</span><span role="columnheader">Atendidas</span><span role="columnheader">Descartadas</span><span role="columnheader">Em aberto</span><span role="columnheader">Tempo</span></div>` +
+    d.areas.map(r => `<div role="row"><span role="cell"><b>${esc(r.sigla || 'Não informada')}</b>${r.nome ? `<small>${esc(r.nome)}</small>` : ''}</span>${[['Recebidas', r.n], ['Atendidas', r.atend], ['Descartadas', r.descart], ['Em aberto', r.abertas]].map(([t, v]) => `<span role="cell" data-t="${t}"${v ? '' : ' class="z"'}>${nf(v)}</span>`).join('')}<span role="cell" data-t="Tempo"${r.minutos == null ? ' class="z"' : ''}>${dur(r.minutos)}</span></div>`).join('') + '</div>' : '<p class="note">Nenhuma requisição no mês.</p>', '', 'pfull0');
+  const mq = Math.max(1, ...d.quem.map(q => q[1] + q[2])), mm = Math.max(1, ...d.motivos.map(q => q[1]));
+  const sQuem = secao('Quem encerrou', gLista(d.quem.map(([q, a, b]) => [q, [a && plural(a, 'atendida', 'atendidas'), b && plural(b, 'descartada', 'descartadas')].filter(Boolean).join(' · '), (a + b) / mq * 100]), 'Ninguém ainda.'));
+  const sMot = secao('Motivos de descarte', gLista(d.motivos.map(([t, v]) => [t, nf(v), v / mm * 100]), 'Nenhum descarte no mês.'));
+  h += bloco('areq', 'Requisições', nf(n), `<div class="pgrid">${sArea}${n ? sQuem + sMot : ''}</div>`);
+  // sequências rápidas
+  const seq = s => { const g = (new Date(s.fim) - new Date(s.ini)) / 1000 / (s.n - 1); return `<li><b>${fData(s.ini).slice(0, 5)}, ${fHora(s.ini)} a ${fHora(s.fim)}</b> · ${s.n} inspeções, uma a cada ${Math.round(g)} s<small>LE ${s.les.join(', ')}${s.n > s.les.length ? '…' : ''}</small></li>`; };
+  h += bloco('arap', 'Sequências rápidas', nf(rn), `<section><p class="psub" style="margin-top:0">5 inspeções ou mais da mesma pessoa, com até 15 segundos entre uma e outra.</p>` +
+    (R.length ? R.map(p => `<details class="ap"${abre('ap-' + p.nome)}><summary><span><b>${esc(p.nome)}</b><small>${plural(p.q, 'sequência', 'sequências')} · maior com ${nf(p.seqs[0].n)}</small></span><span class="pr">${nf(p.n)} de ${nf(p.total)}</span></summary><ul class="tl">${p.seqs.map(seq).join('')}</ul>${p.q > p.seqs.length ? `<p class="note">As ${p.seqs.length} maiores de ${nf(p.q)}.</p>` : ''}</details>`).join('') : '<p class="note">Nenhuma no mês.</p>') + '</section>');
+  // local
+  const c = d.ciencia, tot = c.sim + c.falta.length;
+  h += bloco('aloc', 'Local das inspeções', nf(G.longe_n), `<div class="pgrid">` +
+    secao('Longe do ponto habitual', G.longe.length ? G.longe.map(l => `<div class="alo"><button type="button" class="lk" data-le="${l.le}"><span><b>LE ${l.le}</b><small>${esc(l.nome)} · ${fData(l.em).slice(0, 5)}, ${fHora(l.em)}</small></span><span class="r"><b class="red">${fDist(l.dist)}</b><small>margem ${fDist(l.prec)}${l.ref < 2 ? ' · só 1 leitura' : ''}</small></span></button><a class="ib" href="${mapa(l.lat, l.lng)}" target="_blank" rel="noopener" aria-label="Ver no mapa a leitura do LE ${l.le}" title="Ver no mapa">${PINO}</a></div>`).join('') + (G.longe_n > G.longe.length ? `<p class="note">As ${G.longe.length} mais recentes de ${nf(G.longe_n)}.</p>` : '') : '<p class="note">Nenhuma no mês.</p>', 'Mais de 100 m, além da margem do GPS, das outras leituras do mesmo LE. É um indício, não uma prova.') +
+    '<div class="acol">' + secao('Leitura por pessoa', gp.length ? gp.map(p => `<div class="prow"><span>${esc(p.nome)}${p.negada ? `<small>${plural(p.negada, 'sem permissão', 'sem permissão')} no aparelho</small>` : ''}</span><b>${pctTxt(p.ok, p.n)}</b></div>`).join('') : '<p class="note">Aparece depois da primeira inspeção com o aviso aceito.</p>', 'Inspeções com leitura confiável, até 100 m de margem') +
+    secao('Ciência do aviso', `<p class="psub" style="margin:0 0 12px">${nf(c.sim)} de ${plural(tot, 'pessoa', 'pessoas')}</p>` + (c.falta.length ? `<details class="ap"${abre('ap-ciencia')}><summary><span>Falta dar ciência</span><span class="pr">${nf(c.falta.length)}</span></summary><p class="note">${c.falta.map(esc).join(', ')}</p></details>` : '')) + '</div></div>');
+  return h;
+}
+
 function vAdmin() {
   if (!S.online) return '<div class="empty">A administração precisa de sinal.</div>';
   const us = S.usuarios || [];
   const P = [];
+  if (S.aud && estreito()) P.push(['aud', 'Auditoria', '', S.asec === 'aud' ? vAud() : '']);
   let h = `<section><h3>Usuários</h3><p>O app sorteia um PIN provisório, e a pessoa cria o dela na primeira entrada.</p>` +
     us.map(u => `<div class="it"><div>${esc(u.nome)}${u.ativo ? '' : ' <span class="tag">desativado</span>'}<small>${esc(u.email)} · ${esc(u.perfil)}${u.grupo ? ' · ' + esc(u.grupo) : ''}</small></div><div class="r"><button class="ib" type="button" data-act="editarUsuario" data-email="${esc(u.email)}" aria-label="Editar ${esc(u.nome)}">${LAPIS}</button></div></div>`).join('') +
     `<button class="sec" type="button" data-act="novoUsuario" style="margin-top:12px">Novo usuário</button></section>`;
@@ -2680,6 +2742,7 @@ async function salvarTroca(n, btn) {
     const novo = Object.assign({}, l, {cii, tipo, carga: +carga, unidade, validade});
     S.les.set(n, novo); await DB.put('les', novo);
     await enfileirar('troca', {id, le: n, solicitante, motivo: mot, cii, tipo, carga: +carga, unidade, validade, obs, corrigidos, relatos: rl.map(x => x.id), feito_em: agora});
+    if (gera) anotarLocal(id + '-i');
   } catch (x) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + x.message); return; }
   invalidar();
   fecharSheet(); render();
@@ -3004,6 +3067,7 @@ document.addEventListener('change', async e => {
   if (t.id === 'hGrupo') { S.hgrupo = t.value; S.limite = PAGINA; render(); }
   if (t.id === 'hArea') { S.harea = t.value; S.limite = PAGINA; render(); }
   if (t.id === 'mArea') { guardarCamposEnvio(); S.marea = t.value; render(); }
+  if (t.id === 'aMes') { S.ames = t.value === mesDe(Date.now()) ? null : t.value; render(); }
   if (t.id === 'pMes') { S.pmes = t.value === mesDe(Date.now()) ? null : t.value; render(); }
   if (t.dataset && t.dataset.mrec) { if (t.checked) S.msel.add(t.dataset.mrec); else S.msel.delete(t.dataset.mrec); guardarCamposEnvio(); atualizarPainelEnvio(); }
   if (t.closest && t.closest('#rcConf')) rcConfMudou();
@@ -3033,6 +3097,64 @@ window.addEventListener('popstate', aoVoltar);
 window.addEventListener('online', () => { S.online = true; pillSync(); sincronizar(); procurarVersao(); });
 window.addEventListener('offline', () => { S.online = false; pillSync(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { verificarInatividade(); if (S.user) sincronizar(); procurarVersao(); } });
+
+/* ------------------------------------------------------------------ aviso de registro e local da inspeção (banco 1.15)
+   Um aviso por pessoa, no primeiro acesso. Sem a ciência, a localização do aparelho nem é consultada.
+   O local segue à parte, depois da inspeção salva: nunca atrasa, impede nem segura um registro. */
+const AVISO_REGISTRO = 'Este aplicativo registra data, hora e local das inspeções.';
+const LOC = {cien: {}, itens: [], tk: {}}; // o que falta enviar, de todas as contas do aparelho; tk: a chave de cada uma, só enquanto há o que enviar
+const salvarLoc = () => kv.set('locais', LOC).catch(() => {});
+function pedirCiencia() {
+  if (!S.user || !('ciente_em' in S.user) || S.user.ciente_em || $('app').classList.contains('hide') || preenchendo() || janelaAberta()) return;
+  janela({titulo: 'Aviso', texto: AVISO_REGISTRO, acoes: [['Estou ciente', darCiencia, 'pri']], fixa: true, tipo: 'ciencia'});
+}
+function darCiencia() {
+  const u = S.user, em = new Date().toISOString();
+  u.ciente_em = LOC.cien[u.email] = em; if (S.token) LOC.tk[u.email] = S.token;
+  salvarLoc();
+  kv.set('usr:' + u.email, u).catch(() => {});
+  lerLocal(); // o aparelho pede a permissão agora, e não no meio da primeira inspeção. Esta leitura não é guardada
+  enviarLocais().catch(() => {});
+}
+function lerLocal() {
+  const ini = Date.now(), g = navigator.geolocation;
+  const pedir = o => new Promise((ok, no) => g.getCurrentPosition(ok, no, o));
+  if (!g) return Promise.resolve({falha: 'sem_sinal'});
+  return pedir({enableHighAccuracy: true, timeout: 20000, maximumAge: 15000})
+    .catch(e => { if (e.code === 1) throw e; return pedir({enableHighAccuracy: false, timeout: 8000, maximumAge: 15000}); })
+    .then(p => Date.now() - ini > 60000 ? {falha: 'sem_sinal'} // demorou: a pessoa já pode estar em outro lugar
+      : {lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), prec: Math.ceil(p.coords.accuracy)})
+    .catch(e => ({falha: e.code === 1 ? 'negada' : 'sem_sinal'}));
+}
+function anotarLocal(id) {
+  if (!S.user || !S.user.ciente_em) return;
+  const e = S.user.email, tk = S.token;
+  lerLocal().then(x => { LOC.itens.push(Object.assign({e, id, em: Date.now()}, x)); if (tk) LOC.tk[e] = tk; return salvarLoc(); }).then(enviarLocais).catch(() => {});
+}
+async function enviarLocais() {
+  if (!navigator.onLine) return;
+  if (enviarLocais.em) { enviarLocais.outra = true; return; } // chamado no meio de um envio: repete no fim
+  enviarLocais.em = true; let rede = true;
+  try {
+    for (const e of new Set(Object.keys(LOC.cien).concat(LOC.itens.map(i => i.e)))) {
+      const tk = (S.user && S.user.email === e && S.token) || LOC.tk[e]; if (!tk) continue;
+      try {
+        if (LOC.cien[e]) { await rpc('registrar_ciencia', {p_token: tk, p_em: LOC.cien[e]}); delete LOC.cien[e]; }
+        const naFila = new Set(S.fila.map(f => (f.tipo === 'troca' ? f.dados.id + '-i' : f.dados.id)));
+        const L = LOC.itens.filter(i => i.e === e && !naFila.has(i.id)).slice(0, 200); // só depois que a inspeção chegou
+        if (L.length) {
+          const r = await rpc('registrar_locais', {p_token: tk, p_itens: L.map(({e: _, em: __, ...x}) => x)}), feitos = new Set(r.feitos || []);
+          LOC.itens = LOC.itens.filter(i => !(L.includes(i) && (feitos.has(i.id) || Date.now() - i.em > 7 * 864e5))); // a inspeção que ainda não chegou fica para a próxima
+        }
+      } catch (x) { if (x instanceof ErroRede) { rede = false; break; } if (/SESSAO_INVALIDA/.test(x.message)) delete LOC.tk[e]; } // sessão encerrada: segue quando a pessoa entrar de novo
+    }
+    // com sinal, a chave de quem saiu só fica enquanto a inspeção dela ainda está na fila; o resto segue quando a pessoa entrar de novo
+    const saiu = e => rede && !(S.user && S.user.email === e) && !S.fila.some(i => i.email === e && i.token && !i.erro);
+    for (const e in LOC.tk) if (saiu(e) || (!LOC.cien[e] && !LOC.itens.some(i => i.e === e))) delete LOC.tk[e];
+    await salvarLoc();
+  } finally { enviarLocais.em = false; }
+  if (enviarLocais.outra) { enviarLocais.outra = false; return enviarLocais(); }
+}
 
 /* ------------------------------------------------------------------ versão nova (service worker)
    Procura ao abrir, ao voltar para o app, quando o sinal volta e a cada 5 minutos. Na tela de entrada atualiza sozinho;
@@ -3066,6 +3188,7 @@ const preenchendo = () => sheetAberto() || (S.msel && S.msel.size > 0) || (janel
 function depoisDaFicha() {
   if (S.atrasada && S.user && !sheetAberto() && !janelaAberta()) { S.atrasada = false; render(); } // chegou dado novo com a ficha aberta
   if (SW.recarregar) { if (SW.indo || !S.user || !preenchendo()) { SW.recarregar = false; location.reload(); } return; }
+  if (!$('splash')) pedirCiencia();
   if (!SW.espera || SW.indo || Date.now() < SW.adiada || $('splash') || janelaAberta() || preenchendo()) return;
   if (!S.user) { if (S.modoPin === 'entrar' && !S.pin && document.activeElement !== $('loginEmail') && !$('login').classList.contains('hide')) atualizar(); return; }
   janela({titulo: 'Atualização disponível', texto: 'Há uma versão nova do aplicativo. Leva poucos segundos e os registros feitos continuam salvos.', acoes: [['Atualizar agora', b => { atualizar(b); return false; }, 'pri']], fixa: true, tipo: 'versao'});
@@ -3113,6 +3236,7 @@ async function iniciar() {
     const rel = await kv.get('relatos').catch(() => null);
     if (rel) { S.b112 = !!rel.b112; S.b114 = !!rel.b114; (rel.itens || []).forEach(x => S.relatos.set(x.id, x)); }
     S.thCiclos = await kv.get('thCiclos').catch(() => null) || null;
+    const loc = await kv.get('locais').catch(() => null); if (loc) Object.assign(LOC, loc);
   } catch (e) {
     toast('Este navegador bloqueou o armazenamento local. Use o Chrome atualizado.', 8000);
   }
