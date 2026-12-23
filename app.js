@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.17.0';
+const VERSAO = '1.18.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -1086,12 +1086,29 @@ async function criarLe(btn) {
     const r = await rpc('criar_le', {p_token: S.token, p: f});
     if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
     S.les.set(r.le.numero, r.le); await DB.put('les', r.le);
-    fecharSheet(); render(); abrirLe(r.le.numero);
-    toast('LE ' + r.le.numero + ' criado.');
+    fecharSheet(); render(); leCriado(r.le.numero);
   } catch (e) {
     ocupado(btn, false);
     toast(e instanceof ErroRede ? 'Sem sinal. Tente de novo quando a conexão voltar.' : msgErro(e.message));
   }
+}
+/* cartão de parede do LE novo: o PDF é montado aqui no aparelho, na hora, e não fica guardado em lugar nenhum */
+function leCriado(n) {
+  sheet(cab('Cadastro', 'LE ' + n + ' criado') + '<p class="note" style="margin-top:-6px">O cartão de parede sai em PDF, folha A4. Imprima em tamanho real (100%).</p>' +
+    `<button class="pri" type="button" data-act="cartaoLe" data-n="${n}">Baixar cartão em PDF</button><button class="sec" type="button" data-le="${n}" style="width:100%;margin-top:8px">Abrir ficha</button>`);
+}
+async function baixarCartao(n, btn) {
+  if (!S.online) { toast('Baixar o cartão precisa de sinal.'); return; }
+  ocupado(btn, true, 'Gerando…');
+  try {
+    const [r, m] = await Promise.all([rpc('cartao_le', {p_token: S.token, p_le: n}), import('./cartoes.js?v=' + VERSAO).catch(() => { throw new ErroRede(); })]);
+    if (!r.ok) { toast(r.erro); return; }
+    const url = new URL('area/', location.href).href + '?le=' + n + '#' + r.codigo;
+    const pdf = await m.pdfCartoes([{le: n, url}], {qr: qrMatriz, titulo: 'Cartão do LE ' + n, cabecalho: () => 'LE ' + n + '. Imprimir em tamanho real (100%), sem ajustar à página.'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(pdf); a.download = 'cartao-LE-' + n + '.pdf'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast('Cartão do LE ' + n + ' baixado.');
+  } catch (e) { toast(e instanceof ErroRede ? 'Sem sinal. Tente de novo quando a conexão voltar.' : /Could not find the function|schema cache/i.test(e.message) ? 'O banco ainda não tem a atualização dos cartões (1.18).' : msgErro(e.message)); }
+  finally { ocupado(btn, false); }
 }
 async function historico(n) {
   if (!S.online) { toast('O histórico completo precisa de sinal.'); return; }
@@ -3058,6 +3075,7 @@ document.addEventListener('click', async e => {
     case 'reativar': { const n = +d.n, l = Object.assign({}, S.les.get(n), {ativo: true}); S.les.set(n, l); await DB.put('les', l); await enfileirar('le', {numero: n, ativo: true}); invalidar(); render(); toast('LE ' + n + ' reativado.'); return sincronizar(); }
     case 'novoLe': return novoLe();
     case 'criarLe': return criarLe(t);
+    case 'cartaoLe': return baixarCartao(+d.n, t);
     case 'novoUsuario': return formUsuario(null);
     case 'editarUsuario': return formUsuario((S.usuarios || []).find(u => u.email === d.email));
     case 'redefinirPin': return redefinirPin(d.email, t);

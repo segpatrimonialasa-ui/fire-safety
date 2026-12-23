@@ -55,7 +55,7 @@ main:has(.areas .lista:not([hidden])){padding-bottom:70vh}
 .esc{margin:8px 0 0;font-size:14px;overflow-wrap:anywhere}
 .esc.ruim{color:var(--red)}
 #res{padding:20px 0 0}
-#res p{margin:0 0 4px}
+#res p{margin:0 0 4px;overflow-wrap:anywhere}
 #res .num{font:700 34px/1.1 Archivo,Inter,sans-serif;font-stretch:112%;font-variant-numeric:tabular-nums;margin-bottom:8px}
 .sit{font-weight:600;font-size:18px}
 .sit.ok{color:var(--ok)}
@@ -77,4 +77,10 @@ footer{margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}
 footer p{margin:0 0 6px}
 #fim .sec{margin-top:16px}
 noscript p{padding:16px}
+.cartao [data-busca]>label,.cartao [data-busca]>.lupa,.cartao [data-busca]>.lista,.cartao #resNum{display:none}
+.cartao #con h1{font-size:44px;margin-bottom:12px;font-variant-numeric:tabular-nums}
+.cartao .busca[data-busca=con]{margin:0}
+.cartao [data-busca] .esc{margin:0;font-size:16px}
+.cartao #res{padding:0}
+.cartao #con>.sec{margin-top:16px;width:100%}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

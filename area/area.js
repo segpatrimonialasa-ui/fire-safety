@@ -1,11 +1,14 @@
 /* Página das áreas (QR code, sem login): consultar um LE, relatar problema e pedir troca de extintor.
+   Pelo cartaz, serve para qualquer LE ou hidrante. Pelo cartão de parede (area/?le=1540#codigo), só para o LE do cartão.
    Não tem nada do app da brigada. Todo texto entra na tela como texto, nunca como código,
    e quem confere tudo (código do QR, limites, listas) é o servidor. */
 (() => {
 'use strict';
 const CFG = window.FS_CONFIG || {}, RAMAL = '7222', TZ = 'America/Sao_Paulo';
 const $ = id => document.getElementById(id), todos = (s, r = document) => [...r.querySelectorAll(s)];
-const codigo = location.hash.slice(1).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
+const lido = location.hash.slice(1).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
+const leUrl = (new URLSearchParams(location.search).get('le') || '').replace(/\D/g, '').replace(/^0+/, '').slice(0, 6);
+const CARTAO = !!(leUrl && lido), codigo = CARTAO ? leUrl + '.' + lido : lido, INICIO = CARTAO ? 'con' : 'menu';
 const PROB = {
   LE: ['Extintor usado', 'Inspeção ou manutenção vencida', 'Manômetro no vermelho', 'Lacre violado ou sem lacre', 'Mangueira ou bico danificado', 'Rótulo danificado ou rasgado', 'Outro'],
   HID: ['Vazamento', 'Caixa aberta ou lacre rompido', 'Falta mangueira', 'Falta ou dano no tampão', 'Falta ou dano no volante', 'Outro'],
@@ -36,6 +39,9 @@ async function rpc(fn, args) {
 const NS = 'http://www.w3.org/2000/svg', LUPA = 'M9 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM13.5 13.5 18 18', XIS = 'M5 5l10 10M15 5 5 15';
 const icone = d => { const s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); s.setAttribute('viewBox', '0 0 20 20'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', d); s.append(p); return s; };
 const botaoLimpar = (rot, f) => { const b = el('button', 'limpar'); b.type = 'button'; b.setAttribute('aria-label', rot); b.append(icone(XIS)); b.addEventListener('click', f); return b; };
+
+/* cartão sem internet na hora da leitura: o número já é conhecido, basta repetir */
+const deNovo = el('button', 'sec', 'Tentar de novo'); deNovo.type = 'button'; deNovo.hidden = true; deNovo.addEventListener('click', () => buscas.con.abrir(leUrl));
 
 /* ---- busca com lista: digita o número e toca no certo. Nada é escolhido sozinho: quem digita 20 pode querer o 200. */
 const buscas = {};
@@ -72,8 +78,9 @@ function criarBusca(raiz) {
       envio(r.envio);
       const le = r.le;
       if (confirmar && le) return b.escolher({tipo: 'LE', v: String(le.numero), area: le.area, local: le.localizacao}, le);
+      if (CARTAO) { esc.className = 'esc ruim'; esc.textContent = `O LE ${leUrl} não está mais em uso. Ligue para o ramal ${RAMAL}.`; return; }
       esc.className = 'esc ruim'; esc.textContent = r.lista.length ? '' : 'Número não encontrado. Confira na placa.'; listar(r.lista);
-    } catch (e) { if (vez === b.vez) { esc.className = 'esc ruim'; esc.textContent = e instanceof SemRede ? 'Sem conexão. Tente de novo.' : FALHA; listar([]); } }
+    } catch (e) { if (vez === b.vez) { esc.className = 'esc ruim'; esc.textContent = e instanceof SemRede ? 'Sem conexão. Tente de novo.' : FALHA; listar([]); if (CARTAO) deNovo.hidden = false; } }
   }
   inp.addEventListener('input', () => {
     const v = b.tipo === 'LE' ? inp.value.replace(/\D/g, '').slice(0, 6) : inp.value.toUpperCase(); if (v !== inp.value) inp.value = v; lp.hidden = !v;
@@ -83,7 +90,7 @@ function criarBusca(raiz) {
   inp.addEventListener('focus', () => { inp.select(); if (ul.children.length && k !== 'con') ul.hidden = false; });
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(b.t); buscar(b.tipo === 'LE'); } else if (e.key === 'Escape' && k !== 'con') ul.hidden = true; });
   document.addEventListener('pointerdown', e => { if (k !== 'con' && !raiz.contains(e.target)) ul.hidden = true; });
-  b.foco = () => inp.focus(); b.abrir = n => { inp.value = n; lp.hidden = false; buscar(true); }; b.mudarTipo('LE'); buscas[k] = b;
+  b.foco = () => inp.focus(); b.abrir = n => { inp.value = n; lp.hidden = false; esc.className = 'esc'; esc.textContent = 'Buscando…'; deNovo.hidden = true; buscar(true); }; b.mudarTipo('LE'); buscas[k] = b;
 }
 
 /* ---- área (opcional): a lista inteira abre com um toque e a busca acha pela sigla ou por parte do nome. Só vale o que for tocado
@@ -138,13 +145,13 @@ async function listarAreas() {
 function mostrar(v) {
   aba = v; if (v === 'rel' || v === 'tro') listarAreas();
   ['menu', 'con', 'rel', 'tro', 'fim'].forEach(s => { $(s).hidden = s !== v; });
-  $('casa').hidden = v === 'menu' || !codigo; $('voltar').hidden = !!codigo; // sem o código só existe a consulta, aberta pela tela de entrada do app
+  $('casa').hidden = v === INICIO || !codigo; $('voltar').hidden = !!codigo; // sem o código só existe a consulta, aberta pela tela de entrada do app
   envio(); window.scrollTo(0, 0); $(v).querySelector('h1').focus({preventScroll: true});
 }
 /* O histórico do navegador guarda um passo só: do menu para uma tela. A casinha e o voltar do celular levam ao menu. */
 function ir(v, tipo) {
   const dentro = !!(history.state && history.state.t);
-  if (v === 'menu') return dentro ? history.back() : mostrar(v);
+  if (v === 'menu') return dentro ? history.back() : mostrar(INICIO);
   history[dentro ? 'replaceState' : 'pushState']({t: v, tipo}, '');
   mostrar(v);
 }
@@ -207,8 +214,12 @@ buscas.con.aoMudar = (s, r) => {
   $('resUlt').textContent = r.inspecionado ? '' : r.ultima ? 'Última inspeção em ' + fData(r.ultima) : 'Sem inspeção registrada';
 };
 $('res').querySelector('.acoes').hidden = !codigo;
-window.addEventListener('popstate', e => { const t = e.state && e.state.t; if (t && t !== aba && buscas[t]) { if (t === 'rel') onde(e.state.tipo || 'LE'); mostrar(t); } else if (!t) mostrar('menu'); });
-const leUrl = (new URLSearchParams(location.search).get('le') || '').replace(/\D/g, '').slice(0, 6), antes = history.state || {};
+window.addEventListener('popstate', e => { const t = e.state && e.state.t; if (t && t !== aba && buscas[t]) { if (t === 'rel') onde(e.state.tipo || 'LE'); mostrar(t); } else if (!t) mostrar(INICIO); });
+if (CARTAO) { // um LE só: sem busca e sem menu; a tela inicial é a do LE
+  document.body.classList.add('cartao'); $('con').querySelector('h1').textContent = 'LE ' + leUrl; $('con').append(deNovo);
+  $('casa').lastChild.textContent = 'LE ' + leUrl; $('fim').querySelector('[data-ir]').textContent = 'Voltar ao LE ' + leUrl; history.replaceState(null, '');
+}
+const antes = history.state || {};
 onde(antes.tipo || 'LE');
 if (leUrl || !codigo) mostrar('con'); else if (buscas[antes.t]) mostrar(antes.t); else { history.replaceState(null, ''); mostrar('menu'); }
 if (leUrl) buscas.con.abrir(leUrl); // endereço com o LE já escolhido: area/?le=1540
