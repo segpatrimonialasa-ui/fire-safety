@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.18.0';
+const VERSAO = '1.19.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;

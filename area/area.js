@@ -1,13 +1,14 @@
 /* Página das áreas (QR code, sem login): consultar um LE, relatar problema e pedir troca de extintor.
-   Pelo cartaz, serve para qualquer LE ou hidrante. Pelo cartão de parede (area/?le=1540#codigo), só para o LE do cartão.
+   O cartaz (area/#codigo) abre no menu. O cartão de parede (area/?le=1540#codigo) abre no LE dele e tem duas saídas: outro extintor (area/?outro#1540.codigo) e o menu (area/#1540.codigo).
    Não tem nada do app da brigada. Todo texto entra na tela como texto, nunca como código,
    e quem confere tudo (código do QR, limites, listas) é o servidor. */
 (() => {
 'use strict';
 const CFG = window.FS_CONFIG || {}, RAMAL = '7222', TZ = 'America/Sao_Paulo';
 const $ = id => document.getElementById(id), todos = (s, r = document) => [...r.querySelectorAll(s)];
-const lido = location.hash.slice(1).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
+const lido = location.hash.slice(1).toLowerCase().replace(/[^a-z0-9.]/g, '').slice(0, 40);
 const leUrl = (new URLSearchParams(location.search).get('le') || '').replace(/\D/g, '').replace(/^0+/, '').slice(0, 6);
+const OUTRO = new URLSearchParams(location.search).has('outro'); // veio do cartão para procurar outro extintor
 const CARTAO = !!(leUrl && lido), codigo = CARTAO ? leUrl + '.' + lido : lido, INICIO = CARTAO ? 'con' : 'menu';
 const PROB = {
   LE: ['Extintor usado', 'Inspeção ou manutenção vencida', 'Manômetro no vermelho', 'Lacre violado ou sem lacre', 'Mangueira ou bico danificado', 'Rótulo danificado ou rasgado', 'Outro'],
@@ -215,13 +216,13 @@ buscas.con.aoMudar = (s, r) => {
 };
 $('res').querySelector('.acoes').hidden = !codigo;
 window.addEventListener('popstate', e => { const t = e.state && e.state.t; if (t && t !== aba && buscas[t]) { if (t === 'rel') onde(e.state.tipo || 'LE'); mostrar(t); } else if (!t) mostrar(INICIO); });
-if (CARTAO) { // um LE só: sem busca e sem menu; a tela inicial é a do LE
-  document.body.classList.add('cartao'); $('con').querySelector('h1').textContent = 'LE ' + leUrl; $('con').append(deNovo);
+if (CARTAO) { // a tela inicial é a do LE, sem busca; as duas saídas abrem a página como a do cartaz, e o voltar do celular traz de volta
+  document.body.classList.add('cartao'); $('con').querySelector('h1').textContent = 'LE ' + leUrl; const sai = el('nav', 'saidas'); sai.append(...[['Outro extintor', './?outro#'], ['Menu principal', './#']].map(([tx, para]) => { const a = el('a', '', tx); a.href = para + codigo; return a; })); $('con').append(deNovo, sai);
   $('casa').lastChild.textContent = 'LE ' + leUrl; $('fim').querySelector('[data-ir]').textContent = 'Voltar ao LE ' + leUrl; history.replaceState(null, '');
 }
 const antes = history.state || {};
 onde(antes.tipo || 'LE');
-if (leUrl || !codigo) mostrar('con'); else if (buscas[antes.t]) mostrar(antes.t); else { history.replaceState(null, ''); mostrar('menu'); }
+if (leUrl || !codigo || (OUTRO && !antes.t)) mostrar('con'); else if (buscas[antes.t]) mostrar(antes.t); else { history.replaceState(null, ''); mostrar('menu'); }
 if (leUrl) buscas.con.abrir(leUrl); // endereço com o LE já escolhido: area/?le=1540
 window.addEventListener('hashchange', () => location.reload());
 })();

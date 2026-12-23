@@ -83,4 +83,10 @@ noscript p{padding:16px}
 .cartao [data-busca] .esc{margin:0;font-size:16px}
 .cartao #res{padding:0}
 .cartao #con>.sec{margin-top:16px;width:100%}
+.saidas{margin-top:24px}
+.saidas a{position:relative;display:flex;align-items:center;min-height:56px;padding-right:36px;border-top:1px solid var(--line);color:inherit;font-weight:600;text-decoration:none;transition:color .15s}
+.saidas a::after{content:'';position:absolute;right:8px;top:50%;width:9px;height:9px;margin-top:-5px;border:solid var(--mut);border-width:1.8px 1.8px 0 0;transform:rotate(45deg);transition:transform .15s}
+.saidas a:hover,.saidas a:active{color:var(--ac)}
+.saidas a:hover::after,.saidas a:active::after{transform:translateX(3px) rotate(45deg)}
+.cartao #con:not([hidden])~footer{margin-top:0}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
