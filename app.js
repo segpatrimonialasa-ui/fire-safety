@@ -162,7 +162,7 @@ const banco17 = () => S.bancoV >= '1.7';
 // envio das mangueiras para teste: só Admin e Líder, e só com o banco 1.7
 const podeMang = () => banco17() && ehGestor();
 // Operacional não altera validade e CII no cadastro nem o acompanhamento da remessa (vale também no banco 1.11)
-const podeCarga = () => ehGestor() || S.b117, podeAcompanhar = ehGestor, veHist = ehGestor; // validade e CII à mão: todos (banco 1.17), com registro na Auditoria; histórico: só Líder e Admin
+const podeCarga = () => ehGestor() || S.b117, podeAcompanhar = ehGestor, veHist = ehGestor, vePainel = ehGestor; // validade e CII à mão: todos (banco 1.17), com registro na Auditoria; histórico e Painel: só Líder e Admin
 
 /* ------------------------------------------------------------------ interface básica */
 /* relógio do aparelho diferente do servidor: avisa uma vez por sessão (o servidor corrige o horário dos registros) */
@@ -850,7 +850,8 @@ function rail() {
   const pendH = S.hid.size ? hidsAtivos().filter(h => hidStatus(h) === 'pe').length : 0;
   const it = [['les', 'Extintores', pend], ['hid', 'Hidrantes', pendH]];
   if (S.b112) it.push(['req', 'Requisições', reqGrupos().length, 'requisições em aberto']);
-  it.push(['painel', 'Painel'], ['remessas', 'Remessas']);
+  if (vePainel()) it.push(['painel', 'Painel']); // no servidor também
+  it.push(['remessas', 'Remessas']);
   if (isAdmin() && S.aud && !estreito()) it.push(['aud', 'Auditoria']); // no celular fica dentro de Admin
   if (isAdmin()) it.push(['admin', 'Admin']); // só o Admin vê e, no servidor, só ele altera
   const antes = $('rail').querySelector('.nm'), de = antes && antes.getBoundingClientRect(), tela = rail.tela; rail.tela = S.view;
@@ -869,6 +870,7 @@ const btNovo = (act, txt) => `<button class="ghost novo" type="button" data-act=
 function centrarFiltro(v) { v.querySelectorAll('.seg > .on').forEach(b => { const s = b.parentElement; if (s.scrollWidth > s.clientWidth) s.scrollLeft = b.getBoundingClientRect().left - s.getBoundingClientRect().left - (s.clientWidth - b.offsetWidth) / 2; }); }
 function render() {
   if (!S.user) return;
+  if (S.view === 'painel' && !vePainel()) S.view = 'les'; // o perfil mudou com o app aberto
   rail(); pillSync();
   $('vTitle').textContent = TITULOS[S.view === 'admin' && S.asec === 'aud' && estreito() ? 'aud' : S.view];
   $('topExtra').innerHTML = S.view === 'les' ? btNovo('novoLe', 'Novo LE')
