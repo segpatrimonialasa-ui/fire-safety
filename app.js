@@ -162,7 +162,7 @@ const banco17 = () => S.bancoV >= '1.7';
 // envio das mangueiras para teste: só Admin e Líder, e só com o banco 1.7
 const podeMang = () => banco17() && ehGestor();
 // Operacional não altera validade e CII no cadastro nem o acompanhamento da remessa (vale também no banco 1.11)
-const podeCarga = () => ehGestor() || S.b117, podeAcompanhar = ehGestor, veHist = ehGestor, vePainel = ehGestor; // validade e CII à mão: todos (banco 1.17), com registro na Auditoria; histórico e Painel: só Líder e Admin
+const podeCarga = () => ehGestor() || S.b117, podeAcompanhar = ehGestor, veHist = ehGestor, vePainel = ehGestor, podeCadastrar = ehGestor; // validade e CII à mão: todos (banco 1.17), com registro na Auditoria; histórico, Painel e cadastro novo: só Líder e Admin
 
 /* ------------------------------------------------------------------ interface básica */
 /* relógio do aparelho diferente do servidor: avisa uma vez por sessão (o servidor corrige o horário dos registros) */
@@ -873,9 +873,9 @@ function render() {
   if (S.view === 'painel' && !vePainel()) S.view = 'les'; // o perfil mudou com o app aberto
   rail(); pillSync();
   $('vTitle').textContent = TITULOS[S.view === 'admin' && S.asec === 'aud' && estreito() ? 'aud' : S.view];
-  $('topExtra').innerHTML = S.view === 'les' ? btNovo('novoLe', 'Novo LE')
+  $('topExtra').innerHTML = S.view === 'les' && podeCadastrar() ? btNovo('novoLe', 'Novo LE')
     : S.view === 'remessas' && !(podeMang() && S.rview === 'mang') ? btNovo('novaRemessa', 'Nova remessa')
-    : S.view === 'hid' && S.hid.size ? btNovo('novoHid', 'Novo hidrante')
+    : S.view === 'hid' && S.hid.size && podeCadastrar() ? btNovo('novoHid', 'Novo hidrante')
     : S.view === 'painel' ? '<button class="ghost" type="button" data-act="comparar">Comparar</button>' : '';
   const v = $('view'), nova = S.vAnim !== S.view;
   S.vAnim = S.view; S.sub = '';
@@ -3655,7 +3655,7 @@ document.addEventListener('click', async e => {
     case 'salvarLe': return salvarLe(+d.n, t);
     case 'historico': return historico(+d.n);
     case 'reativar': { const n = +d.n; await gravarLe(n, {ativo: true}); render(); toast('LE ' + n + ' reativado.'); return sincronizar(); }
-    case 'novoLe': return novoLe();
+    case 'novoLe': return podeCadastrar() && novoLe();
     case 'criarLe': return criarLe(t);
     case 'cartaoLe': return baixarCartao(+d.n, t);
     case 'novoUsuario': return formUsuario(null);
@@ -3677,7 +3677,7 @@ document.addEventListener('click', async e => {
     case 'cancelarRem': return cancelarRem(d.id, t);
     case 'editarPreco': return editarPreco(d.pk);
     case 'salvarPreco': return salvarPreco(d.pk, t);
-    case 'novoHid': return novoHid();
+    case 'novoHid': return podeCadastrar() && novoHid();
     case 'criarHid': return criarHid(t);
     case 'editarHid': return editarHid(d.cod);
     case 'salvarHid': return salvarHidForm(t);
