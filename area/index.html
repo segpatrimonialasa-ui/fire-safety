@@ -12,7 +12,7 @@
 <title>Extintores e hidrantes</title>
 <link rel="icon" href="../icon-192.png" type="image/png">
 <link rel="preload" href="../fontes/inter.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="area.css?v=1.21.0">
+<link rel="stylesheet" href="area.css?v=1.23.1">
 </head>
 <body>
 <header><img src="../emblema.webp" alt="" width="40" height="40"><div><b>Segurança Patrimonial</b><small>Extintores e hidrantes</small></div><button type="button" id="casa" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.5 12 4l8.5 7.5M6 9.6V20h4.5v-5.5h3V20H18V9.6"/></svg>Menu</button></header>
@@ -42,6 +42,7 @@
       <div class="campo"><label for="relDet" id="relDetLb">Detalhe (opcional)</label><textarea id="relDet" rows="3" maxlength="300"></textarea></div>
       <div class="busca areas" data-area="rel" hidden></div>
       <div class="campo"><label for="relCon">Seu nome e ramal (opcional)</label><input id="relCon" maxlength="80"></div>
+      <div class="site" aria-hidden="true"><label for="relSite">Site (deixe em branco)</label><input type="text" id="relSite" name="website" tabindex="-1" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></div>
       <p class="erro" role="alert"></p>
       <button class="pri" type="submit">Enviar relato</button>
     </form>
@@ -55,6 +56,7 @@
       <div class="campo"><label for="troDet">Motivo (opcional)</label><textarea id="troDet" rows="3" maxlength="300"></textarea></div>
       <div class="busca areas" data-area="tro" hidden></div>
       <div class="campo"><label for="troCon">Seu nome e ramal (opcional)</label><input id="troCon" maxlength="80"></div>
+      <div class="site" aria-hidden="true"><label for="troSite">Site (deixe em branco)</label><input type="text" id="troSite" name="website" tabindex="-1" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></div>
       <p class="erro" role="alert"></p>
       <button class="pri" type="submit">Solicitar troca</button>
     </form>
@@ -69,6 +71,6 @@
 </main>
 <noscript><p>Ative o JavaScript para usar esta página, ou ligue para o ramal 7222.</p></noscript>
 <script src="../config.js"></script>
-<script src="area.js?v=1.21.0"></script>
+<script src="area.js?v=1.23.1"></script>
 </body>
 </html>

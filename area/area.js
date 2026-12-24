@@ -18,6 +18,7 @@ const SEM_REDE = 'Sem conexão. Nada se perdeu: tente de novo.', FALHA = `Não f
 const ERROS = {
   LOCAL: 'Escolha o número na lista.', PROBLEMA: 'Marque o que você viu.', DETALHE: 'Descreva o problema.', SIGLA: 'Escolha a sigla na lista ou deixe em branco.',
   LIMITE: `Muitos envios agora. Tente mais tarde ou ligue para o ramal ${RAMAL}.`, CHEIO: `Este local já tem vários relatos esperando a brigada. Se for urgente, ligue para o ramal ${RAMAL}.`,
+  CONFIRA: 'Confira os dados e toque no botão de novo.',
 };
 const PAUSA = {codigo: `Para enviar, leia o QR code da brigada ou ligue para o ramal ${RAMAL}.`, desligado: `O envio por aqui está pausado. Ligue para o ramal ${RAMAL}.`};
 const novoId = () => (crypto.randomUUID ? crypto.randomUUID() : 'a-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12));
@@ -139,7 +140,7 @@ async function listarAreas() {
   pediu = true;
   try {
     const r = await rpc('area_buscar', {p_tipo: 'AREA', p_texto: '', p_codigo: codigo}), L = r.lista;
-    envio(r.envio); // código antigo ou página pausada: avisa antes de a pessoa preencher
+    envio(r.envio); passe = r.passe || ''; // código antigo ou página pausada: avisa antes de a pessoa preencher
     siglas = L; Object.values(areas).forEach(a => { a.raiz.hidden = !L.length; });
   } catch (_) { pediu = false; }
 }
@@ -176,18 +177,24 @@ function onde(v) {
 const marcados = () => todos('#probs input:checked').map(i => i.value);
 function rotuloDetalhe() { $('relDetLb').textContent = marcados().includes('Outro') ? 'Descreva o problema' : 'Detalhe (opcional)'; }
 
-/* ---- envio: o mesmo número de envio é usado até dar certo, para nunca gravar duas vezes */
+/* ---- envio: o mesmo número de envio é usado até dar certo, para nunca gravar duas vezes. O número é um passe de uso único que o servidor
+   entrega junto com a lista de áreas; sem um guardado, a página pede outro na hora. novoId() só vale para o banco que ainda não entrega passe. */
 const pend = {};
+let passe = '';
+async function pegarPasse() { const p = passe; passe = ''; return p || (await rpc('area_buscar', {p_tipo: 'PASSE', p_texto: '', p_codigo: codigo})).passe || novoId(); }
 async function enviar(k, dados, titulo) {
   const f = k === 'rel' ? $('fRel') : $('fTro'), erro = f.querySelector('.erro'), bt = f.querySelector('.pri'), b = buscas[k], s = b.sel;
   const falta = !s ? 'LOCAL' : k === 'tro' ? '' : !dados.problemas.length ? 'PROBLEMA' : dados.problemas.includes('Outro') && !dados.detalhe ? 'DETALHE' : '', erra = falta || (dados.sigla === null ? 'SIGLA' : '');
   if (erra) { erro.textContent = ERROS[erra]; if (erra === 'LOCAL') b.foco(); else if (erra === 'DETALHE') $('relDet').focus(); return; }
   if (bt.disabled) return;
   const p = Object.assign({c: codigo, assunto: k === 'rel' ? 'irreg' : 'troca', tipo: s.tipo, local: s.v}, dados), chave = JSON.stringify(p);
-  if (!pend[k] || pend[k].chave !== chave) pend[k] = {chave, id: novoId()};
-  p.id = pend[k].id; erro.textContent = ''; bt.disabled = true; const tx = bt.textContent; bt.textContent = 'Enviando…';
+  if (!pend[k] || pend[k].chave !== chave) pend[k] = {chave, id: ''};
+  const n = pend[k], site = $(k + 'Site'); p.site = site.disabled ? '' : site.value; erro.textContent = ''; bt.disabled = true; const tx = bt.textContent; bt.textContent = 'Enviando…';
   try {
-    const r = await rpc('relatar', {p});
+    p.id = n.id = n.id || await pegarPasse();
+    let r = await rpc('relatar', {p});
+    if (r.erro === 'PASSE') { passe = ''; p.id = n.id = await pegarPasse(); r = await rpc('relatar', {p}); } // página aberta desde ontem: troca o passe e envia
+    if (r.erro === 'CONFIRA') site.disabled = true; // campo que a pessoa não vê e o celular preencheu sozinho: deixa de contar, e o toque seguinte envia
     if (!r.ok) { if (PAUSA[String(r.erro).toLowerCase()]) envio(String(r.erro).toLowerCase()); else erro.textContent = ERROS[r.erro] || FALHA; return; }
     delete pend[k]; f.reset(); b.limpar(); areas[k].limpar(); rotuloDetalhe();
     $('fimTit').textContent = titulo; $('fimTx').textContent = [nome(s), s.area].filter(Boolean).join(' · ') + '. Já está na lista da brigada.'; ir('fim'); $('fimTit').focus();

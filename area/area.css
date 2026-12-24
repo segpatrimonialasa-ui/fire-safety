@@ -32,6 +32,7 @@ input:focus,textarea:focus{border-color:var(--ink);outline:0}
 textarea{resize:vertical}
 .campo,fieldset,.busca{margin:0 0 20px;border:0;padding:0}
 .busca{position:relative}
+.site{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 .lupa{position:relative}
 .lupa svg{position:absolute;left:14px;top:16px;width:20px;height:20px;stroke:var(--mut);fill:none;stroke-width:1.8;stroke-linecap:round;pointer-events:none}
 .busca input:not([type=checkbox]){padding:12px 52px 12px 44px;font-variant-numeric:tabular-nums}
