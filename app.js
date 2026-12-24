@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.22.0';
+const VERSAO = '1.23.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -546,16 +546,25 @@ function novoPinDigitado(pin) {
   S.novoPin = pin; S.modoPin = 'novo2'; S.pin = ''; pontos();
   $('pinLabel').textContent = 'Repita para salvar'; avisoLogin(PIN_VALE, true);
 }
+// Chave aleatória deste aparelho, a mesma para todos que entram nele. Depois da primeira entrada, o servidor conta os erros de PIN
+// daqui separados dos de fora: quem erra o PIN de propósito em outro lugar não trava a pessoa neste aparelho
+async function chaveAparelho() {
+  let k = await kv.get('aparelho');
+  if (!k) { k = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join(''); await kv.set('aparelho', k); }
+  return k;
+}
 async function entrar(pin) {
   const email = $('loginEmail').value.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { erroLogin('Digite o e-mail cadastrado.'); return; }
   avisoLogin('Verificando…', true);
   try {
-    const r = await rpc('login', {p_email: email, p_pin: pin}, 15000);
+    const d = {p_email: email, p_pin: pin}, r = await rpc('login', {...d, p_aparelho: await chaveAparelho()}, 15000)
+      .catch(e => { if (SEM_FN.test(e.message)) return rpc('login', d, 15000); throw e; }); // banco de antes da 1.23: entra do jeito antigo
     S.online = true;
     if (!r.ok) {
-      erroLogin(r.erro === 'BLOQUEADO' && r.ate ? `Muitas tentativas. Bloqueado até ${fHora(r.ate)}. O Admin pode redefinir o PIN.`
-        : msgErro(r.erro));
+      erroLogin(r.erro !== 'BLOQUEADO' || !r.ate ? msgErro(r.erro)
+        : r.aparelho_novo ? `Muitas tentativas em aparelhos novos. Entre por um aparelho que você já usa ou depois das ${fHora(r.ate)}.`
+        : `Muitas tentativas. Bloqueado até ${fHora(r.ate)}. O Admin pode redefinir o PIN.`);
       return;
     }
     await kv.set('tok:' + email, r.token);
