@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.23.0';
+const VERSAO = '1.24.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -118,12 +118,22 @@ const S = {
   pin: '', pinOcupado: false, loginEmail: '', modoPin: 'entrar', novoPin: null,
   ultimoToque: Date.now(),
   idx: null, ult: null, abertas: null, inc: null, conf: new Map(), inv: null, pronto: '',
+  pontos: new Map(), pontosDesde: '', prep: null, b124: false, rd: null, dz: null,
   rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
   hid: new Map(), recolh: new Map(), irreg: new Map(), hidCiclo: null, hidTipos: [], hidLim: null, pview: 'ext', pgAb: new Set(), asec: '', bancoV: '', rview: 'ext', mfar: 'envio', msel: new Set(), hidOk: false, hidSemBanco: false, hidx: null,
   hq: '', hst: '', hgrupo: '', harea: '', hview: '', rc: null, hf: null,
   relatos: new Map(), b112: false, b114: false, relx: null, rqf: '', rsel: null, fotos: new Map(), sujo: false, feito: null, relAdm: null, irrRel: null, tano: null,
   pano: {}, panoCarr: {}, panoErr: {}, panoSem: {}, pmes: null, thCiclos: null, pAno: null, cmp: null, enviouEm: 0, mano: null, rmes: 0, rfr: '', hcobTodas: false, lc: {}, lcOn: null, remTent: 0,
 };
+
+/* Partes em arquivo separado: o próximo da ronda (PX) e os desenhos (DZ). Vêm do próprio aparelho, junto com o app.
+   Se não abrirem, a ronda fica sem sugestão e a não conformidade segue pela lista de nomes. */
+let PX = null, DZ = null;
+const arquivo = n => import(`./${n}.js?v=${VERSAO}`);
+async function abrirPartes() {
+  await Promise.all([arquivo('proximo').then(m => { PX = m; }), arquivo('desenhos').then(m => { DZ = m; })]).catch(() => {});
+  if (S.user && !sheetAberto() && !janelaAberta()) render();
+}
 
 /* Índice do mês atual: status de cada LE, recalculado quando algo muda */
 function indice() {
@@ -148,7 +158,7 @@ function indiceDe(lista, mes) {
   }
   return {mes, porLe, dias};
 }
-const invalidar = () => { S.idx = S.ult = S.abertas = S.inc = null; };
+const invalidar = () => { S.idx = S.ult = S.abertas = S.inc = S.prep = null; };
 function status(numero) {
   const e = indice().porLe.get(numero);
   if (e && e.ultima) return 'ok';
@@ -189,7 +199,7 @@ function sheet(html, fixa) {
   document.body.appendChild(d); const f = d.querySelector('.x'); if (f) f.focus({preventScroll: true}); agendarHist(); return d;
 }
 function fecharSheet(ja) {
-  S.sujo = false;
+  S.sujo = false; S.dz = null; if (ja !== true && S.view !== 'ronda') gpsSolta();
   document.querySelectorAll('.sheet:not(.sai)').forEach(s => {
     if (ja === true || semMovimento()) return s.remove();
     // saída curta: o que está saindo perde os nomes, para não ser confundido com a próxima ficha
@@ -619,10 +629,11 @@ async function confirmarNovoPin(pin) {
 }
 async function sair(volta) { // volta = a sessão caiu com a pessoa usando: o nome dela já vem escolhido
   const fx = $('faixa'); if (fx) fx.remove();
-  fecharSheet();
+  soltarBarra(); fecharSheet();
   const email = S.user ? S.user.email : '', tk = S.token;
   if (tk && navigator.onLine && !S.sincronizando && !S.fila.some(i => i.email === email) && !LOC.cien[email] && !LOC.itens.some(i => i.e === email)) rpc('sair', {p_token: tk}).catch(() => {});
   fecharJanela(); esquecerSessao();
+  gpsDesliga(); S.rd = null;
   S.user = null; S.token = null; S.rem = null; S.remEm = 0; S.relAdm = null; S.rsel = null; S.usuarios = null; S.destinatarios = null; S.aud = null;
   await limparChaves().catch(() => {}); await soltarChaves().catch(() => {}); enviarLocais().catch(() => {});
   $('view').textContent = ''; $('eu').textContent = ''; // a tela anterior (contatos, usuários) não fica escondida atrás do PIN
@@ -693,8 +704,9 @@ function verificarInatividade() {
 }
 
 /* ------------------------------------------------------------------ fila e sincronização */
-async function enfileirar(tipo, dados) {
+async function enfileirar(tipo, dados, espera) { // espera: tempo em que ainda dá para desfazer; antes disso não sai do aparelho
   const item = {chave: uuid(), tipo, dados, token: S.token, email: S.user.email, criado: new Date().toISOString(), erro: null, tentativas: 0};
+  if (espera) item.seg = Date.now() + espera;
   await DB.put('fila', item);
   S.fila.push(item); S.relx = null;
   pillSync();
@@ -714,6 +726,7 @@ async function enviarFila() {
   // envia agrupado por quem registrou: o servidor grava o inspetor pelo token
   const grupos = new Map();
   for (const it of S.fila) {
+    if (segurado(it)) continue;
     if (it.erro === 'SESSAO_INVALIDA' && it.email !== (S.user && S.user.email)) continue;
     if (it.erro === 'SESSAO_INVALIDA' && S.user && it.email === S.user.email) it.token = S.token;
     if (!grupos.has(it.token)) grupos.set(it.token, []);
@@ -767,6 +780,7 @@ async function enviarFila() {
     }
   }
 }
+const guardarListas = () => kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos, b117: S.b117, b124: S.b124});
 async function baixar() {
   if (!S.user) return;
   // hidrantes chegaram na v1.3: quem ainda não tem o cadastro baixa tudo uma vez
@@ -792,7 +806,8 @@ async function baixar() {
   if (r.destinatarios) S.destinatarios = r.destinatarios;
   if (r.usuario) { if (LOC.cien[r.usuario.email]) r.usuario.ciente_em = LOC.cien[r.usuario.email]; S.user = Object.assign(S.user || {}, r.usuario); await kv.set('usr:' + r.usuario.email, r.usuario); await receberAparencia(r.usuario.aparencia); desenharEu(); receberFoto(r.usuario).catch(() => {}); }
   if (completoHid) S.b117 = !!r.nc_antigas;
-  await kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos, b117: S.b117});
+  S.b124 = !!r.v124;
+  await guardarListas();
   S.ultimaSync = r.agora; await kv.set('ultimaSync', r.agora);
   avisarRelogio(Date.parse(r.agora) - Date.now());
   // guarda só o mês atual e o anterior, e a última não conformidade ainda aberta, de qualquer data
@@ -806,6 +821,14 @@ async function baixar() {
     S.reinc = await rpc('reincidencia', {p_token: S.token}, 60000) || {};
     await kv.set('reinc', S.reinc); await kv.set('reincEm', {em: Date.now(), mes: mesDe(Date.now())});
   }
+  if (r.v124) await baixarPontos().catch(() => {}); // sem eles a ronda segue pelo nome do local e pelo costume
+}
+const PONTOS_MS = 8 * 36e5;
+function receberPontos(r) { S.pontos = new Map((r.pontos || []).map(([n, lat, lng, m]) => [n, {lat, lng, m}])); S.pontosDesde = r.desde || ''; S.prep = null; }
+async function baixarPontos() {
+  if (Date.now() - (await kv.get('pontosEm') || 0) < PONTOS_MS) return;
+  const r = await rpc('pontos_le', {p_token: S.token}, 60000);
+  receberPontos(r); await kv.set('pontos', r); await kv.set('pontosEm', Date.now());
 }
 async function sincronizar() {
   if (!temConfig() || S.sincronizando) return;
@@ -863,8 +886,12 @@ function rail() {
 function desliza(el, de) {
   if (!el || !el.animate || semMovimento()) return;
   const p = el.getBoundingClientRect(); if (!p.width || !de.width) return;
-  el.animate([{transform: `translate(${de.left - p.left}px,${de.top - p.top}px)`}, {transform: 'none'}], {duration: 260, easing: 'cubic-bezier(.2,.7,.2,1)'});
+  el.animate([{transform: `translate(${de.left - p.left}px,${de.top - p.top}px) scaleX(${de.width / p.width})`}, {transform: 'none'}], {duration: 260, easing: 'cubic-bezier(.2,.7,.2,1)'});
 }
+// abas: o traço desliza até a escolhida. ops: [chave, nome, quantidade]
+const abas = (attr, atual, ops, rot = 'Visão') => `<div class="abas" role="group" aria-label="${rot}">${ops.map(([k, t, n]) => `<button type="button" ${attr}="${k}" class="${k === atual ? 'on' : ''}" aria-pressed="${k === atual}">${k === atual ? '<i class="fil"></i>' : ''}${t}${n ? `<b>${n}</b>` : ''}</button>`).join('')}</div>`;
+const ondeAba = raiz => { const f = raiz.querySelector('.abas .fil'); return f && f.getBoundingClientRect(); };
+function deslizaAba(raiz, de) { const f = raiz.querySelector('.abas .fil'); if (f && de) desliza(f, {left: de.left, width: de.width, top: f.getBoundingClientRect().top}); }
 const btNovo = (act, txt) => `<button class="ghost novo" type="button" data-act="${act}" aria-label="${txt}"><span>${txt}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>`;
 // filtro ativo sempre à vista no celular
 function centrarFiltro(v) { v.querySelectorAll('.seg > .on').forEach(b => { const s = b.parentElement; if (s.scrollWidth > s.clientWidth) s.scrollLeft = b.getBoundingClientRect().left - s.getBoundingClientRect().left - (s.clientWidth - b.offsetWidth) / 2; }); }
@@ -1049,7 +1076,7 @@ function abertasLe() {
 }
 // nome curto de cada item da lista de não conformidades; item novo aparece com o próprio nome
 const ASSUNTOS = [[/^LE - Local/i, 'LE não existe'], [/^extintor vencido/i, 'Vencidos', 'Vencido'], [/^extintor usado/i, 'Usados', 'Usado'], [/fora do local/i, 'Fora do local'], [/^falta extintor|não está no local/i, 'Não está no local'], [/obstru/i, 'Local obstruído'],
-  [/placa/i, 'Falta placa'], [/suporte/i, 'Falta suporte'], [/pintura/i, 'Pintura do piso'], [/lacre/i, 'Lacre'], [/manômetro/i, 'Manômetro'], [/mangueira|bico/i, 'Mangueira ou bico'], [/rótulo/i, 'Rótulo']];
+  [/placa/i, 'Falta placa'], [/suporte.*ch[aã]o/i, 'Falta suporte de chão'], [/suporte/i, 'Falta suporte de parede'], [/falta.*pintura/i, 'Falta pintura no piso'], [/pintura/i, 'Pintura do piso apagada'], [/lacre/i, 'Lacre'], [/manômetro/i, 'Manômetro'], [/mangueira|bico/i, 'Mangueira ou bico'], [/rótulo/i, 'Rótulo']];
 const assunto = (x, um) => { const a = ASSUNTOS.find(([r]) => r.test(x)); return a ? (um && a[2]) || a[1] : x; };
 const VENC_NC = x => /^extintor vencido/i.test(x);
 const reincAb = (n, it) => reincNc(n).filter(([k, v]) => v >= 2 && it.includes(k));
@@ -1092,36 +1119,51 @@ function linhaTratLe(l, at, it, d) {
   return `<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${pCii}${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${tx ? `<span class="sub red">${esc(tx)}</span>` : ''}</span>` +
     `<span class="r"><span class="ha">${quando}</span>${re.length && at !== 'rc' ? '<span class="q">reincidente</span>' : ''}${pt ? '<span class="q">troca pedida</span>' : ''}${fila ? '<span class="q">na fila</span>' : ''}</span></button>`;
 }
-function abrirLe(n) {
+// o que vale para o LE na hora de registrar: validade, relato da área, conferência do dia e o que está em aberto
+function situar(n) {
+  const l = S.les.get(n), ult = ultimoRegistro(n), inc = incons().get(n), vm = mesValidade(l.validade), conf = !!inc && S.conf.get(n) === chaveConf(n);
+  S.sel = null; S.foto = null; S.selRel = relLe(n);
+  S.selVenc = !!vm && vm < mesDe(Date.now()); S.valOk = conf && inc.some(([k]) => k === 'venc');
+  S.prevNc = !ult || ult.status !== 'nc' ? null : S.valOk ? Object.assign({}, ult, {tipos: ult.tipos.filter(t => !VENC_NC(t))}) : ult; // validade conferida: o apontamento de vencido cai
+  return inc && !conf ? inc : null; // inconsistência que ainda falta conferir
+}
+/* o que impede o Conforme em um toque: [frase, botão, ação]. Nada = pode. Vale o que situar(n) deixou pronto */
+function impede(inc) {
+  const x = exigeCorrecao();
+  return inc ? ['O cadastro deste extintor precisa ser conferido antes.', 'Conferir agora', 'conferirLe']
+    : x.troca ? [S.selVenc ? 'Extintor vencido só fica conforme depois da troca.' : 'Extintor usado só fica conforme depois da troca.', 'Registrar a troca', 'trocarLe']
+    : S.selRel.length ? ['A área relatou um problema neste extintor.', 'Responder o relato', 'registrarOk']
+    : x.itens.length ? ['Há problema em aberto. Marque o que já foi corrigido para liberar o Conforme.', DZ ? 'Ver no desenho' : 'Ver o problema', 'registrarNc'] : null;
+}
+const RISCO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="risca" d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const btConforme = n => `<button type="button" class="bt-ok" data-act="conformeJa" data-n="${n}">${RISCO}<span>Conforme</span></button>`;
+function abrirLe(n, v) { // v = resultado já escolhido
   const l = S.les.get(n); if (!l) return;
   const e = indice().porLe.get(n);
   let sit = '';
   if (e && e.ultima) sit = `${fDataHora(e.ultima.feito_em)}${e.ultima.tipos && e.ultima.tipos.length ? ' · ' + esc(e.ultima.tipos.join(', ')) : ''}${e.n > 1 ? ` · ${e.n - 1} reinspeç${e.n > 2 ? 'ões' : 'ão'}` : ''}`;
   else if (e && e.ag) sit = `Desde ${fData(e.ag.feito_em)}${e.ag.motivo ? ' · ' + esc(e.ag.motivo) : ''}`;
-  const ult = ultimoRegistro(n), prevNc = ult && ult.status === 'nc' ? ult : null, reinsp = !!(e && e.ultima);
-  const inc = incons().get(n), conf = !!inc && S.conf.get(n) === chaveConf(n), valOk = conf && inc.some(([k]) => k === 'venc');
+  const inc = situar(n), ult = ultimoRegistro(n), reinsp = !!(e && e.ultima), um = !reinsp && !impede(inc);
   if (ult && !reinsp) sit = (sit ? sit + '<br>' : '') + `Último registro: ${nomeSit(ult.status)} em ${fData(ult.feito_em)}${ult.tipos && ult.tipos.length ? ' · ' + esc(ult.tipos.join(', ')) : ''}`;
-  const vm = mesValidade(l.validade), hoje = mesDe(Date.now());
-  const venc = !!vm && vm < hoje, rl = relLe(n), pt = relTro(n);
+  const hoje = mesDe(Date.now()), rl = S.selRel, pt = relTro(n);
   if (rl.length) sit = 'Relato da área, ainda sem atendimento' + (sit ? '<br>' + (reinsp ? nomeSit(e.ultima.status) + ' em ' : '') + sit : '');
   const sel = stLe(n), selTx = sel === 'ok' ? 'Conforme' : sel === 'pe' ? 'Pendente em ' + nomeMes(hoje).split(' ')[0] : stTx[sel];
-  sheet(cab((l.area || 'Área não informada') + (l.grupo ? ' · ' + l.grupo : ''), 'LE ' + l.numero) +
+  const d = sheet(cab((l.area || 'Área não informada') + (l.grupo ? ' · ' + l.grupo : ''), 'LE ' + l.numero) +
     `<p class="onde">${esc(l.localizacao || 'Localização não informada')}</p>` +
     `<div class="sit"><span class="st ${sel}"><i>${sel === 'ok' ? CK : sel === 'nc' ? '!' : ''}</i>${selTx}</span>${sit ? `<span class="note">${sit}</span>` : ''}</div>` +
     `<dl class="kv">` +
     `<dt>Extintor</dt><dd>${l.tipo ? esc(l.tipo) + ' ' + esc(fCarga(l)) : 'Não informado'}${l.cii ? ' · CII ' + esc(l.cii) : ''}</dd>` +
-    `<dt>Validade</dt><dd id="leVal">${txValidade(l, valOk)}</dd></dl>` +
+    `<dt>Validade</dt><dd id="leVal">${txValidade(l, S.valOk)}</dd></dl>` +
     caixaRel('rle', n, rl.concat(pt)) +
     (pt.length && S.b112 ? `<button class="sec full" type="button" data-act="trocarLe" data-n="${n}">Registrar a troca pedida</button>` : '') +
     `<h3 class="sh3">${reinsp ? 'Reinspeção' : 'Registrar inspeção'}</h3>` +
-    `<div class="opts" role="radiogroup" aria-label="Resultado">${[['ok', 'Conforme'], ['nc', 'Não conforme'], ['ag', 'Aguardando inspeção']].map(([v, t]) => `<button type="button" class="opt" data-v="${v}" role="radio" aria-checked="false">${t}${ult && ult.status === v ? '<small>último registro</small>' : ''}</button>`).join('')}</div>` +
-    `<div id="det"></div><button class="pri" id="salvarInsp" type="button" disabled data-n="${n}">Salvar inspeção</button>` +
+    `<div class="reg${um ? ' um' : ''}">${um ? btConforme(n) : ''}<div class="opts" role="radiogroup" aria-label="Resultado">${[['ok', 'Conforme'], ['nc', 'Não conforme'], ['ag', 'Aguardando inspeção']].map(([v, t]) => `<button type="button" class="opt" data-v="${v}" role="radio" aria-checked="false">${t}${ult && ult.status === v ? '<small>último registro</small>' : ''}</button>`).join('')}</div>${um ? '<button type="button" class="link" data-act="registrarOk">Conforme com observação</button>' : ''}</div>` +
+    `<div id="det"></div><button class="pri fixo" id="salvarInsp" type="button" disabled data-n="${n}">Salvar inspeção</button>` +
     `<dl class="kv pe"><dt>Reincidência</dt><dd>${textoReinc(n)}</dd></dl>` +
     `<div class="mais${S.b112 && veHist() ? ' tres ficha' : ''}">${S.b112 ? `<button class="sec" type="button" data-act="trocarLe" data-n="${n}">Trocar extintor</button>` : ''}<button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button>${veHist() ? `<button class="sec" type="button" data-act="historico" data-n="${n}">Histórico</button>` : ''}</div>`);
-  S.sel = null; S.foto = null; S.selVenc = venc; S.selRel = rl; S.valOk = valOk;
-  S.prevNc = prevNc && valOk ? Object.assign({}, prevNc, {tipos: prevNc.tipos.filter(t => !VENC_NC(t))}) : prevNc; // validade conferida: o apontamento de vencido cai
-  mostrarContatos();
-  if (inc && !conf) conferirLe(n, inc);
+  mostrarContatos(); gpsLiga();
+  if (inc) return conferirLe(n, inc);
+  if (v) { d.firstElementChild.classList.add('foco'); detalhe(v); } // veio da ronda ou do Resolver: direto ao que interessa
 }
 function txValidade(l, conferida) {
   const v = mesValidade(l.validade), hoje = mesDe(Date.now()), t = fValidade(l.validade);
@@ -1133,7 +1175,9 @@ const exigeCorrecao = () => ({troca: S.selVenc || !!(S.prevNc && S.prevNc.tipos.
 function detalhe(v) {
   S.sel = v;
   document.querySelectorAll('.opt').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-checked', b.dataset.v === v); });
-  const n = $('salvarInsp').dataset.n, x = v === 'ok' ? exigeCorrecao() : {itens: []};
+  const n = $('salvarInsp').dataset.n, x = v === 'ok' ? exigeCorrecao() : {itens: []}, bt = $('salvarInsp');
+  const reg = document.querySelector('.sheet:not(.sai) .reg'); reg.classList.remove('um');
+  S.dz = null; bt.textContent = 'Salvar inspeção'; bt.classList.remove('verde');
   $('salvarInsp').classList.toggle('hide', !!x.troca);
   if (x.troca) {
     $('det').innerHTML = `<p class="note">Vencido ou usado, o extintor só fica conforme com a troca.</p><button class="pri" type="button" data-act="trocarLe" data-n="${n}">Registrar a troca</button>` +
@@ -1143,20 +1187,60 @@ function detalhe(v) {
   let h = '';
   if (v === 'ok') {
     if (S.selRel.length) h += `<span class="lb">Relato da área: ${esc(problemasDe(S.selRel).join(', '))}</span><div class="checks dois"><label class="ck"><input type="radio" name="relRes" value="corrigido">Problema corrigido</label><label class="ck"><input type="radio" name="relRes" value="nao_encontrado">Problema não encontrado</label></div>`;
-    if (x.itens.length) h += `<span class="lb">O que foi corrigido</span><div class="checks">${x.itens.map(t => `<label class="ck"><input type="checkbox" name="corr" value="${esc(t)}">${FORA_LOCAL(t) ? 'Extintor voltou ao local' : esc(t)}</label>`).join('')}</div>`;
+    if (x.itens.length) h += `<span class="lb">O que foi corrigido</span>${abasNc()}<div class="checks nomes">${x.itens.map(t => `<label class="ck"><input type="checkbox" name="corr" value="${esc(t)}">${FORA_LOCAL(t) ? 'Extintor voltou ao local' : esc(t)}</label>`).join('')}</div>`;
   }
   if (v === 'nc') {
     const tv = S.selVenc ? TIPO_VENCIDO() : null, ab = S.prevNc ? S.prevNc.tipos : [];
     const marcados = new Set(ab.concat(problemasDe(S.selRel).map(p => REL_NC[p] || p).filter(t => tv || !VENC_NC(t)))); // com a validade em dia, "vencido" passa pela trava
     if (S.selRel.length) h += `<p class="note">Ao salvar, o relato da área fica confirmado.</p>`;
     if (tv) marcados.add(tv);
-    h += `<span class="lb">Não conformidades</span>${ab.length ? '<p class="note" style="margin:-4px 0 10px">Desmarque só o que já foi corrigido.</p>' : ''}<div class="checks">${[...new Set(S.ncTipos.concat(ab))].map(t => { const a = ab.includes(t); return `<label class="ck"><input type="checkbox" value="${esc(t)}"${marcados.has(t) ? ' checked' : ''}${a || t === tv ? ' data-ab="1"' : ''}><span>${esc(t)}${a ? `<small>Em aberto desde ${fData(S.prevNc.feito_em).slice(0, 5)}</small>` : ''}</span></label>${FORA_LOCAL(t) ? `<div class="loc${marcados.has(t) ? '' : ' hide'}"><label>Local encontrado${a ? ' (opcional)' : ''}<input class="in" data-loc="${a ? '' : '1'}" maxlength="120" autocomplete="off"></label>${FALTA_LOCAL(t) ? '<label class="ck"><input type="checkbox" class="nao">Não foi encontrado</label>' : ''}</div>` : ''}`; }).join('')}</div>`;
+    h += `<span class="lb">Qual é o problema?</span>${ab.length ? '<p class="note" style="margin:-4px 0 10px">O que está em aberto já vem marcado. Desmarque só o que foi corrigido.</p>' : ''}${abasNc()}<div class="checks nomes">${tiposNc(S.les.get(+n), ab).map(t => { const a = ab.includes(t); return `<label class="ck"><input type="checkbox" value="${esc(t)}"${marcados.has(t) ? ' checked' : ''}${a || t === tv ? ' data-ab="1"' : ''}><span>${esc(t)}${a ? `<small>Em aberto desde ${fData(S.prevNc.feito_em).slice(0, 5)}</small>` : ''}</span></label>${FORA_LOCAL(t) ? `<div class="loc${marcados.has(t) ? '' : ' hide'}"><label>Local encontrado${a ? ' (opcional)' : ''}<input class="in" data-loc="${a ? '' : '1'}" maxlength="120" autocomplete="off"></label>${FALTA_LOCAL(t) ? '<label class="ck"><input type="checkbox" class="nao">Não foi encontrado</label>' : ''}</div>` : ''}`; }).join('')}</div>`;
     h += `<span class="lb">Foto (opcional)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>`;
   }
   if (v === 'ag') h += `<span class="lb">Motivo</span><div class="checks">${S.motivos.map(t => `<label class="ck"><input type="radio" name="mot" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
   h += `<div class="fld"><label for="obs">Observação (opcional)</label><textarea class="in" id="obs" rows="2" maxlength="500"></textarea></div>`;
   $('det').innerHTML = h;
-  $('salvarInsp').disabled = false;
+  bt.disabled = false;
+  if (v === 'nc' || x.itens.length) desenhoNc(S.les.get(+n), v === 'nc' ? tiposNc(S.les.get(+n), S.prevNc ? S.prevNc.tipos : []) : x.itens);
+  if (reg.offsetHeight) reg.scrollIntoView({block: 'start', behavior: semMovimento() ? 'auto' : 'smooth'}); // o desenho e o botão cabem na mesma tela
+}
+/* ------------------------------------------------------------------ problema pelo desenho ou pelo nome (pedido do Samuel, 25/12)
+   O desenho e a lista mexem nas mesmas caixas: as regras e a gravação são as mesmas de sempre. A escolha entre os dois fica no aparelho. */
+const PINTURA = t => /pintura/i.test(t);
+const tiposNc = (l, ab) => [...new Set(S.ncTipos.concat(ab))].filter(t => ab.includes(t) || !(PINTURA(t) && l.piso === false)); // local que não exige pintura no piso
+const NORMA_PISO = 'A IT 15 dos Bombeiros pede a pintura em garagem, fabricação, depósito, movimentação de mercadorias e grande varejo.';
+const ncPorNome = () => { try { return localStorage.getItem('fs-nc') === 'nome'; } catch (_) { return false; } };
+const NC_VER = [['', 'No desenho'], ['nome', 'Pelo nome']];
+const abasNc = () => DZ ? abas('data-ncver', ncPorNome() ? 'nome' : '', NC_VER, 'Como escolher') + '<div id="dz"></div>' : '';
+const caixaNc = t => [...document.querySelectorAll('#det .nomes>.ck>input')].find(i => i.value === t);
+function verNc(modo) {
+  try { localStorage.setItem('fs-nc', modo); } catch (_) {}
+  const de = ondeAba($('det')); document.querySelector('#det .abas').outerHTML = abas('data-ncver', modo, NC_VER, 'Como escolher'); deslizaAba($('det'), de);
+  mostrarNc();
+}
+function mostrarNc() { const nome = ncPorNome(); $('dz').classList.toggle('hide', nome); document.querySelector('#det .nomes').classList.toggle('so', !nome); if (S.dz) S.dz.pinta(); }
+function desenhoNc(l, tipos) {
+  const bt = $('salvarInsp'), ok = S.sel === 'ok', desde = S.prevNc ? 'desde ' + fData(S.prevNc.feito_em).slice(0, 5) : '';
+  const marcas = () => tipos.map(caixaNc).filter(i => i && i.checked);
+  const rodape = () => { // o botão diz o que vai acontecer
+    if (ok) return;
+    const n = marcas().length, livre = !n && S.prevNc && !S.selRel.length;
+    bt.textContent = livre ? 'Tudo corrigido: registrar conforme' : n ? `Registrar ${plural(n, 'problema', 'problemas')}` : 'Salvar inspeção'; bt.classList.toggle('verde', !!livre);
+  };
+  if (!DZ) { S.dz = {pinta: rodape}; return rodape(); }
+  const fora = () => !ok && tipos.some(t => FALTA_LOCAL(t) && caixaNc(t).checked), noExt = ['mangueira', 'validade', 'rotulo', 'lacre', 'manometro'];
+  const semPiso = async () => { await gravarLe(l.numero, {piso: false}); toast(`Anotado: o LE ${l.numero} não exige pintura no piso.`, 4000); sincronizar(); if (S.sel === 'nc' && $('dz')) { const m = marcas().map(i => i.value); detalhe('nc'); document.querySelectorAll('#det .nomes>.ck>input').forEach(c => { if (c.checked !== m.includes(c.value)) c.click(); }); } };
+  const Q = DZ.quadro($('dz'), {
+    def: DZ.defExt(l.tipo), svg: DZ.extintor({tipo: l.tipo || '', validade: l.validade ? fValidade(l.validade) : ''}), itens: tipos.map(t => [t, DZ.parteExt(t), assunto(t, true)]),
+    ler: t => { const c = caixaNc(t), ab = ok || c.dataset.ab; return ok ? (c.checked ? {e: 'certo', s: 'corrigido'} : {e: 'ruim', s: desde}) : c.checked ? {e: 'ruim', s: ab && t !== TIPO_VENCIDO() ? desde : ''} : c.dataset.ab ? {e: 'certo', s: 'corrigido'} : {e: '', s: ''}; },
+    tocar: t => { vibrar(12); caixaNc(t).click(); },
+    trava: k => fora() && noExt.includes(k),
+    mais: ehGestor() && S.b124 && !ok && l.piso == null ? {piso: {nota: NORMA_PISO, acoes: [['Este local não exige', semPiso]]}} : {},
+    classe: () => ({sem: fora(), obst: !ok && tipos.some(t => /obstru/i.test(t) && caixaNc(t).checked)}),
+  });
+  S.dz = {pinta: () => { Q.pinta(); rodape(); const m = $('ncSel'); if (m) m.textContent = ok ? '' : marcas().map(i => i.value).join('. ') + (marcas().length ? '.' : 'Toque na parte com problema, no desenho ou no nome.'); }};
+  if (!ok) $('dz').insertAdjacentHTML('beforeend', '<p class="note" id="ncSel" aria-live="polite"></p>');
+  mostrarNc();
 }
 
 /* ------------------------------------------------------------------ inconsistências do extintor (pedido do Samuel, 23/12)
@@ -1215,7 +1299,7 @@ function corrigirVal(n, cx) {
       gravarLe(n, {validade: ultimoDia(x)}).then(() => {
         S.conf.set(n, chaveConf(n)); d.fechar();
         if (!cx) { abrirLe(n); if (!venc) detalhe('ok'); }
-        else if ($('leVal')) { $('leVal').innerHTML = txValidade(S.les.get(n)); if (venc) { S.selVenc = S.sujo = cx.checked = true; cx.dataset.ab = '1'; } }
+        else if ($('leVal')) { $('leVal').innerHTML = txValidade(S.les.get(n)); if (venc) { S.selVenc = S.sujo = cx.checked = true; cx.dataset.ab = '1'; if (S.dz) S.dz.pinta(); } }
         toast(venc ? 'Validade corrigida: extintor vencido.' : 'Validade corrigida: extintor em dia.', 4000);
         sincronizar();
       }, e => { ocupado(b, false); toast('Não foi possível salvar no aparelho: ' + e.message); });
@@ -1259,8 +1343,66 @@ async function reduzirFoto(file, max = 1280, qual = 0.7) {
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', qual);
 }
+/* ------------------------------------------------------------------ registrar com desfazer (pedido do Samuel, 25/12)
+   O registro é salvo no aparelho na hora e só segue para o servidor 5 segundos depois: até lá, Desfazer apaga como se não tivesse existido. */
+const DESFAZER_MS = 5000, desfeitos = new Set(), segurado = i => i.seg > Date.now() && i.seg - Date.now() <= DESFAZER_MS;
+const vibrar = ms => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {} };
+async function gravarInsp(d, foto) {
+  const insp = {id: uuid(), le: d.le, status: d.status, tipos: d.tipos || [], motivo: d.motivo || null, obs: d.obs || null, inspetor: S.user.email, feito_em: new Date().toISOString(), pendente: true};
+  const env = Object.assign({id: insp.id, le: insp.le, status: insp.status, tipos: insp.tipos, motivo: insp.motivo, obs: insp.obs, feito_em: insp.feito_em}, d.mais);
+  await DB.put('insp', insp); S.insp.set(insp.id, insp); invalidar();
+  const itens = [await enfileirar('insp', env, DESFAZER_MS)];
+  if (foto) itens.push(await enfileirar('foto', {id: insp.id, dados: foto}, DESFAZER_MS));
+  S.feito = {k: insp.le, t: Date.now()}; anotarLocal(insp.id);
+  return {insp, itens};
+}
+async function desfazerInsp(g) {
+  if (!g.itens.every(i => S.fila.includes(i) && segurado(i))) { toast('Este registro já seguiu. Se precisar, registre de novo.', 4000); return false; }
+  const id = g.insp.id;
+  S.fila = S.fila.filter(i => !g.itens.includes(i)); S.insp.delete(id); S.feito = S.relx = null; invalidar();
+  desfeitos.add(id); LOC.itens = LOC.itens.filter(i => i.id !== id); salvarLoc();
+  await DB.delMany('fila', g.itens.map(i => i.chave)); await DB.del('insp', id);
+  pillSync(); return true;
+}
+/* a barra fica à mão durante o tempo de desfazer. "volta" = o que mostrar depois de desfeito */
+let BARRA = null;
+function barra(txt, g, volta) {
+  tirarBarra();
+  const d = document.createElement('div'); d.id = 'barra'; d.setAttribute('role', 'status');
+  d.innerHTML = `<span>${esc(txt)}</span><button type="button">Desfazer</button><i style="--t:${DESFAZER_MS}ms"></i>`;
+  d.lastElementChild.previousElementSibling.onclick = async e => { e.stopPropagation(); marcarUso(); tirarBarra(); if (await desfazerInsp(g)) { volta(); toast(`LE ${g.insp.le}: registro desfeito.`); } };
+  document.body.appendChild(d);
+  BARRA = {d, g, t: setTimeout(() => { tirarBarra(); sincronizar(); }, DESFAZER_MS + 50)};
+}
+function tirarBarra() { if (!BARRA) return; clearTimeout(BARRA.t); BARRA.d.remove(); BARRA = null; }
+// a pessoa saiu ou guardou o aparelho: o registro segue agora, sem esperar
+function soltarBarra() {
+  if (!BARRA) return;
+  BARRA.g.itens.forEach(i => { i.seg = 0; }); tirarBarra();
+  if (navigator.onLine) sincronizar();
+}
+// salvo: fecha a ficha, mostra a barra e, na ronda, passa para o próximo
+function registrado(g, txt) {
+  const n = g.insp.le, r = S.view === 'ronda' ? S.rd : null;
+  if (r) { r.le = null; r.fez = (r.fez || 0) + 1; }
+  fecharSheet(); render(); if (r) scrollTo(0, 0);
+  barra(txt + (S.online ? '' : ', salvo no aparelho'), g, () => { if (r && S.view === 'ronda' && S.rd === r) { r.le = n; r.fez--; } render(); });
+}
+async function conformeJa(n, btn) {
+  if (btn.disabled || btn.classList.contains('foi')) return;
+  const inc = situar(n); if (impede(inc)) return abrirLe(n); // mudou desde que a tela abriu
+  btn.classList.add('foi'); btn.querySelector('span').textContent = 'Registrado'; vibrar(20);
+  let g; try { g = await gravarInsp({le: n, status: 'ok', obs: S.valOk ? 'Validade conferida: ' + fValidade(S.les.get(n).validade) : null, mais: S.valOk ? {validade_conferida: true} : {}}); }
+  catch (e) { btn.classList.remove('foi'); btn.querySelector('span').textContent = 'Conforme'; return toast('Não foi possível salvar no aparelho: ' + e.message); }
+  await new Promise(r => setTimeout(r, semMovimento() ? 60 : 420)); // o tempo de ver o certo ser riscado
+  registrado(g, `LE ${n} conforme`);
+}
+
 async function salvarInspecao(n, btn) {
   if (!S.sel) return;
+  if (S.sel === 'nc' && S.prevNc && !S.selRel.length && !document.querySelector('#det .nomes>.ck>input:checked')) { // tudo o que estava em aberto foi corrigido
+    detalhe('ok'); document.querySelectorAll('#det input[name=corr]').forEach(i => { i.checked = true; }); if (S.dz) S.dz.pinta();
+  }
   const conf = S.valOk && S.sel !== 'ag' ? 'Validade conferida: ' + fValidade(S.les.get(n).validade) : '';
   let tipos = [], motivo = null, corrigidos = [], auto = '', relRes = '';
   if (S.sel === 'ok') {
@@ -1290,24 +1432,15 @@ async function salvarInspecao(n, btn) {
   if (EXIGE_TEXTO(motivo || '') && !$('obs').value.trim()) { toast('Escreva o motivo na observação.'); $('obs').focus(); return; }
   ocupado(btn, true, 'Salvando…');
   const obs = [conf, auto, ($('obs').value || '').trim()].filter(Boolean).join(' · ').slice(0, 500) || null;
-  const insp = {id: uuid(), le: n, status: S.sel, tipos, motivo, obs, inspetor: S.user.email, feito_em: new Date().toISOString(), pendente: true};
-  const env = {id: insp.id, le: n, status: insp.status, tipos, motivo, obs, feito_em: insp.feito_em};
+  const env = {};
   if (conf) env.validade_conferida = true; // o servidor confere a data e fecha o "vencido" sem contar como resolvido
   if (corrigidos.length) env.corrigidos = corrigidos;
   if (S.sel === 'ok' && S.prevNc) env.corrige = S.prevNc.id;
   if (S.selRel.length && S.sel !== 'ag') { env.relatos = S.selRel.map(x => x.id); if (relRes) env.relato_res = relRes; }
-  try {
-    await DB.put('insp', insp);
-    S.insp.set(insp.id, insp); invalidar();
-    await enfileirar('insp', env); S.feito = {k: n, t: Date.now()}; anotarLocal(insp.id);
-    if (S.foto && S.sel === 'nc') await enfileirar('foto', {id: insp.id, dados: S.foto});
-  } catch (e) {
-    ocupado(btn, false); toast('Não foi possível salvar no tablet: ' + e.message); return;
-  }
+  let g; try { g = await gravarInsp({le: n, status: S.sel, tipos, motivo, obs, mais: env}, S.sel === 'nc' ? S.foto : null); }
+  catch (e) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + e.message); return; }
   S.foto = null;
-  fecharSheet(); render();
-  toast(S.online ? 'Salvo no tablet. Enviando…' : 'Salvo no tablet. Será enviado quando o sinal voltar.');
-  sincronizar();
+  registrado(g, S.sel === 'ok' ? `LE ${n} conforme${corrigidos.length ? ', com a correção' : ''}` : S.sel === 'nc' ? `LE ${n} não conforme, ${plural(tipos.length, 'problema', 'problemas')}` : `LE ${n} aguardando inspeção`);
 }
 
 /* Edição dos dados do LE (o número nunca muda) */
@@ -1325,16 +1458,17 @@ function formLe(l) {
     `<div class="grid2"><div class="fld"><label for="eCarga">Carga</label><input class="in" id="eCarga" inputmode="decimal" value="${l.carga != null ? esc(String(l.carga).replace('.', ',')) : ''}"></div>` +
     `<div class="fld"><label for="eUnid">Unidade</label><select class="in" id="eUnid">${['KG', 'LT'].map(u => `<option${(l.unidade || 'KG') === u ? ' selected' : ''}>${u}</option>`).join('')}</select></div></div>` +
     `<div class="fld"><label for="eVal">Validade da carga (mês e ano)</label><input class="in" id="eVal" type="month" value="${vm}"${trava}>${trava ? '<p class="note">Validade e CII mudam ao registrar a troca.</p>' : l.numero ? '<p class="note">Validade e CII: só para corrigir erro de digitação. Se o extintor é outro, registre a troca.</p>' : ''}</div>` +
+    (ehGestor() && S.b124 ? `<div class="fld"><label for="ePiso">Pintura no piso</label><select class="in" id="ePiso">${[['', 'Não informado'], ['true', 'Exigida neste local'], ['false', 'Não exigida neste local']].map(([k, x]) => `<option value="${k}"${String(l.piso == null ? '' : l.piso) === k ? ' selected' : ''}>${x}</option>`).join('')}</select><p class="note">${NORMA_PISO}</p></div>` : '') +
     (l.numero && ehGestor() ? `<label class="ck" style="margin-bottom:16px"><input type="checkbox" id="eAtivo"${l.ativo !== false ? ' checked' : ''}>LE ativo (desmarque se o local deixou de existir)</label>` : '');
 }
 function lerFormLe() {
   const carga = $('eCarga').value.trim().replace(',', '.');
   if (carga && !/^\d+(\.\d+)?$/.test(carga)) { toast('Carga inválida. Use só números, ex.: 6 ou 2,5.'); return null; }
-  return {
+  return Object.assign($('ePiso') ? {piso: {true: true, false: false}[$('ePiso').value] ?? ''} : {}, {
     grupo: $('eGrupo').value || '', area: $('eArea').value.trim().replace(/\s+/g, ' ').toUpperCase(),
     localizacao: $('eLoc').value.trim().replace(/\s+/g, ' '), tipo: $('eTipo').value, cii: chaveCii($('eCii').value),
     carga: carga ? Number(carga) : '', unidade: $('eUnid').value, validade: $('eVal').value ? ultimoDia($('eVal').value) : '',
-  };
+  });
 }
 function confirmarDesativar(n) {
   // pede um segundo toque no botão em vez de janela de confirmação do navegador
@@ -1418,6 +1552,7 @@ async function baixarCartao(n, btn) {
   } catch (e) { toast(e instanceof ErroRede ? 'Sem sinal. Tente de novo quando a conexão voltar.' : /Could not find the function|schema cache/i.test(e.message) ? 'O banco ainda não tem a atualização dos cartões (1.18).' : msgErro(e.message)); }
   finally { ocupado(btn, false); }
 }
+const valorAnt = (a, k) => (a.campo === 'piso' ? {true: 'exigida', false: 'não exigida'}[a[k]] || 'não informado' : a[k] ?? 'vazio');
 async function historico(n) {
   if (!S.online) { toast('O histórico completo precisa de sinal.'); return; }
   const d = sheet(cab('Histórico', 'LE ' + n) + '<p class="note">Carregando…</p>');
@@ -1431,7 +1566,7 @@ async function historico(n) {
       `<h3 style="font-size:18px;margin-bottom:6px">Inspeções</h3><ul class="tl">${(r.inspecoes || []).map(i => `<li${local.size ? ' class="gp"' : ''}><b>${nomeSt[i.status]}</b>${i.tipos && i.tipos.length ? ' · ' + esc(i.tipos.join(', ')) : ''}${i.motivo ? ' · ' + esc(i.motivo) : ''}${i.obs ? '<br>' + esc(i.obs) : ''}<small>${fDataHora(i.feito_em)} · ${esc(nomeDe(i.inspetor))}${atraso(i)}</small>${localInsp(local.get(i.feito_em))}</li>`).join('') || '<li>Nenhuma inspeção registrada.</li>'}</ul>` +
       (r.trocas ? `<h3 style="font-size:18px;margin-bottom:6px">Trocas de extintor</h3><ul class="tl">${r.trocas.map(t => `<li><b>${MOT_TROCA[t.motivo] || 'Troca'}</b>${t.solicitante ? ' · ' + QUEM_TROCA[t.solicitante] + (t.sigla ? ' (' + esc(t.sigla) + ')' : '') : ''}<br>CII ${esc((t.antes && t.antes.cii) || 'não informado')} → ${esc(t.cii)} · ${esc(t.tipo || '')} ${esc(fCarga(t))} · validade ${fValidade(t.validade)}${t.obs ? '<br>' + esc(t.obs) : ''}<small>${fDataHora(t.feito_em)} · ${esc(nomeDe(t.inspetor))}${atraso(t)}</small></li>`).join('') || '<li>Nenhuma troca registrada.</li>'}</ul>` : '') +
       histRelatos(r.relatos) +
-      `<h3 style="font-size:18px;margin-bottom:6px">Alterações de cadastro</h3><ul class="tl">${(r.alteracoes || []).map(a => `<li><b>${esc(a.campo)}</b>: ${esc(a.antes ?? 'vazio')} → ${esc(a.depois ?? 'vazio')}<small>${fDataHora(a.em)} · ${esc(nomeDe(a.por))}</small></li>`).join('') || '<li>Nenhuma alteração registrada.</li>'}</ul>`;
+      `<h3 style="font-size:18px;margin-bottom:6px">Alterações de cadastro</h3><ul class="tl">${(r.alteracoes || []).map(a => `<li><b>${esc(a.campo === 'piso' ? 'pintura no piso' : a.campo)}</b>: ${esc(valorAnt(a, 'antes'))} → ${esc(valorAnt(a, 'depois'))}<small>${fDataHora(a.em)} · ${esc(nomeDe(a.por))}</small></li>`).join('') || '<li>Nenhuma alteração registrada.</li>'}</ul>`;
   } catch (e) {
     if (d.isConnected) d.firstChild.innerHTML = cab('Histórico', 'LE ' + n) + `<p class="err">${e instanceof ErroRede ? 'Sem sinal.' : esc(msgErro(e.message))}</p>`;
   }
@@ -2939,7 +3074,7 @@ async function salvarLista(chave, itens) {
     const r = await rpc('salvar_lista', {p_token: S.token, p_lista: chave, p_itens: itens});
     if (!r.ok) { toast(r.erro); return false; }
     if (chave === 'nc_tipos') S.ncTipos = itens; else if (chave === 'motivos') S.motivos = itens; else if (chave === 'hid_tipos') { S.hidTipos = itens; salvarHid(); } else { S.destinatarios = itens; S.remEm = 0; }
-    await kv.set('listas', {ncTipos: S.ncTipos, motivos: S.motivos, b117: S.b117});
+    await guardarListas();
     render(); toast('Lista salva.');
     return true;
   } catch (e) { toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); return false; }
@@ -3630,6 +3765,7 @@ document.addEventListener('click', async e => {
   if (d.hparea !== undefined) { S.harea = d.hparea; S.limite = PAGINA; render(); return; }
   if (t.classList.contains('opt')) return detalhe(d.v);
   if (t.id === 'salvarInsp') return salvarInspecao(+d.n, t);
+  if (d.ncver !== undefined) return verNc(d.ncver);
   if (/^(qM|rcM|mtM|togEmailRem|capturarGps)/.test(d.act || '')) S.sujo = true; // botões que mudam a ficha sem passar por um campo
   switch (d.act) {
     case 'fechar': return pedirFechar();
@@ -3696,6 +3832,9 @@ document.addEventListener('click', async e => {
     case 'trocarLe': return trocarLe(+d.n);
     case 'salvarTroca': return salvarTroca(+d.n, t);
     case 'corrigirVal': return corrigirVal(+d.n);
+    case 'conformeJa': return conformeJa(+d.n, t);
+    case 'conferirLe': { const inc = situar(+d.n); return inc ? conferirLe(+d.n, inc) : render(); }
+    case 'registrarOk': case 'registrarNc': case 'registrarAg': { const v = d.act.slice(9).toLowerCase(); return sheetAberto() ? detalhe(v) : abrirLe(+d.n, v); }
     case 'descRel': return descartarRelatos([d.id]);
     case 'descSel': return descartarRelatos(idsMarcados());
     case 'irregRel': return irregHid(d.cod, relHid(d.cod));
@@ -3766,6 +3905,7 @@ document.addEventListener('change', async e => {
     if (!t.checked && CARGA_NC(t.value)) { t.checked = true; toast('Para tirar este item, registre a troca do extintor.', 4000); return; }
     const sm = t.parentNode.querySelector('small'); if (sm) { if (!t.dataset.tx) t.dataset.tx = sm.textContent; sm.textContent = t.checked ? t.dataset.tx : 'Corrigido'; }
   }
+  if (S.dz && t.closest && t.closest('.nomes')) S.dz.pinta();
   if (t.id === 'ctFoto' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; return trocarFoto(f); }
   if (t.id === 'hFotoCad' && t.files && t.files[0] && S.hf) {
     try { S.hf.foto = await reduzirFoto(t.files[0], 1024, 0.6); $('hFotoPrev').innerHTML = `<img src="${S.hf.foto}" alt="Foto nova do hidrante">`; }
@@ -3789,7 +3929,7 @@ document.addEventListener('pointerdown', () => marcarUso(), {passive: true});
 window.addEventListener('popstate', aoVoltar);
 window.addEventListener('online', () => { S.online = true; pillSync(); sincronizar(); procurarVersao(); });
 window.addEventListener('offline', () => { S.online = false; S.fora = 0; pillSync(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { verificarInatividade(); if (S.user) sincronizar(); procurarVersao(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { soltarBarra(); gpsDesliga(); } else { verificarInatividade(); if (S.user) sincronizar(); procurarVersao(); } });
 
 /* ------------------------------------------------------------------ aviso de registro e local da inspeção (banco 1.15)
    Um aviso por pessoa, no primeiro acesso. Sem a ciência, a localização do aparelho nem é consultada.
@@ -3819,10 +3959,31 @@ function lerLocal() {
       : {lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), prec: Math.ceil(p.coords.accuracy)})
     .catch(e => ({falha: e.code === 1 ? 'negada' : 'sem_sinal'}));
 }
+/* Melhor leitura: o GPS liga quando a ficha ou a ronda abre e fica mais preciso enquanto a pessoa confere o extintor.
+   Ao salvar vale a melhor leitura recente, e não a de depois, com a pessoa já andando. Desliga sozinho quando a tela fecha ou fica parada. */
+const GPS = {id: null, lidas: [], t: 0, aoLer: null}, GPS_LIGADO = 3 * 60e3;
+function gpsLiga(tempo = GPS_LIGADO) {
+  const g = navigator.geolocation; if (!g || !S.user || !S.user.ciente_em || document.hidden) return;
+  clearTimeout(GPS.t); GPS.t = setTimeout(gpsDesliga, tempo);
+  if (GPS.id !== null) return;
+  GPS.id = g.watchPosition(p => {
+    GPS.lidas.push({lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), prec: Math.ceil(p.coords.accuracy), em: Date.now()});
+    if (GPS.lidas.length > 30) GPS.lidas.shift();
+    if (GPS.aoLer) GPS.aoLer();
+  }, e => { if (e.code === 1) gpsDesliga(); }, {enableHighAccuracy: true, maximumAge: 3000, timeout: 30000});
+}
+function gpsDesliga() { clearTimeout(GPS.t); if (GPS.id !== null) navigator.geolocation.clearWatch(GPS.id); GPS.id = null; GPS.lidas = []; }
+const gpsSolta = () => { if (GPS.id !== null) gpsLiga(20e3); }; // fechou a ficha: a próxima costuma vir logo
+// a melhor entre as recentes: conta a margem de erro e o quanto a pessoa pode ter andado desde então
+function gpsMelhor(idade = 40e3) {
+  const t = Date.now(), nota = x => x.prec + (t - x.em) / 1000 * .6;
+  return GPS.lidas.filter(x => t - x.em <= idade).sort((a, b) => nota(a) - nota(b))[0] || null;
+}
 function anotarLocal(id) {
   if (!S.user || !S.user.ciente_em) return;
-  const e = S.user.email, tk = S.token;
-  lerLocal().then(x => { LOC.itens.push(Object.assign({e, id, em: Date.now()}, x)); if (tk) LOC.tk[e] = tk; return salvarLoc(); }).then(enviarLocais).catch(() => {});
+  const e = S.user.email, tk = S.token, m = gpsMelhor(), ponto = m && {lat: m.lat, lng: m.lng, prec: m.prec};
+  (ponto && ponto.prec <= 35 ? Promise.resolve(ponto) : lerLocal().then(x => (ponto && (x.falha || x.prec >= ponto.prec) ? ponto : x)))
+    .then(x => { if (desfeitos.has(id)) return; LOC.itens.push(Object.assign({e, id, em: Date.now()}, x)); if (tk) LOC.tk[e] = tk; return salvarLoc(); }).then(enviarLocais).catch(() => {});
 }
 async function enviarLocais() {
   if (!navigator.onLine) return;
@@ -3905,7 +4066,7 @@ async function iniciar() {
   $('splash').style.setProperty('--spd', (durSplash - 700) + 'ms');
   const intro = new Promise(r => { setTimeout(r, durSplash); $('splash').addEventListener('click', r, {once: true}); })
     .then(() => { try { localStorage.setItem('fs-abertura', hojeLocal); } catch (_) {} });
-  montarTeclado();
+  montarTeclado(); abrirPartes();
   registrarSW();
   guardarLink(); window.addEventListener('hashchange', () => { guardarLink(); if (S.link && S.user) sincronizar().then(abrirLink); });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -3918,8 +4079,9 @@ async function iniciar() {
     les.forEach(l => S.les.set(l.numero, l));
     insp.forEach(i => S.insp.set(i.id, i));
     S.fila = fila.sort((a, b) => a.criado.localeCompare(b.criado));
-    if (listas) { S.ncTipos = listas.ncTipos || []; S.motivos = listas.motivos || []; S.b117 = !!listas.b117; }
+    if (listas) { S.ncTipos = listas.ncTipos || []; S.motivos = listas.motivos || []; S.b117 = !!listas.b117; S.b124 = !!listas.b124; }
     S.reinc = reinc || {};
+    const pts = await kv.get('pontos').catch(() => null); if (pts) receberPontos(pts);
     S.ultimaSync = ultima || null;
     if (hid) {
       S.hidOk = !!hid.ok; S.hidCiclo = hid.ciclo || null; S.hidTipos = hid.tipos || []; S.hidLim = hid.lim || null; S.bancoV = hid.bv || '';
