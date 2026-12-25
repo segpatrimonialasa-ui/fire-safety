@@ -1584,8 +1584,9 @@ function htmlSugestoes() {
   let P = PX.proximos(preparo(), {aqui, ultimo: ultimo ?? null, anterior: anterior ?? null, eu: S.user.email, grupo: S.rd.g, fora: naoSugerir()});
   if (teste) { const J = P.slice().sort((a, b) => b.jeito - a.jeito); P = J.length && J[0].jeito - (J[1] ? J[1].jeito : 0) >= 1 && !(J[0].m > 200) ? [J[0]] : []; } else P = P.slice(0, 3);
   sugeridos.p = aqui;
+  const espera = !teste && !P.length && GPS.id !== null && !GPS.lidas.length && !GPS.falhou;
   return P.map(x => { const l = S.les.get(x.le); return `<button type="button" class="prox" data-le="${x.le}"><span class="n">${x.le}</span><span><b>${esc([l.area, l.localizacao].filter(Boolean).join(', ') || 'Local não informado')}</b><small>${esc((l.tipo || '') + ' ' + fCarga(l))}${distTx(x.m)}</small></span>${SETA}</button>`; }).join('') +
-    (teste ? `<p class="note">O app está aprendendo onde fica cada extintor: ${nf(com)} de ${nf(L.length)} até agora.</p>` : '');
+    (teste ? `<p class="note">O app está aprendendo onde fica cada extintor: ${nf(com)} de ${nf(L.length)} até agora.</p>` : espera ? '<p class="note">Vendo onde você está para sugerir os mais próximos.</p>' : '');
 }
 const sugeridos = {t: 0, em: 0, p: null}; // última conta, última mudança na tela e de onde foi feita
 function pintarSugestoes() {
@@ -1595,13 +1596,20 @@ function pintarSugestoes() {
   if (c.dataset.h !== undefined) sugeridos.em = performance.now();
   c.dataset.h = h; c.innerHTML = h;
 }
-// a pessoa andou: refaz a sugestão, no máximo a cada 5 segundos
-function aoAndar() {
-  if (S.view !== 'ronda' || !S.rd || S.rd.le != null || sheetAberto() || Date.now() - sugeridos.t < 5000) return;
+// a pessoa andou: refaz a sugestão, no máximo a cada 5 segundos. A primeira leitura, e a falha dela, valem na hora
+function aoAndar(falhou) {
+  if (S.view !== 'ronda' || !S.rd || S.rd.le != null || sheetAberto()) return;
+  if (falhou) { if (!sugeridos.p) pintarSugestoes(); return; }
+  if (Date.now() - sugeridos.t < (sugeridos.p ? 5000 : 500)) return;
   const g = gpsMelhor(20e3), a = sugeridos.p; if (g && g.prec <= 150 && PX && (!a || PX.metros(a, g) > 15)) pintarSugestoes();
 }
 function rondaNaTela() { GPS.aoLer = aoAndar; gpsLiga(); filaNaRonda(); if (S.prep) pintarSugestoes(); else setTimeout(pintarSugestoes, 30); } // a primeira conta espera a tela aparecer
-function filaNaRonda() { const f = $('rdFila'); if (f) f.textContent = !S.online ? 'Sem sinal' : S.fila.length ? `${S.fila.length} na fila` : ''; }
+// com sinal, só aparece o que devia ter seguido e não seguiu: o que ainda dá para desfazer ou está a caminho não conta
+function filaNaRonda() {
+  const f = $('rdFila'); if (!f) return;
+  const n = S.sincronizando ? 0 : S.fila.filter(i => !segurado(i)).length;
+  f.textContent = !S.online ? 'Sem sinal' : n ? `${n} na fila` : '';
+}
 // depois de conferir, corrigir ou editar: volta para o cartão da ronda, ou para a ficha
 function voltarLe(n, v) { if (S.view === 'ronda' && !v) { fecharSheet(); return render(); } return abrirLe(n, v); }
 
@@ -4314,16 +4322,17 @@ function lerLocal() {
 }
 /* Melhor leitura: o GPS liga quando a ficha ou a ronda abre e fica mais preciso enquanto a pessoa confere o extintor.
    Ao salvar vale a melhor leitura recente, e não a de depois, com a pessoa já andando. Desliga sozinho quando a tela fecha ou fica parada. */
-const GPS = {id: null, lidas: [], t: 0, aoLer: null}, GPS_LIGADO = 3 * 60e3;
+const GPS = {id: null, lidas: [], t: 0, aoLer: null, falhou: false}, GPS_LIGADO = 3 * 60e3;
 function gpsLiga(tempo = GPS_LIGADO) {
   const g = navigator.geolocation; if (!g || !S.user || !S.user.ciente_em || document.hidden) return;
   clearTimeout(GPS.t); GPS.t = setTimeout(gpsDesliga, tempo);
   if (GPS.id !== null) return;
+  GPS.falhou = false;
   GPS.id = g.watchPosition(p => {
-    GPS.lidas.push({lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), prec: Math.ceil(p.coords.accuracy), em: Date.now()});
+    GPS.falhou = false; GPS.lidas.push({lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), prec: Math.ceil(p.coords.accuracy), em: Date.now()});
     if (GPS.lidas.length > 30) GPS.lidas.shift();
     if (GPS.aoLer) GPS.aoLer();
-  }, e => { if (e.code === 1) gpsDesliga(); }, {enableHighAccuracy: true, maximumAge: 3000, timeout: 30000});
+  }, e => { if (e.code === 1) gpsDesliga(); GPS.falhou = true; if (GPS.aoLer) GPS.aoLer(true); }, {enableHighAccuracy: true, maximumAge: 3000, timeout: 30000});
 }
 function gpsDesliga() { clearTimeout(GPS.t); if (GPS.id !== null) navigator.geolocation.clearWatch(GPS.id); GPS.id = null; GPS.lidas = []; }
 const gpsSolta = () => { if (GPS.id !== null) gpsLiga(20e3); }; // fechou a ficha: a próxima costuma vir logo
