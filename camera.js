@@ -158,8 +158,8 @@ export function abrir(o) {
         if (!abriu) { try { await abreNumeros(m => { if (m.parte < 1) baixando(m); }); abriu = true; } catch (_) { numeros = false; } if (v !== vez) return; }
         if (abriu) { try { n = await leNumeros(d || quadro(), {lado: lados[k % 3], ate: 1800}); } catch (_) {} if (v !== vez) return; }
       }
-      if (trata(await o.ler({codigos, n: junta(n), ms, foto: false, numeros}))) { lidos = codigos.map(c => c.t); return; }
-      if (!numeros && !oferta && navigator.onLine && ms > (o.numeros ? 0 : 3500)) { oferta = true; diz(o.numeros ? o.pede : 'Ainda sem código legível. O app também lê os números escritos.', bts(['nums', 'Ler os números (baixa 20 MB, uma vez)'], DIGITAR)); }
+      const r = await o.ler({codigos, n: junta(n), ms, foto: false, numeros}); if (trata(r)) { lidos = codigos.map(c => c.t); return; }
+      if (!numeros && !oferta && navigator.onLine && ms > (o.numeros ? 0 : 3500)) { oferta = true; diz(r && r.segue || (o.numeros ? o.pede : 'Ainda sem código legível. O app também lê os números escritos.'), bts(['nums', 'Ler os números (baixa 20 MB, uma vez)'], DIGITAR)); }
       k++; await espera(50);
     }
   }
