@@ -837,8 +837,10 @@ async function baixarPontos() {
   const r = await rpc('pontos_le', {p_token: S.token}, 60000);
   receberPontos(r); await kv.set('pontos', r); await kv.set('pontosEm', Date.now());
 }
+let outraVez = false; // pedido de envio que chegou no meio de outro
 async function sincronizar() {
-  if (!temConfig() || S.sincronizando) return;
+  if (!temConfig()) return;
+  if (S.sincronizando) { outraVez = true; return; }
   S.sincronizando = true; pillSync();
   try {
     await enviarFila(); await soltarChaves();
@@ -858,6 +860,7 @@ async function sincronizar() {
   } finally {
     S.sincronizando = false; pillSync();
   }
+  if (outraVez) { outraVez = false; if (S.online && S.fila.some(i => !i.erro && !segurado(i))) return sincronizar(); }
   if (S.user) S.pronto = S.user.email; // já tentou buscar o que há de novo: as inconsistências podem ser mostradas
   if (S.user && !sheetAberto() && !janelaAberta()) render(); else S.atrasada = true;
   pedirCiencia(); avisarManut(); avisarIncons();
@@ -1352,7 +1355,7 @@ function corrigirVal(n, cx) {
 }
 // aviso geral: LEs e motivo. Tocar num LE abre a ficha; ao fechar, a lista volta até a pessoa confirmar
 function avisarIncons() {
-  if (!S.user || S.pronto !== S.user.email || S.view !== 'les' || S.lview || $('app').classList.contains('hide') || $('splash') || preenchendo() || janelaAberta()) return;
+  if (!S.user || BARRA || S.pronto !== S.user.email || S.view !== 'les' || S.lview || $('app').classList.contains('hide') || $('splash') || preenchendo() || janelaAberta()) return;
   const k = hojeIso() + ' ' + S.user.email; let V = []; try { V = JSON.parse(localStorage.getItem('fs-incons')) || []; } catch (_) {}
   if (V.includes(k) || !incons().size) return;
   if (!S.inv || S.inv.k !== k) S.inv = {k, m: '', area: '', lim: PAGINA, top: 0};
@@ -1413,15 +1416,15 @@ function barra(txt, g, volta) {
   tirarBarra();
   const d = document.createElement('div'); d.id = 'barra'; d.setAttribute('role', 'status');
   d.innerHTML = `<span>${esc(txt)}</span><button type="button">Desfazer</button><i style="--t:${DESFAZER_MS}ms"></i>`;
-  d.lastElementChild.previousElementSibling.onclick = async e => { e.stopPropagation(); marcarUso(); tirarBarra(); if (await desfazer(g)) { volta(); toast(`${g.nome}: registro desfeito.`); } };
+  d.lastElementChild.previousElementSibling.onclick = async e => { e.stopPropagation(); marcarUso(); tirarBarra(); if (await desfazer(g)) { volta(); toast(`${g.nome}: registro desfeito.`); avisarIncons(); } };
   document.body.appendChild(d);
   BARRA = {d, g, t: setTimeout(() => { tirarBarra(); sincronizar(); }, DESFAZER_MS + 50)};
 }
 function tirarBarra() { if (!BARRA) return; clearTimeout(BARRA.t); BARRA.d.remove(); BARRA = null; }
 // a pessoa saiu ou guardou o aparelho: o registro segue agora, sem esperar
 function soltarBarra() {
-  if (!BARRA) return;
-  BARRA.g.itens.forEach(i => { i.seg = 0; }); tirarBarra();
+  const L = S.fila.filter(segurado); if (!BARRA && !L.length) return;
+  L.forEach(i => { i.seg = 0; }); tirarBarra();
   if (navigator.onLine) sincronizar();
 }
 // salvo: fecha a ficha, mostra a barra e, na ronda, passa para o próximo
@@ -1617,7 +1620,8 @@ function voltarLe(n, v) { if (S.view === 'ronda' && !v) { fecharSheet(); return 
 async function salvarInspecao(n, btn) {
   if (!S.sel) return;
   if (S.sel === 'nc' && S.prevNc && !S.selRel.length && !document.querySelector('#det .nomes>.ck>input:checked')) { // tudo o que estava em aberto foi corrigido
-    detalhe('ok'); document.querySelectorAll('#det input[name=corr]').forEach(i => { i.checked = true; }); if (S.dz) S.dz.pinta();
+    const obs = $('obs').value; detalhe('ok'); if ($('obs')) $('obs').value = obs; // o que já foi escrito continua
+    document.querySelectorAll('#det input[name=corr]').forEach(i => { i.checked = true; }); if (S.dz) S.dz.pinta();
   }
   const conf = S.valOk && S.sel !== 'ag' ? 'Validade conferida: ' + fValidade(S.les.get(n).validade) : '';
   let tipos = [], motivo = null, corrigidos = [], auto = '', relRes = '';
@@ -4440,7 +4444,7 @@ async function iniciar() {
     const [les, insp, fila, listas, reinc, ultima, hid] = await Promise.all([DB.all('les'), DB.all('insp'), DB.all('fila'), kv.get('listas'), kv.get('reinc'), kv.get('ultimaSync'), kv.get('hid')]);
     les.forEach(l => S.les.set(l.numero, l));
     insp.forEach(i => S.insp.set(i.id, i));
-    S.fila = fila.sort((a, b) => a.criado.localeCompare(b.criado));
+    S.fila = fila.sort((a, b) => a.criado.localeCompare(b.criado)); S.fila.forEach(i => { i.seg = 0; }); // reaberto, não há mais o que desfazer: segue no primeiro envio
     if (listas) { S.ncTipos = listas.ncTipos || []; S.motivos = listas.motivos || []; S.b117 = !!listas.b117; S.b124 = !!listas.b124; }
     S.reinc = reinc || {};
     const pts = await kv.get('pontos').catch(() => null); if (pts) receberPontos(pts);

@@ -76,6 +76,7 @@ export function abrir(o) {
   document.body.append(cam); cam.focus({preventScroll: true});
   const vis = cam.querySelector('.vis'), mira = cam.querySelector('.mira'), base = cam.querySelector('.cam-b'), arq = cam.querySelector('input'), luz = cam.querySelector('[data-c=luz]');
   let vez = 0, trilha = null, video = null, vivo = true, foto = false, res = null, N = {}, numeros = false; // numeros = os 20 MB já estão no aparelho
+  let lidos = [], evita = 0; // códigos da última leitura e até quando não aceitar os mesmos
   clearTimeout(solta);
 
   const para = () => { if (trilha) trilha.getTracks().forEach(t => t.stop()); trilha = null; video = null; luz.hidden = true; luz.setAttribute('aria-pressed', 'false'); };
@@ -149,6 +150,7 @@ export function abrir(o) {
       if (nat) try { codigos = (await nat.detect(video)).map(b => ({t: b.rawValue, f: b.format})); } catch (_) {}
       if (!codigos.length && temLeitor) { d = quadro(); try { codigos = await leCodigos(d, giros[k % giros.length]); } catch (_) { temLeitor = false; } }
       if (v !== vez) return;
+      if (performance.now() < evita) codigos = codigos.filter(c => !lidos.includes(c.t));
       if (!temLeitor && !nat && !numeros) { vez++; estado(''); return diz('A leitura ainda não foi baixada neste aparelho. Abra a câmera uma vez com sinal.', bts(['liga', 'Tentar de novo'], DIGITAR)); }
       // com código legível, os números só importam quando a leitura precisa deles; sem código, eles se revezam com ele
       let n = null;
@@ -156,7 +158,7 @@ export function abrir(o) {
         if (!abriu) { try { await abreNumeros(m => { if (m.parte < 1) baixando(m); }); abriu = true; } catch (_) { numeros = false; } if (v !== vez) return; }
         if (abriu) { try { n = await leNumeros(d || quadro(), {lado: lados[k % 3], ate: 1800}); } catch (_) {} if (v !== vez) return; }
       }
-      if (trata(await o.ler({codigos, n: junta(n), ms, foto: false, numeros}))) return;
+      if (trata(await o.ler({codigos, n: junta(n), ms, foto: false, numeros}))) { lidos = codigos.map(c => c.t); return; }
       if (!numeros && !oferta && navigator.onLine && ms > (o.numeros ? 0 : 3500)) { oferta = true; diz(o.numeros ? o.pede : 'Ainda sem código legível. O app também lê os números escritos.', bts(['nums', 'Ler os números (baixa 20 MB, uma vez)'], DIGITAR)); }
       k++; await espera(50);
     }
@@ -197,6 +199,7 @@ export function abrir(o) {
     if (b.dataset.l) return fechar(res.lista[+b.dataset.l][2]);
     if (b.dataset.r) { const f = res.acoes[+b.dataset.r][1]; 
       if (f === 'numeros') return res = null, baixaNumeros();
+      if (f === 'denovo') evita = performance.now() + 2500; // dá tempo de apontar para outra etiqueta antes de aceitar a mesma
       return f === 'denovo' ? (foto ? arq.click() : video ? (res = null, N = {}, procura(++vez)) : viva()) : fechar(f);
     }
     if (c === 'fecha') fechar();
