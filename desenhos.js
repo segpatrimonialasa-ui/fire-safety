@@ -20,7 +20,7 @@ export const parteExt = acha([[/^extintor vencido/i, 'validade'], [/placa/i, 'pl
 export const parteHid = acha([[/lacre/i, 'lacre'], [/vazamento/i, 'vazamento'], [/caixa/i, 'caixa'], [/mangueira/i, 'mangueira'], [/storz/i, 'storz'], [/esguicho/i, 'esguicho'], [/tamp[aã]o/i, 'tampao']]);
 // o mesmo lugar com dois problemas possíveis: pergunta qual
 const VARIA = [[/suporte.*parede/i, 'De parede'], [/suporte.*ch[aã]o/i, 'De chão'], [/pintura.*apagad/i, 'Apagada'], [/falta.*pintura/i, 'Falta pintar']];
-const varia = t => (VARIA.find(([r]) => r.test(t)) || [, t])[1];
+const varia = t => (VARIA.find(([r]) => r.test(t)) || [, ''])[1];
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
@@ -69,12 +69,13 @@ export function hidrante({mangueiras = 4} = {}) {
 
 /* Quadro com o desenho, os nomes dos lados e os botões do que não tem parte.
    o: {def, svg, itens: [[nome da lista, parte, nome curto]], ler(nome) -> {e: '' | 'ruim' | 'certo', s: texto pequeno}, tocar(nome),
-       trava(parte) -> true quando não dá para ver a parte, mais: {parte: {nota, acoes: [[texto, função]]}}, classe() -> classes do desenho} */
+       trava(parte) -> true quando não dá para ver a parte, mais: {parte: {nota, acoes: [[texto, função]], num: [texto, até, função(n)],
+       so: true quando o menu da parte tem só isso}}, classe() -> classes do desenho, rolos() -> função(posição) -> 'foi' | 'nova' | ''} */
 export function quadro(raiz, o) {
   const {def} = o, de = k => o.itens.filter(i => i[1] === k), lado = (L, c) => `<div class="lado ${c}">${L.filter(([k]) => de(k).length).map(([k, t, y]) => `<button type="button" class="pt" data-parte="${k}" style="top:${(y / def.h * 100).toFixed(2)}%" aria-pressed="false">${t}</button>`).join('')}</div>`;
   const nomes = new Set([...def.e, ...def.d].map(x => x[0])), soltos = o.itens.filter(i => !nomes.has(i[1]));
   raiz.innerHTML = `<div class="toque ${def.cls}">${lado(def.e, 'e')}${o.svg}${lado(def.d, 'd')}<svg class="lin" aria-hidden="true"></svg></div>` +
-    (soltos.length ? `<div class="outros">${soltos.map(i => `<button type="button" class="chip" data-solto="${esc(i[0])}" aria-pressed="false" title="${esc(i[0])}">${esc(i[2])}</button>`).join('')}</div>` : '');
+    (soltos.length ? `<div class="outros">${soltos.map(i => `<button type="button" class="chip" data-solto="${esc(i[0])}" aria-pressed="false" title="${esc(i[3] || i[0])}">${esc(i[2])}</button>`).join('')}</div>` : '');
   const box = raiz.firstChild, dz = box.querySelector('.dz'), lin = box.querySelector('.lin');
   const estado = k => { // a parte mostra o pior dos seus itens
     const L = de(k).map(([t]) => Object.assign({t}, o.ler(t))), x = L.find(i => i.e === 'ruim') || L.find(i => i.e === 'certo');
@@ -101,14 +102,16 @@ export function quadro(raiz, o) {
       box.querySelectorAll(`.dz [data-p="${k}"]`).forEach(g => { g.classList.toggle('ruim', x.e === 'ruim'); g.classList.toggle('certo', x.e === 'certo'); g.classList.toggle('chao', !!x.e && /ch[aã]o/i.test(x.t) && k === 'suporte'); });
     });
     raiz.querySelectorAll('[data-solto]').forEach(b => { const x = o.ler(b.dataset.solto); b.classList.toggle('ruim', x.e === 'ruim'); b.classList.toggle('certo', x.e === 'certo'); b.setAttribute('aria-pressed', x.e === 'ruim'); });
+    if (o.rolos) { const f = o.rolos(); dz.querySelectorAll('.rolo').forEach((g, i) => { const c = f(i); g.classList.toggle('foi', c === 'foi'); g.classList.toggle('nova', c === 'nova'); }); }
     if (o.classe) for (const [c, sim] of Object.entries(o.classe())) dz.classList.toggle(c, sim);
     linhas();
   }
   function perguntar(k, L) { // nasce do próprio nome tocado
     const b = box.querySelector(`.pt[data-parte="${k}"]`), m = (o.mais && o.mais[k]) || {}, d = document.createElement('div'), y = b.offsetTop / box.offsetHeight, aberto = box.querySelector('.mn-p');
     fechar(); if (aberto && aberto.dataset.de === k) return;
-    d.className = 'mn-p ' + (b.parentElement.classList.contains('e') ? 'esq' : 'dir'); d.dataset.de = k; d.setAttribute('role', 'menu');
-    d.innerHTML = L.map(([t]) => `<button type="button" role="menuitem" data-tipo="${esc(t)}">${esc(varia(t))}</button>`).join('') + (m.acoes || []).map(([t], i) => `<button type="button" role="menuitem" class="fr" data-ac="${i}">${esc(t)}</button>`).join('') + (m.nota ? `<p>${esc(m.nota)}</p>` : '');
+    d.className = 'mn-p ' + (b.parentElement.classList.contains('e') ? 'esq' : 'dir') + (m.num ? ' larga' : ''); d.dataset.de = k; d.setAttribute('role', 'menu');
+    d.innerHTML = (m.num ? `<div class="mn-n"><span>${esc(m.num[0])}</span>${Array.from({length: m.num[1]}, (_, i) => `<button type="button" role="menuitem" data-n="${i + 1}" aria-label="${esc(m.num[0])} ${i + 1}">${i + 1}</button>`).join('')}</div>` : '') +
+      (m.so ? '' : L.map(([t, , c]) => `<button type="button" role="menuitem" data-tipo="${esc(t)}">${esc(varia(t) || c)}</button>`).join('')) + (m.acoes || []).map(([t], i) => `<button type="button" role="menuitem" class="fr" data-ac="${i}">${esc(t)}</button>`).join('') + (m.nota ? `<p>${esc(m.nota)}</p>` : '');
     d.style[y > .5 ? 'bottom' : 'top'] = (y > .5 ? box.offsetHeight - b.offsetTop + 26 : b.offsetTop + 26) + 'px';
     box.append(d); d.querySelector('button').focus({preventScroll: true});
   }
@@ -123,6 +126,7 @@ export function quadro(raiz, o) {
   raiz.onclick = e => {
     const g = e.target.closest('[data-p]'), b = e.target.closest('button');
     if (b && b.dataset.tipo) { fechar(); return o.tocar(b.dataset.tipo); }
+    if (b && b.dataset.n) { const k = b.closest('.mn-p').dataset.de; fechar(); return o.mais[k].num[2](+b.dataset.n); }
     if (b && b.dataset.ac) { const k = b.parentElement.dataset.de; fechar(); return o.mais[k].acoes[+b.dataset.ac][1](); }
     if (b && b.dataset.solto) { fechar(); return o.tocar(b.dataset.solto); }
     const k = b && b.dataset.parte ? b.dataset.parte : g && box.contains(g) ? g.dataset.p : '';

@@ -793,6 +793,11 @@ body:has(#barra) #toast{bottom:calc(140px + env(safe-area-inset-bottom))}
 @media(max-width:620px){.rs>.row{grid-template-columns:50px minmax(0,1fr)}.rs>.row.hrow{grid-template-columns:62px minmax(0,1fr)}.ac{min-width:86px;padding:0 10px}}
 @media(max-height:700px){.cheia .bt-ok{min-height:62px}.rd-n .gr{font-size:54px;margin-bottom:8px}.rd-n{padding-top:12px}.rd-n .on{font-size:16px}.rd-d{gap:3px 14px;margin:10px 0}.cheia .cartao>.mn{margin-bottom:12px}.duo .sec{min-height:48px;font-size:14px}}
 /* o problema no desenho */
+.hid-ac{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:4px 0 22px}.hid-ac>.pri,.hid-ac>.sec{margin:0;padding-left:10px;padding-right:10px}.hid-ac .mn>.sec{height:100%}
+.hid-ac .mn-p{bottom:auto;top:calc(100% + 8px);transform-origin:right top}
+.rc-m{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;min-height:52px}.rc-m .pri,.rc-m .feita{margin:0}.rc-m .seg button{padding:6px 14px;min-height:44px}
+#rcMang{margin-bottom:14px}#rcMang .link{display:block;margin:6px auto 0;font-size:14px;font-weight:500;color:var(--mut)}#rcMang>.feita{margin:0}
+#rcTx{color:var(--ink);font-size:14px;line-height:1.45;margin:0 0 12px}
 .toque{position:relative;display:grid;grid-template-columns:minmax(89px,1fr) minmax(130px,190px) minmax(89px,1fr);margin:0 0 12px}
 .toque.hid{grid-template-columns:minmax(89px,1fr) minmax(140px,204px) minmax(89px,1fr)}
 .toque>.dz{grid-column:2;grid-row:1}
@@ -817,6 +822,7 @@ body:has(#barra) #toast{bottom:calc(140px + env(safe-area-inset-bottom))}
 @keyframes menuE{from{opacity:0;transform:scale(.96)}}
 .mn-p button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:9px;min-height:46px;padding:0 12px;font-size:15px;font-weight:600;transition:background-color .15s}
 .mn-p button:hover{background:var(--pan)}.mn-p .fr{font-weight:500}
+.mn-n{display:flex;align-items:center;gap:4px;padding:2px 4px 6px 12px;border-bottom:1px solid var(--line);margin-bottom:4px}.mn-n span{flex:1;font-size:15px;font-weight:600}.mn-p.larga{width:256px}.mn-p .mn-n button{width:42px;min-height:44px;padding:0;text-align:center;font-variant-numeric:tabular-nums}
 .mn-p p{margin:4px 0 0;padding:8px 12px 6px;border-top:1px solid var(--line);font-size:12.5px;line-height:1.4;color:var(--mut)}
 .dz{display:block;width:100%;height:auto;overflow:visible}
 .toque .dz .p{cursor:pointer}
@@ -860,8 +866,8 @@ body:has(#barra) #toast{bottom:calc(140px + env(safe-area-inset-bottom))}
 .dz .r1{fill:#e7dcc3}.dz .r2{fill:none;stroke:#b9a987;stroke-width:3}.dz .uniao{fill:#b08d57}.dz .selo-ok{fill:#2f9a55;opacity:0}
 .hid-dz .ruim>.rolo{opacity:.14}
 .dz .rolo{transition-delay:calc(var(--i,0)*45ms)}
-.dz.recolhida .rolo{opacity:0;transform:translateY(-22px)}
-.dz.reposta .selo-ok{opacity:1}
+.hid-dz.teste .ruim>.rolo{opacity:1}.hid-dz .rolo.foi,.hid-dz.teste .ruim>.rolo.foi{opacity:.1;transform:translateY(-10px)}
+.dz .rolo.nova .selo-ok{opacity:1}
 .dz .bronze{fill:#c79c5a}.dz .bronze2{fill:#8f6d3c}.dz .chave{fill:#d7b27a}.dz .ruim>.bronze,.dz .ruim>.bronze2,.dz .ruim>.chave,.dz .ruim>.tampa,.dz .ruim>.corr{opacity:.13}
 .dz .cano{fill:#a81027}.dz .flange{fill:#7f0c1d}.dz .volante{fill:none;stroke:light-dark(#26282d,#8d939b);stroke-width:4}.dz .volante-r{stroke:light-dark(#26282d,#8d939b);stroke-width:3}
 .dz .gotas{fill:#3b8fd0;opacity:0;transform:translateY(-6px)}.dz .ruim>.gotas{opacity:1;transform:none}

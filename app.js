@@ -715,6 +715,7 @@ async function enfileirar(tipo, dados, espera) { // espera: tempo em que ainda d
   pillSync();
   return item;
 }
+async function tirarDaFila(itens) { S.fila = S.fila.filter(i => !itens.includes(i)); S.relx = null; await DB.delMany('fila', itens.map(i => i.chave)); pillSync(); }
 // entrou com sinal: os registros da própria pessoa que ainda estão na fila passam para a sessão nova
 // (trocar o PIN encerra as sessões antigas). Os dos outros usuários continuam com a sessão de cada um.
 async function renovarFila(email, token) {
@@ -1397,9 +1398,8 @@ async function gravarInsp(d, foto) {
 }
 async function desfazer(g) { // g: itens da fila e o que tirar do aparelho
   if (!g.itens.every(i => S.fila.includes(i) && segurado(i))) { toast('Este registro já seguiu. Se precisar, registre de novo.', 4000); return false; }
-  S.fila = S.fila.filter(i => !g.itens.includes(i)); S.feito = S.relx = null;
-  await DB.delMany('fila', g.itens.map(i => i.chave)); await g.tira();
-  pillSync(); return true;
+  S.feito = null; await tirarDaFila(g.itens); await g.tira();
+  return true;
 }
 /* a barra fica à mão durante o tempo de desfazer. "volta" = o que mostrar depois de desfeito */
 let BARRA = null;
@@ -2301,7 +2301,7 @@ function linhaHid(h) {
   const e = hidE(h.codigo), s = hidStatus(h), falta = faltaHid(h);
   const rl = relHid(h.codigo), av = [], at = []; // av = não conforme (vermelho); at = o que falta no teste ou no cadastro
   if (S.hst === 'cad') at.push([h.lat == null ? 'Sem GPS' : '', !h.tem_foto ? (h.lat == null ? 'sem foto' : 'Sem foto') : ''].filter(Boolean).join(' e '));
-  if (e.irreg.length) av.push('Não conforme: ' + e.irreg[0].tipos.join(', '));
+  if (e.irreg.length) av.push('Não conforme' + (e.irreg[0].tipos.length ? ': ' + e.irreg[0].tipos.join(', ') : ''));
   if (rl.length) av.push('Relato da área: ' + problemasDe(rl).join(', '));
   if (falta) at.push(falta === 1 ? 'Falta 1 mangueira no teste' : `Faltam ${falta} mangueiras no teste`);
   return `<button type="button" class="row hrow" data-hid="${esc(h.codigo)}"><span class="le">${esc(h.codigo)}</span><span><span class="t1">${esc(h.localizacao || 'Localização não informada')}</span><span class="sub">${[h.area || 'Área não informada', h.grupo, s === 'na' ? 'sem mangueiras' : 'teste\u00a0' + HST[s].toLowerCase()].filter(Boolean).map(esc).join(' · ')}</span>${av.length ? `<span class="sub red">${esc(av.join(' · '))}</span>` : ''}${at.length ? `<span class="sub warn">${esc(at.join(' · '))}</span>` : ''}</span>` +
@@ -2372,7 +2372,7 @@ function textoVisita(x) {
   const m = MAT_HID.filter(([k]) => x[k]).map(([k, , u, v]) => x[k] + ' ' + (x[k] === 1 ? u : v));
   return (r.length ? 'Recolhidas: ' + r.join(' e ') : 'Nenhuma recolhida') + (p.length ? ' · Repostas: ' + p.join(' e ') : '') + (m.length ? ' · Material: ' + m.join(', ') : '');
 }
-function abrirHid(c) {
+function abrirHid(c, rel = []) { // rel: relatos da área que a pessoa vai confirmar
   const h = S.hid.get(c); if (!h) return;
   const e = hidE(c), s = hidStatus(h), falta = faltaHid(h), rl = relHid(c);
   const ncH = hidNc(h), sit = s === 'ok' ? `${e.rec} recolhida${e.rec === 1 ? '' : 's'}${e.rep ? ` e ${e.rep} reposta${e.rep === 1 ? '' : 's'}` : ''} · ${e.rec + e.rep} de ${h.mangueiras} neste ciclo${falta ? ` · <span class="red">faltam ${falta}</span>` : ''}`
@@ -2383,22 +2383,24 @@ function abrirHid(c) {
     `<p class="onde">${esc(h.localizacao || 'Localização não informada')}</p>` +
     `<div class="sit dupla"><small>Condição</small><span class="st ${ncH ? 'nc' : 'ok'}"><i>${ncH ? '!' : CK}</i>${ncH ? 'Não conforme' : 'Sem irregularidade aberta'}</span>` +
     `<small>Teste hidrostático ${cicloHid().slice(0, 4)}</small><div>${hStH(s)}<span class="note">${sit}</span></div></div>` +
-    (h.tem_foto ? `<div class="hfoto" id="hFoto"><p class="note">Carregando foto…</p></div>` : '') +
+    (rl.length ? caixaRel('rhid', c, rl) + (rel.length ? '' : `<div class="acts" id="relHidActs"><button class="sec" type="button" data-act="irregRel" data-cod="${esc(c)}">Registrar irregularidade</button><button class="sec" type="button" data-act="resolverRel" data-cod="${esc(c)}">Resolver</button></div>`) : '') +
+    `<div class="hid-ac"><button class="${s === 'pe' || falta ? 'pri' : 'sec'}" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar teste hidrostático</button>` +
+    menuBt([['Foto e GPS', 'fotoGpsHid'], ['Editar cadastro', 'editarHid']].concat(banco17() && veHist() ? [['Histórico', 'historicoHid']] : []), `data-cod="${esc(c)}"`) + '</div>' +
+    formHidReg(c, rel) +
+    `<h3 class="sh3">Cadastro</h3>` + (h.tem_foto ? `<div class="hfoto" id="hFoto"><p class="note">Carregando foto…</p></div>` : '') +
     `<dl class="kv"><dt>Tipo</dt><dd>${TIPO_HID[h.tipo] || 'Hidrante'}</dd>` +
     `<dt>Mangueiras</dt><dd>${qtdM(h.mangueiras)} no cadastro</dd>` +
     `<dt>GPS</dt><dd>${gps}</dd>` +
     (h.tem_foto ? '' : `<dt>Foto</dt><dd><span class="red">Não registrada</span></dd>`) +
     (h.obs ? `<dt>Observação</dt><dd>${esc(h.obs)}</dd>` : '') + '</dl>' +
-    (rl.length ? caixaRel('rhid', c, rl) + `<div class="acts" id="relHidActs"><button class="sec" type="button" data-act="irregRel" data-cod="${esc(c)}">Registrar irregularidade</button><button class="sec" type="button" data-act="resolverRel" data-cod="${esc(c)}">Resolver</button></div>` : '') +
-    `<button class="pri" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar teste hidrostático</button>` +
-    `<div class="mais tres${banco17() && veHist() ? ' quatro' : ''}"><button class="sec" type="button" data-act="irregHid" data-cod="${esc(c)}">Notificar irregularidade</button><button class="sec" type="button" data-act="fotoGpsHid" data-cod="${esc(c)}">Foto e GPS</button><button class="sec" type="button" data-act="editarHid" data-cod="${esc(c)}">Editar cadastro</button>${banco17() && veHist() ? `<button class="sec" type="button" data-act="historicoHid" data-cod="${esc(c)}">Histórico</button>` : ''}</div>` +
-    (e.irreg.length ? `<h3 class="sh3">Irregularidades abertas</h3><ul class="tl">${e.irreg.map(i => `<li><b class="red">${esc(i.tipos.join(', '))}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}` +
+    (e.irreg.length ? `<h3 class="sh3">Irregularidades abertas</h3><ul class="tl">${e.irreg.map(i => `<li><b class="red">${esc(i.tipos.join(', ') || 'Sem item informado')}</b>${i.comentario ? '<br>' + esc(i.comentario) : ''}` +
       `<small>${i.inspetor === 'planilha' ? 'Registrada no AppSheet' : fDataHora(i.feito_em) + ' · ' + esc(nomeDe(i.inspetor))}${i.pendente ? ' · na fila' : ''}</small><span id="fi_${esc(i.id)}"></span>` +
-      `<span class="acts" style="margin:6px 0 0">${i.tem_foto && !i.pendente ? `<button class="tog" type="button" data-act="fotoIrr" data-id="${esc(i.id)}">Ver foto</button>` : ''}<button class="tog" type="button" data-act="resolverIrr" data-id="${esc(i.id)}">Marcar como resolvida</button></span></li>`).join('')}</ul>` : '') +
+      (i.tem_foto && !i.pendente ? `<span class="acts" style="margin:6px 0 0"><button class="tog" type="button" data-act="fotoIrr" data-id="${esc(i.id)}">Ver foto</button></span>` : '') + '</li>').join('')}</ul>` : '') +
     (e.visitas.length ? `<h3 class="sh3">Recolhimentos neste ciclo</h3><ul class="tl">${e.visitas.map(x => `<li><b>${esc(textoVisita(x))}</b>${x.faltantes ? `<br><span class="red">Faltaram ${x.faltantes}</span>${x.justificativa ? ': ' + esc(x.justificativa) : ''}` : ''}${x.conforme === false ? '<br><span class="red">Não conforme na conferência</span>' : ''}${x.obs ? '<br>' + esc(x.obs) : ''}${textoEnvio(x) ? '<br>' + textoEnvio(x) : ''}<small>${fDataHora(x.feito_em)} · ${x.inspetor === 'planilha' ? 'AppSheet' : esc(nomeDe(x.inspetor))}${x.pendente ? ' · na fila' : ''}</small></li>`).join('')}</ul>` : '') +
     '');
   if (h.tem_foto) carregarFotoHid(h);
-  mostrarContatos();
+  mostrarContatos(); desenhoHid(h);
+  if (rel.length) $('det').scrollIntoView({block: 'start'});
 }
 // Faróis do envio das mangueiras para teste (regra do Samuel, 21/12)
 const FAROIS = [['envio', 'Pendente envio', 'red'], ['retorno', 'Pendente retorno', 'warn'], ['baixa', 'Pendente baixa', 'warn'], ['ok', 'Fluxo concluído', 'ok']];
@@ -2448,28 +2450,9 @@ async function fotoIrr(id, btn) {
     else { ocupado(btn, false); toast('Foto indisponível.'); }
   } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal.' : msgErro(e.message)); }
 }
-// Resolver exige marcar o que foi feito em cada tipo (regra do Samuel, 22/12; vale também no banco 1.10)
-const ACAO_HID = {'Falta mangueira': 'Mangueira reposta', 'Falta ou dano no esguicho': 'Esguicho reposto ou reparado', 'Falta chave Storz': 'Chave Storz reposta',
-  'Falta ou dano no tampão': 'Tampão reposto ou reparado', 'Caixa de mangueira aberta ou danificada': 'Caixa fechada ou reparada', 'Vazamento no hidrante': 'Vazamento corrigido',
-  'Hidrante sem lacre': 'Hidrante lacrado', 'Outro (ver comentário)': 'Resolvido (ver comentário)'};
-const acaoHid = t => ACAO_HID[t] || (/sem lacre$/i.test(t) ? 'Hidrante lacrado' : EXIGE_TEXTO(t) ? 'Resolvido (ver comentário)' : 'Corrigido: ' + t);
-function resolverIrr(id, btn) {
-  const i = S.irreg.get(id), li = btn.closest('li'); if (!i || !li || li.querySelector('.resol')) return;
-  btn.hidden = true;
-  li.insertAdjacentHTML('beforeend', `<div class="resol"><span class="lb">O que foi feito</span><div class="checks">${(i.tipos || []).map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}">${esc(acaoHid(t))}</label>`).join('')}</div><button class="pri" type="button" data-act="confIrr" data-id="${esc(id)}">Confirmar resolução</button></div>`);
-}
-async function confirmarIrr(id, btn) {
-  const i = S.irreg.get(id), box = btn.closest('.resol'); if (!i || !box) return;
-  const acoes = [...box.querySelectorAll('input:checked')].map(x => x.value), falta = (i.tipos || []).filter(t => !acoes.includes(t));
-  if (falta.length) { toast('Marque o que foi feito em cada item. Falta: ' + falta.map(acaoHid).join(', ') + '.', 5000); return; }
-  S.irreg.delete(id); invalidarHid(); salvarHid();
-  await enfileirar('irreg_ok', {id, hidrante: i.hidrante, acoes, feito_em: new Date().toISOString()});
-  fecharSheet(); render(); abrirHid(i.hidrante);
-  toast('Irregularidade marcada como resolvida. ' + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'));
-  sincronizar();
-}
-
-/* Recolhimento para o teste hidrostático: mangueiras, material reposto e conferência */
+/* Teste hidrostático em poucos toques (1.24). As regras são as de sempre, e o banco confere: recolhidas mais repostas não passam do
+   cadastro; o que falta pede justificativa; conforme = mangueiras completas e Storz, esguicho, caixa e lacre em ordem. O botão diz
+   isso por escrito antes de gravar, e a peça marcada como falta abre irregularidade. */
 const CAMPOS_RECOLH = [['rec_25', 'Recolhidas 2½"'], ['rec_15', 'Recolhidas 1½"'], ['rep_25', 'Repostas 2½"'], ['rep_15', 'Repostas 1½"']];
 // Material reposto na visita. Regra do Samuel: chave Storz até 4 no HE e 2 no HI; esguicho, tampão e caixa, 2 no HE e 1 no HI (também no banco).
 const MAT_HID = [['rep_storz', 'Chave Storz', 'chave Storz', 'chaves Storz'], ['rep_esguicho', 'Esguicho', 'esguicho', 'esguichos'], ['rep_tampao', 'Tampão', 'tampão', 'tampões'], ['rep_caixa', 'Caixa de mangueira', 'caixa de mangueira', 'caixas de mangueira']];
@@ -2481,30 +2464,65 @@ const maxMat = (h, k) => { const L = S.hidLim && S.hidLim[h.tipo]; return L && L
 const tipoLacre = () => S.hidTipos.find(t => /sem lacre$/i.test(t)) || 'Hidrante sem lacre', tipoOutro = () => S.hidTipos.find(EXIGE_TEXTO) || 'Outro (ver comentário)'; // o Admin pode ter mudado o nome
 const TIPO_CAIXA = 'Caixa de mangueira aberta ou danificada';
 const tipoCaixa = () => (S.hidTipos.includes(TIPO_CAIXA) ? TIPO_CAIXA : 'Falta ou dano na caixa de mangueira');
-// Conforme = mangueiras completas + estes quatro itens. Item sem marcar abre irregularidade.
-const CONF_HID = [
-  ['storz', h => `Chaves Storz completas (${storzHid(h)})`, 'Falta chave Storz'],
-  ['esguicho', h => esgHid(h) > 1 ? `Esguichos no lugar (${esgHid(h)})` : 'Esguicho no lugar', 'Falta ou dano no esguicho'],
-  ['caixa', h => h.tipo === 'HE' ? 'Caixas de mangueira em ordem (2)' : 'Caixa de mangueira em ordem', ''],
-  ['lacre', () => 'Hidrante lacrado', 'Hidrante sem lacre'],
+const tipoHid = (r, t) => S.hidTipos.find(x => r.test(x)) || t;
+// as peças do desenho: [parte, nome, material que ela repõe, problema que abre, texto da falta, como fica em ordem]
+const PECAS = [
+  ['storz', 'Chave Storz', 'rep_storz', () => tipoHid(/storz/i, 'Falta chave Storz'), 'Falta', h => `chaves Storz (${storzHid(h)})`],
+  ['esguicho', 'Esguicho', 'rep_esguicho', () => tipoHid(/esguicho/i, 'Falta ou dano no esguicho'), 'Falta ou dano', h => (esgHid(h) > 1 ? `esguichos (${esgHid(h)})` : 'esguicho')],
+  ['caixa', 'Caixa', 'rep_caixa', tipoCaixa, 'Aberta ou danificada', h => (h.tipo === 'HE' ? 'caixas (2)' : 'caixa')],
+  ['lacre', 'Lacre', '', tipoLacre, 'Sem lacre', () => 'lacre'],
+  ['tampao', 'Tampão', 'rep_tampao', () => tipoHid(/tamp[aã]o/i, 'Falta ou dano no tampão'), 'Falta ou dano'],
+  ['vazamento', 'Vazamento', '', () => tipoHid(/vazamento/i, 'Vazamento no hidrante'), 'Vazando'],
 ];
 const stepper = (act, attr, k, t) => `<div class="stp"><button type="button" data-act="${act}Menos" data-${attr}k="${k}" aria-label="Diminuir ${t}">−</button><input class="in" data-${attr}q="${k}" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="0" aria-label="${t}"><button type="button" data-act="${act}Mais" data-${attr}k="${k}" aria-label="Aumentar ${t}">+</button></div>`;
+const MED = [['25', '2½"'], ['15', '1½"']];
+// a medida que este hidrante usa: a do último recolhimento conhecido dele; sem registro, 2½" (quase nove em cada dez)
+const medidaHid = c => { const u = [...S.recolh.values()].filter(x => x.hidrante === c && (x.rec_15 || x.rec_25)).sort((a, b) => (a.feito_em < b.feito_em ? 1 : -1))[0]; return u && u.rec_15 > u.rec_25 ? '15' : '25'; };
 function recolherHid(c) {
   const h = S.hid.get(c); if (!h) return;
-  const e = hidE(c);
-  const antes = e.rec + e.rep;
-  S.rc = {cod: c, q: {rec_15: 0, rec_25: 0, rep_15: 0, rep_25: 0}, m: {rep_storz: 0, rep_esguicho: 0, rep_tampao: 0, rep_caixa: 0}, antes, conf: false};
+  const e = hidE(c), antes = e.rec + e.rep;
+  S.rc = {cod: c, q: {rec_15: 0, rec_25: 0, rep_15: 0, rep_25: 0}, m: {rep_storz: 0, rep_esguicho: 0, rep_tampao: 0, rep_caixa: 0}, antes, med: medidaHid(c), falta: new Set(), dig: false};
   sheet(cab('Teste hidrostático ' + cicloHid().slice(0, 4), h.codigo) +
-    `<p class="note" style="margin-top:-6px">${qtdM(h.mangueiras)} no cadastro${antes ? ` · ${antes} já registrada${antes === 1 ? '' : 's'} neste ciclo` : ''}</p>` +
-    `<h3 class="sh3">Mangueiras</h3><div class="qlist">${CAMPOS_RECOLH.map(([k, t]) => `<div class="qi"><div><b>${t}</b></div>${stepper('rc', 'r', k, t)}</div>`).join('')}</div>` +
-    `<div class="totbar" id="rcTot" aria-live="polite"></div>` +
+    `<p class="onde">${esc(h.localizacao || 'Localização não informada')}</p><p class="note" style="margin:-10px 0 14px">${qtdM(h.mangueiras)} no cadastro${antes ? ` · ${antes} já registrada${antes === 1 ? '' : 's'} neste ciclo` : ''}</p>` +
+    `<div id="dz"></div><div id="rcMang"></div>` +
+    `<div id="rcDig" class="hide"><div class="qlist">${CAMPOS_RECOLH.map(([k, t]) => `<div class="qi"><div><b>${t}</b></div>${stepper('rc', 'r', k, t)}</div>`).join('')}</div></div>` +
     `<div id="rcFalta" class="hide"><div class="fld"><label for="rcJust" id="rcFaltaTx"></label><textarea class="in" id="rcJust" rows="2" maxlength="500"></textarea></div></div>` +
-    `<h3 class="sh3">Material reposto</h3><div class="qlist">${MAT_HID.map(([k, t]) => `<div class="qi"><div><b>${t}</b><small>máximo ${maxMat(h, k)}</small></div>${stepper('mt', 'm', k, t)}</div>`).join('')}</div>` +
-    `<h3 class="sh3">Conferência</h3><div class="checks" id="rcConf">${CONF_HID.map(([k, t]) => `<label class="ck"><input type="checkbox" value="${k}">${esc(t(h))}</label>`).join('')}</div>` +
-    `<div class="warnbox hide" id="rcConfTx"></div>` +
     `<div class="fld"><label for="rcObs">Observação (opcional)</label><textarea class="in" id="rcObs" rows="2" maxlength="500"></textarea></div>` +
-    `<button class="pri" type="button" data-act="salvarRecolh" id="rcSalvar">Salvar</button>`);
-  rcAtualizar();
+    `<p class="note" id="rcTx" aria-live="polite"></p><button class="pri fixo" type="button" data-act="salvarRecolh" id="rcSalvar">Registrar teste</button>`);
+  desenhoTeste(h); rcAtualizar();
+}
+const rcCheio = () => S.hid.get(S.rc.cod).mangueiras - S.rc.antes; // quantas ainda cabem neste ciclo
+const rcSoma = () => Object.values(S.rc.q).reduce((a, n) => a + n, 0);
+function rcTodas() { // um toque: todas recolhidas na medida escolhida
+  const r = S.rc; vibrar(12); r.q = {rec_15: 0, rec_25: 0, rep_15: 0, rep_25: 0}; r.q['rec_' + r.med] = rcCheio(); r.dig = false; S.sujo = true; rcAtualizar();
+}
+function rcMedida(m) { const r = S.rc, n = r.q['rec_' + r.med]; r.med = m; if (!r.dig && n) { r.q = {rec_15: 0, rec_25: 0, rep_15: 0, rep_25: 0}; r.q['rec_' + m] = n; } rcAtualizar(); }
+function rcDigitar() { const r = S.rc; r.dig = !r.dig; rcAtualizar(); if (r.dig) $('rcDig').scrollIntoView({block: 'center', behavior: semMovimento() ? 'auto' : 'smooth'}); }
+function desenhoTeste(h) {
+  if (!DZ) { // sem o desenho, a lista de peças
+    $('dz').innerHTML = `<div class="qlist">${MAT_HID.map(([k, t]) => `<div class="qi"><div><b>${t}</b><small>Repostas, máximo ${maxMat(h, k)}</small></div>${stepper('mt', 'm', k, t)}</div>`).join('')}</div>` +
+      `<div class="checks" id="rcPecas">${PECAS.map(([k, t, , , f]) => `<label class="ck"><input type="checkbox" value="${k}">${t}: ${f.toLowerCase()}</label>`).join('')}</div>`;
+    S.dz = {pinta: () => {}}; return;
+  }
+  const r = S.rc, peca = k => PECAS.find(p => p[0] === k), por = (k, n) => () => { const p = peca(k); vibrar(12); if (n) r.m[p[2]] = n; else r.falta.add(k); S.sujo = true; rcAtualizar(); };
+  const mais = {};
+  for (const [k, , mat, , f] of PECAS) if (mat) { const n = maxMat(h, mat); mais[k] = Object.assign({so: true, acoes: n > 1 ? [[f, por(k, 0)]] : [['Repus', por(k, 1)], [f, por(k, 0)]]}, n > 1 ? {num: ['Repus', n, i => por(k, i)()]} : {}); }
+  const Q = DZ.quadro($('dz'), {
+    def: DZ.defHid(), svg: DZ.hidrante({mangueiras: h.mangueiras}), itens: [['mangueira', 'mangueira', 'Mangueira'], ...PECAS.map(([k, t]) => [k, k, t])], mais,
+    ler: k => {
+      if (k === 'mangueira') { const n = rcSoma(), falta = rcCheio() - n, rec = r.q.rec_15 + r.q.rec_25; return !n ? {e: '', s: ''} : falta ? {e: 'ruim', s: falta === 1 ? 'falta 1' : 'faltam ' + falta} : {e: 'certo', s: rec ? plural(rec, 'recolhida', 'recolhidas') : plural(n, 'reposta', 'repostas')}; }
+      const p = peca(k), n = p[2] ? r.m[p[2]] : 0; return r.falta.has(k) ? {e: 'ruim', s: p[4].toLowerCase()} : n ? {e: 'certo', s: n > 1 ? n + ' repostas' : 'reposta'} : {e: '', s: ''};
+    },
+    tocar: k => {
+      if (k === 'mangueira') return rcSoma() || r.dig ? rcDigitar() : rcTodas();
+      const p = peca(k); if (p[2] && r.m[p[2]]) { r.m[p[2]] = 0; return rcAtualizar(); }
+      if (r.falta.has(k)) { r.falta.delete(k); return rcAtualizar(); }
+      por(k, 0)();
+    },
+    classe: () => ({teste: true}),
+    rolos: () => { const q = r.q, foi = r.antes + q.rec_15 + q.rec_25, nova = q.rep_15 + q.rep_25; return i => (i < foi ? 'foi' : i < foi + nova ? 'nova' : ''); },
+  });
+  S.dz = Q;
 }
 function rcQtd(k, v) {
   const r = S.rc; if (!r) return;
@@ -2525,57 +2543,48 @@ function mtQtd(k, v) {
   r.m[k] = Math.min(pedido, max);
   const inp = document.querySelector(`[data-mq="${k}"]`);
   if (inp && inp.value !== (r.m[k] ? String(r.m[k]) : '')) inp.value = r.m[k] || '';
+  rcAtualizar();
 }
-function rcFalta() {
-  const r = S.rc, h = S.hid.get(r.cod);
-  return Math.max(h.mangueiras - r.antes - r.q.rec_15 - r.q.rec_25 - r.q.rep_15 - r.q.rep_25, 0);
-}
+const rcFalta = () => Math.max(rcCheio() - rcSoma(), 0);
+const rcProblemas = () => PECAS.filter(([k]) => S.rc.falta.has(k)); // peças marcadas com falta ou dano
 function rcAtualizar() {
-  const r = S.rc; if (!r || !$('rcTot')) return;
-  const h = S.hid.get(r.cod), rec = r.q.rec_15 + r.q.rec_25, rep = r.q.rep_15 + r.q.rep_25, falta = rcFalta();
-  const total = r.antes + rec + rep;
-  $('rcTot').innerHTML = `<b>${rec}</b> recolhida${rec === 1 ? '' : 's'}<span>·</span><b>${rep}</b> reposta${rep === 1 ? '' : 's'}<span>·</span>${total} de ${h.mangueiras} no ciclo`;
-  $('rcFalta').classList.toggle('hide', !falta);
+  const r = S.rc; if (!r || !$('rcMang')) return;
+  const h = S.hid.get(r.cod), cabe = rcCheio(), rec = r.q.rec_15 + r.q.rec_25, rep = r.q.rep_15 + r.q.rep_25, falta = rcFalta(), dito = rec + rep > 0 || r.dig || !cabe, pr = rcProblemas(), bt = $('rcSalvar');
+  const med = MED.filter(([k]) => r.q['rec_' + k] || r.q['rep_' + k]).map(m => m[1]).join(' e ');
+  $('rcMang').innerHTML = !cabe ? `<p class="feita"><span class="st ok"><i>${CK}</i></span>${h.mangueiras ? 'Mangueiras deste ciclo já registradas' : 'Sem mangueiras no cadastro'}</p>`
+    : (r.dig ? '' : `<div class="rc-m"><div class="seg sg2" role="group" aria-label="Medida da mangueira">${MED.map(([k, t]) => `<button type="button" data-act="rcMed" data-m="${k}" class="${r.med === k ? 'on' : ''}" aria-pressed="${r.med === k}">${t}</button>`).join('')}</div>` +
+      (rec === cabe ? `<p class="feita"><span class="st ok"><i>${CK}</i></span>${cabe > 1 ? `As ${cabe} recolhidas` : 'Recolhida'}</p>` : `<button type="button" class="pri" data-act="rcTodas">${cabe > 1 ? `Recolhi as ${cabe}` : 'Recolhi a mangueira'}</button>`) + '</div>') +
+      `<button type="button" class="link" data-act="rcDig" aria-expanded="${r.dig}">${r.dig ? 'Fechar as quantidades' : 'Outra quantidade ou reposição'}</button>`;
+  $('rcDig').classList.toggle('hide', !r.dig);
+  for (const k of Object.keys(r.q)) { const i = document.querySelector(`[data-rq="${k}"]`); if (i && document.activeElement !== i) i.value = r.q[k] || ''; }
+  $('rcFalta').classList.toggle('hide', !falta || !dito);
   if (falta) $('rcFaltaTx').textContent = `${falta === 1 ? 'Falta' : 'Faltam'} ${qtdM(falta)}. Justificativa (obrigatória)`;
-}
-// conferência mudou: volta a pedir confirmação dos itens sem marcar
-function rcConfMudou() {
-  if (!S.rc) return;
-  S.rc.conf = false;
-  $('rcConfTx').classList.add('hide');
-  $('rcSalvar').textContent = 'Salvar';
+  const mat = MAT_HID.filter(([k]) => r.m[k]).map(([k, , u, v]) => r.m[k] + ' ' + (r.m[k] === 1 ? u : v));
+  bt.classList.toggle('hide', !dito); bt.classList.toggle('verde', !falta && !pr.length);
+  bt.textContent = falta ? 'Registrar teste incompleto' : pr.length ? `Registrar teste e ${plural(pr.length, 'problema', 'problemas')}` : 'Tudo em ordem: registrar teste';
+  $('rcTx').textContent = !dito ? 'Repôs ou falta alguma peça? Toque nela.' : [rec + rep ? [rec ? plural(rec, 'recolhida', 'recolhidas') : '', rep ? plural(rep, 'reposta', 'repostas') : ''].filter(Boolean).join(' e ') + (med ? ' de ' + med : '') : '', mat.length ? 'Reposto: ' + mat.join(', ') : '',
+    pr.length ? 'Abre irregularidade: ' + pr.map(p => p[3]()).join(', ') : 'Em ordem: ' + PECAS.filter(p => p[5]).map(p => p[5](h)).join(', ')].filter(Boolean).join('. ') + '.';
+  if (S.dz) S.dz.pinta();
 }
 async function salvarRecolh(btn) {
   const r = S.rc; if (!r) return;
-  const h = S.hid.get(r.cod), falta = rcFalta();
+  const h = S.hid.get(r.cod), falta = rcFalta(), pr = rcProblemas();
   const just = ($('rcJust').value || '').trim(), obs = ($('rcObs').value || '').trim();
   const temMang = Object.values(r.q).some(Boolean), temMat = Object.values(r.m).some(Boolean);
-  if (!falta && !temMang && !temMat) { toast('Nada a registrar: mangueiras completas e nenhum material reposto.'); return; }
+  if (!falta && !temMang && !temMat && !pr.length) { toast('Nada a registrar: mangueiras completas e nenhum material reposto.'); return; }
   if (falta && !just) { toast('Faltam ' + qtdM(falta) + '. Escreva a justificativa.'); $('rcJust').focus(); return; }
-  const marcados = new Set([...document.querySelectorAll('#rcConf input:checked')].map(i => i.value));
-  const semMarcar = CONF_HID.filter(([k]) => !marcados.has(k));
-  if (semMarcar.length && !r.conf) {
-    r.conf = true;
-    $('rcConfTx').textContent = 'Sem marcar: ' + semMarcar.map(([, t]) => t(h)).join(', ') + '. Será aberta irregularidade.';
-    $('rcConfTx').classList.remove('hide');
-    btn.textContent = 'Confirmar e salvar';
-    return;
-  }
   ocupado(btn, true, 'Salvando…');
-  const agora = new Date().toISOString();
-  const conforme = !falta && !semMarcar.length;
-  const x = Object.assign({id: uuid(), hidrante: h.codigo, ciclo: cicloHid()}, r.q, r.m, {conforme, esperado: h.mangueiras, faltantes: falta, justificativa: falta ? just : null, obs: obs || null, inspetor: S.user.email, feito_em: agora, pendente: true});
-  const irr = semMarcar.length ? {id: uuid(), hidrante: h.codigo, tipos: semMarcar.map(c => c[0] === 'caixa' ? tipoCaixa() : c[0] === 'lacre' ? tipoLacre() : c[2]), comentario: 'Conferência do teste hidrostático', feito_em: agora} : null;
+  const agora = new Date().toISOString(), conforme = !falta && !pr.length, itens = [];
+  const x = falta || temMang || temMat ? Object.assign({id: uuid(), hidrante: h.codigo, ciclo: cicloHid()}, r.q, r.m, {conforme, esperado: h.mangueiras, faltantes: falta, justificativa: falta ? just : null, obs: obs || null, inspetor: S.user.email, feito_em: agora, pendente: true}) : null;
+  const irr = pr.length ? {id: uuid(), hidrante: h.codigo, tipos: pr.map(p => p[3]()), comentario: 'Conferência do teste hidrostático', feito_em: agora} : null;
   try {
-    await enfileirar('recolh', Object.assign({id: x.id, hidrante: x.hidrante}, r.q, r.m, {conforme, justificativa: x.justificativa, obs: x.obs, feito_em: agora}));
-    if (irr) await enfileirar('irreg', irr);
-  } catch (e) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + e.message); return; }
-  S.recolh.set(x.id, x);
+    if (x) itens.push(await enfileirar('recolh', Object.assign({id: x.id, hidrante: x.hidrante}, r.q, r.m, {conforme, justificativa: x.justificativa, obs: x.obs, feito_em: agora}), DESFAZER_MS));
+    if (irr) itens.push(await enfileirar('irreg', irr, DESFAZER_MS));
+  } catch (e) { await tirarDaFila(itens); ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + e.message); return; }
+  if (x) S.recolh.set(x.id, x);
   if (irr) S.irreg.set(irr.id, Object.assign({}, irr, {tem_foto: false, resolvida: false, inspetor: S.user.email, origem: 'app', pendente: true}));
   invalidarHid(); salvarHid(); S.rc = null;
-  fecharSheet(); render();
-  toast((conforme ? 'Salvo. Hidrante conforme. ' : 'Salvo como não conforme. ') + (S.online ? 'Enviando…' : 'Será enviado quando o sinal voltar.'));
-  sincronizar();
+  registradoHid({nome: h.codigo, itens, tira: async () => { if (x) S.recolh.delete(x.id); if (irr) S.irreg.delete(irr.id); invalidarHid(); await salvarHid(); }}, `${h.codigo}: ${x ? 'teste registrado' : 'problema registrado'}${conforme ? ', conforme' : ''}`);
 }
 
 /* Monitor das reposições do ciclo (filtros de área e grupo valem aqui também) */
@@ -2601,38 +2610,70 @@ function vReposicoes(hs) {
   return h;
 }
 
-/* Irregularidade (vai no resumo de sábado, com a reincidência do hidrante) */
-// rel: relatos da área que esta notificação confirma (já vem com os itens marcados)
-function irregHid(c, rel = []) {
-  const h = S.hid.get(c); if (!h) return;
-  S.foto = null; S.irrRel = rel.map(x => x.id);
-  const lista = S.hidTipos.length ? S.hidTipos : ['Outro (ver comentário)'], pre = new Set(problemasDe(rel).map(tipoRelHid));
-  const com = rel.length ? 'Relato da área: ' + rel.map(x => x.problemas.join(', ') + (x.detalhe ? ' (' + x.detalhe + ')' : '')).join(' · ') : '';
-  sheet(cab('Notificar irregularidade', h.codigo) +
-    `<p class="note" style="margin-top:-6px">${esc(h.area || '')}${h.localizacao ? ' · ' + esc(h.localizacao) : ''}</p>` +
-    `<span class="lb">O que está irregular (pode marcar mais de um)</span><div class="checks" id="irTipos">${lista.map(t => `<label class="ck"><input type="checkbox" value="${esc(t)}"${pre.has(t) ? ' checked' : ''}>${esc(t)}</label>`).join('')}</div>` +
-    `<div class="fld"><label for="irCom">Comentário</label><textarea class="in" id="irCom" rows="3" maxlength="1000">${esc(com.slice(0, 1000))}</textarea></div>` +
-    `<span class="lb">Foto (opcional)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>` +
-    `<button class="pri" type="button" data-act="salvarIrreg" data-cod="${esc(c)}">Notificar</button>`);
+/* ------------------------------------------------------------------ hidrante pelo desenho ou pelo nome (1.24)
+   A ficha já abre no desenho. O que está aberto vem em vermelho, com a data, e um toque marca como corrigido. Como sempre, a
+   irregularidade só fecha com todos os itens dela corrigidos (regra do Samuel, 22/12; vale também no banco). */
+function itensHid(c, rel) { // [{k: valor da caixa, t: tipo, ab: irregularidades abertas com ele, on: já vem marcado}]
+  const L = [], pre = problemasDe(rel).map(tipoRelHid);
+  for (const i of hidE(c).irreg) for (const t of i.tipos.length ? i.tipos : ['']) {
+    const x = t && !EXIGE_TEXTO(t) && L.find(y => y.t === t);
+    if (x) x.ab.push(i); else L.push({k: t + '|' + i.id, t, ab: [i], on: true});
+  }
+  for (const t of S.hidTipos.length ? S.hidTipos : ['Outro (ver comentário)']) if (pre.includes(t) || EXIGE_TEXTO(t) || !L.some(x => x.t === t)) L.push({k: t, t, ab: [], on: pre.includes(t)});
+  return L;
 }
+const nomeItemHid = x => (x.t && !(x.ab.length && EXIGE_TEXTO(x.t)) ? x.t : (x.ab[0].comentario || x.t || 'Não conforme, sem item informado'));
+const desdeHid = x => fData(x.ab.map(i => i.feito_em).sort()[0]).slice(0, 5);
+function formHidReg(c, rel) { // rel: relatos da área que este registro confirma (já vem com os itens marcados)
+  const com = rel.length ? 'Relato da área: ' + rel.map(x => x.problemas.join(', ') + (x.detalhe ? ' (' + x.detalhe + ')' : '')).join(' · ') : '';
+  S.foto = null; S.irrRel = rel.map(x => x.id); S.hi = itensHid(c, rel);
+  return `<div id="det"><h3 class="sh3">Problemas</h3>${rel.length ? '<p class="note" style="margin:-4px 0 10px">Ao registrar, o relato da área fica confirmado.</p>' : ''}${abasNc()}` +
+    `<div class="checks nomes">${S.hi.map(x => `<label class="ck"><input type="checkbox" value="${esc(x.k)}"${x.on ? ' checked' : ''}${x.ab.length ? ' data-ab="1"' : ''}><span>${esc(nomeItemHid(x))}${x.ab.length ? `<small>Em aberto desde ${desdeHid(x)}</small>` : ''}</span></label>`).join('')}</div>` +
+    `<div id="irNovo" class="hide"><div class="fld"><label for="irCom">Comentário (opcional)</label><textarea class="in" id="irCom" rows="2" maxlength="1000">${esc(com.slice(0, 1000))}</textarea></div>` +
+    `<span class="lb">Foto (opcional)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div></div>` +
+    `<button class="pri fixo hide" type="button" data-act="salvarIrreg" id="salvarIrr" data-cod="${esc(c)}">Registrar</button></div>`;
+}
+function contaHid(c) { // o que mudou na ficha: problemas novos, irregularidades que fecham e as que ficaram pela metade
+  const L = S.hi.map(x => Object.assign({}, x, {on: caixaNc(x.k).checked})), certo = x => x.ab.length && !x.on, ab = hidE(c).irreg;
+  const itens = i => L.filter(x => x.ab.includes(i)), fecha = ab.filter(i => itens(i).every(certo)), meio = ab.filter(i => !fecha.includes(i) && itens(i).some(certo));
+  return {novos: L.filter(x => !x.ab.length && x.on), fecha, meio, falta: meio.flatMap(i => itens(i).filter(x => x.on)), resta: ab.length - fecha.length};
+}
+function desenhoHid(h) {
+  const it = k => S.hi.find(x => x.k === k), soTexto = k => EXIGE_TEXTO(it(k).t) || !it(k).t;
+  const Q = DZ && DZ.quadro($('dz'), {
+    def: DZ.defHid(), svg: DZ.hidrante({mangueiras: h.mangueiras}), itens: S.hi.map(x => [x.k, soTexto(x.k) ? '' : DZ.parteHid(x.t), soTexto(x.k) ? (x.ab.length ? corta(nomeItemHid(x), 34) : 'Outro problema') : nomeIrr(x.t), nomeItemHid(x)]),
+    ler: k => { const x = it(k), on = caixaNc(k).checked; return x.ab.length ? (on ? {e: 'ruim', s: 'desde ' + desdeHid(x)} : {e: 'certo', s: 'corrigido'}) : {e: on ? 'ruim' : '', s: ''}; },
+    tocar: k => { vibrar(12); caixaNc(k).click(); },
+  });
+  S.dz = {pinta: () => {
+    if (Q) Q.pinta();
+    const {novos, fecha, meio, falta, resta} = contaHid(h.codigo), n = novos.length, bt = $('salvarIrr'), m = $('ncSel');
+    $('irNovo').classList.toggle('hide', !n); bt.classList.toggle('hide', !n && !fecha.length && !meio.length); bt.disabled = !!meio.length; bt.classList.toggle('verde', !n && !resta);
+    bt.textContent = n ? `Registrar ${plural(n, 'problema', 'problemas')}${fecha.length ? ' e a correção' : ''}` : resta ? 'Registrar correção' : 'Tudo corrigido: registrar';
+    if (m) m.textContent = meio.length ? `Falta corrigir: ${falta.map(nomeItemHid).join(', ')}. A irregularidade só fecha com todos os itens dela.` : n ? novos.map(nomeItemHid).join('. ') + '.' : fecha.length ? '' : 'Toque na parte com problema, no desenho ou no nome.' + (S.hi.some(x => x.ab.length) ? ' O vermelho está em aberto: toque se já foi corrigido.' : '');
+  }};
+  (DZ ? $('dz') : document.querySelector('#det .nomes')).insertAdjacentHTML(DZ ? 'beforeend' : 'afterend', '<p class="note" id="ncSel" aria-live="polite"></p>');
+  if (DZ) mostrarNc(); else S.dz.pinta();
+}
+const corta = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t);
+// problemas novos viram uma irregularidade; as que tiveram todos os itens corrigidos fecham. Dá para desfazer por 5 segundos
 async function salvarIrreg(c, btn) {
-  const tipos = [...document.querySelectorAll('#irTipos input:checked')].map(i => i.value);
-  if (!tipos.length) { toast('Marque o que está irregular.'); return; }
+  const {novos, fecha, meio} = contaHid(c), tipos = novos.map(x => x.t); if (meio.length || (!novos.length && !fecha.length)) return;
   const com = ($('irCom').value || '').trim();
   if (!com && tipos.some(EXIGE_TEXTO)) { toast('Escreva no comentário o que está irregular.'); $('irCom').focus(); return; }
   ocupado(btn, true, 'Salvando…');
-  const agora = new Date().toISOString(), id = uuid();
-  const dados = {id, hidrante: c, tipos, comentario: com || null, feito_em: agora};
-  if (S.foto) dados.foto = S.foto;
-  if (S.irrRel && S.irrRel.length) dados.relatos = S.irrRel;
-  try { await enfileirar('irreg', dados); }
-  catch (e) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + e.message); return; }
-  S.irreg.set(id, {id, hidrante: c, tipos, comentario: dados.comentario, tem_foto: !!S.foto, resolvida: false, inspetor: S.user.email, feito_em: agora, origem: 'app', pendente: true});
+  const agora = new Date().toISOString(), itens = [], nova = tipos.length ? {id: uuid(), hidrante: c, tipos, comentario: com || null, feito_em: agora} : null;
+  try {
+    for (const i of fecha) itens.push(await enfileirar('irreg_ok', {id: i.id, hidrante: c, acoes: i.tipos.slice(), feito_em: agora}, DESFAZER_MS));
+    if (nova) itens.push(await enfileirar('irreg', Object.assign({}, nova, S.foto ? {foto: S.foto} : {}, S.irrRel.length ? {relatos: S.irrRel} : {}), DESFAZER_MS));
+  } catch (e) { await tirarDaFila(itens); ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + e.message); return; }
+  fecha.forEach(i => S.irreg.delete(i.id));
+  if (nova) S.irreg.set(nova.id, Object.assign({}, nova, {tem_foto: !!S.foto, resolvida: false, inspetor: S.user.email, origem: 'app', pendente: true}));
   S.foto = null; invalidarHid(); salvarHid();
-  fecharSheet(); render();
-  toast('Irregularidade registrada. ' + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'));
-  sincronizar();
+  registradoHid({nome: c, itens, tira: async () => { fecha.forEach(i => S.irreg.set(i.id, i)); if (nova) S.irreg.delete(nova.id); invalidarHid(); await salvarHid(); }},
+    c + (nova ? ': ' + plural(tipos.length, 'problema registrado', 'problemas registrados') : ' corrigido'));
 }
+function registradoHid(g, txt) { vibrar(20); fecharSheet(); render(); barra(txt + (S.online ? '' : ', salvo no aparelho'), g, () => { render(); abrirHid(g.nome); }); }
 
 /* Código do hidrante novo: a pessoa escolhe o tipo e digita só o número (pedido do Samuel, 23/12). HI-024A e HE-146 (REDE VELHA): igual ao criar_hidrante do banco */
 const COMP_HID = ['A', 'B', 'REDE NOVA', 'REDE VELHA'];
@@ -4031,10 +4072,10 @@ document.addEventListener('click', async e => {
     case 'mtMenos': return mtQtd(d.mk, (S.rc.m[d.mk] || 0) - 1);
     case 'mtMais': return mtQtd(d.mk, (S.rc.m[d.mk] || 0) + 1);
     case 'salvarRecolh': return salvarRecolh(t);
-    case 'irregHid': return irregHid(d.cod);
+    case 'rcTodas': return rcTodas();
+    case 'rcMed': return rcMedida(d.m);
+    case 'rcDig': return rcDigitar();
     case 'salvarIrreg': return salvarIrreg(d.cod, t);
-    case 'resolverIrr': return resolverIrr(d.id, t);
-    case 'confIrr': return confirmarIrr(d.id, t);
     case 'fotoIrr': return fotoIrr(d.id, t);
     case 'trocarLe': return trocarLe(+d.n);
     case 'salvarTroca': return salvarTroca(+d.n, t);
@@ -4051,7 +4092,7 @@ document.addEventListener('click', async e => {
     case 'registrarOk': case 'registrarNc': case 'registrarAg': { const v = d.act.slice(9).toLowerCase(); return sheetAberto() ? detalhe(v) : abrirLe(+d.n, v); }
     case 'descRel': return descartarRelatos([d.id]);
     case 'descSel': return descartarRelatos(idsMarcados());
-    case 'irregRel': return irregHid(d.cod, relHid(d.cod));
+    case 'irregRel': return abrirHid(d.cod, relHid(d.cod));
     case 'resolverRel': return resolverRel(d.cod, t);
     case 'confRel': return confirmarRel(d.cod, t);
     case 'qrLigar': return configurarQr({ligado: !(S.relAdm && S.relAdm.ligado)}, t);
@@ -4111,7 +4152,7 @@ document.addEventListener('change', async e => {
   if (t.id === 'pAno') { S.pAno = +t.value; S.pmes = null; S.rmes = 0; S.hcobTodas = false; render(); }
   if (t.id === 'cmpA' || t.id === 'cmpB') { S.cmp[t.id === 'cmpA' ? 'a' : 'b'] = t.value; pintarCmp(); }
   if (t.dataset && t.dataset.mrec) { if (t.checked) S.msel.add(t.dataset.mrec); else S.msel.delete(t.dataset.mrec); guardarCamposEnvio(); atualizarPainelEnvio(); }
-  if (t.closest && t.closest('#rcConf')) rcConfMudou();
+  if (t.closest && t.closest('#rcPecas')) { S.rc.falta[t.checked ? 'add' : 'delete'](t.value); rcAtualizar(); }
   if (t.classList.contains('nao')) { const c = t.closest('.loc').querySelector('[data-loc]'); c.disabled = t.checked; if (t.checked) c.value = ''; }
   const lb = t.type === 'checkbox' && t.parentNode.nextElementSibling;
   if (lb && lb.classList.contains('loc')) { lb.classList.toggle('hide', !t.checked); const c = lb.querySelector('[data-loc]'); if (t.checked && c.dataset.loc) c.focus(); }
