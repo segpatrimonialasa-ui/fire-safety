@@ -80,12 +80,13 @@ export function quadro(raiz, o) {
     const L = de(k).map(([t]) => Object.assign({t}, o.ler(t))), x = L.find(i => i.e === 'ruim') || L.find(i => i.e === 'certo');
     return x ? {e: x.e, s: [L.length > 1 ? varia(x.t).toLowerCase() : '', x.s].filter(Boolean).join(', '), t: x.t} : {e: '', s: ''};
   };
+  const agora = new Map(); // estado de cada parte na última pintura: a tela pode mudar de tamanho com a ficha já saindo
   function linhas() {
     const r = box.getBoundingClientRect(), z = dz.getBoundingClientRect(), f = z.width / def.w; if (!z.width) return;
     let s = '';
     for (const [L, sinal] of [[def.e, 1], [def.d, -1]]) for (const [k, , , [px, py]] of L) {
       const b = box.querySelector(`.pt[data-parte="${k}"]`); if (!b) continue;
-      const x = estado(k); if (k === 'suporte' && x.e && /ch[aã]o/i.test(x.t)) continue; // o de chão aparece embaixo do extintor
+      const x = agora.get(k); if (k === 'suporte' && x.e && /ch[aã]o/i.test(x.t)) continue; // o de chão aparece embaixo do extintor
       const q = b.getBoundingClientRect(), x0 = (sinal > 0 ? q.right : q.left) - r.left, y0 = q.top + q.height / 2 - r.top, x1 = z.left - r.left + px * f, y1 = z.top - r.top + py * f;
       s += `<path class="${x.e}" d="M${x0.toFixed(1)} ${y0.toFixed(1)}L${(x0 + (x1 - x0) * .4).toFixed(1)} ${y0.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}"/>`;
     }
@@ -94,7 +95,7 @@ export function quadro(raiz, o) {
   const fechar = () => { const m = box.querySelector('.mn-p'); if (m) m.remove(); };
   function pinta() { // muda só o que mudou, para o desenho se mexer em vez de piscar
     box.querySelectorAll('.pt').forEach(b => {
-      const k = b.dataset.parte, x = estado(k), sm = b.querySelector('small');
+      const k = b.dataset.parte, x = estado(k), sm = b.querySelector('small'); agora.set(k, x);
       b.className = 'pt ' + x.e; b.disabled = !x.e && !!o.trava && o.trava(k); b.setAttribute('aria-pressed', x.e === 'ruim');
       if (sm) sm.remove(); if (x.s) b.insertAdjacentHTML('beforeend', `<small>${esc(x.s)}</small>`);
       box.querySelectorAll(`.dz [data-p="${k}"]`).forEach(g => { g.classList.toggle('ruim', x.e === 'ruim'); g.classList.toggle('certo', x.e === 'certo'); g.classList.toggle('chao', !!x.e && /ch[aã]o/i.test(x.t) && k === 'suporte'); });

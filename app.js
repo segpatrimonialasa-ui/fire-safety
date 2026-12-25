@@ -118,7 +118,7 @@ const S = {
   pin: '', pinOcupado: false, loginEmail: '', modoPin: 'entrar', novoPin: null,
   ultimoToque: Date.now(),
   idx: null, ult: null, abertas: null, inc: null, conf: new Map(), inv: null, pronto: '',
-  pontos: new Map(), pontosDesde: '', prep: null, b124: false, rd: null, dz: null,
+  pontos: new Map(), pontosDesde: '', prep: null, b124: false, rd: null, dz: null, filtros: {}, cad: null,
   rem: null, remEm: 0, remErro: null, remFiltro: 'aberto', nr: null,
   hid: new Map(), recolh: new Map(), irreg: new Map(), hidCiclo: null, hidTipos: [], hidLim: null, pview: 'ext', pgAb: new Set(), asec: '', bancoV: '', rview: 'ext', mfar: 'envio', msel: new Set(), hidOk: false, hidSemBanco: false, hidx: null,
   hq: '', hst: '', hgrupo: '', harea: '', hview: '', rc: null, hf: null,
@@ -158,7 +158,7 @@ function indiceDe(lista, mes) {
   }
   return {mes, porLe, dias};
 }
-const invalidar = () => { S.idx = S.ult = S.abertas = S.inc = S.prep = null; };
+const invalidar = () => { S.idx = S.ult = S.abertas = S.inc = null; };
 function status(numero) {
   const e = indice().porLe.get(numero);
   if (e && e.ultima) return 'ok';
@@ -237,10 +237,11 @@ function fecharJanela() { const d = document.querySelector('.janela'); if (d) { 
 const janelaAberta = () => document.querySelector('.janela');
 
 /* Seta de voltar do aparelho: cada tela aberta por cima vale uma "página" no histórico do navegador.
-   Voltar fecha a ficha, depois volta para Extintores e, no fim, pergunta antes de sair.
+   Voltar fecha a ficha, depois volta para Inspecionar (o que veio de Mais volta antes para lá) e, no fim, pergunta antes de sair.
    O navegador ignora páginas criadas sem toque da pessoa: por isso só são criadas depois de um toque (H.toque). */
 const H = {n: 0, ida: false, toque: false, t: 0, fim: 0};
-const nivel = () => (S.user && !$('app').classList.contains('hide') ? 1 + (S.view !== 'les' || S.lview ? 1 : 0) + (S.view === 'admin' && S.asec && estreito() ? 1 : 0) + (emTrat() && S.trat && estreito() ? 1 : 0) + (sheetAberto() ? 1 : 0) : 0);
+const nivel = () => (S.user && !$('app').classList.contains('hide') ? 1 + (onde() !== 'les' ? 1 : 0) + (daMais() ? 1 : 0) + (S.view === 'admin' && S.asec && estreito() ? 1 : 0) + (emTrat() && S.trat && estreito() ? 1 : 0) + (naFichaRonda() ? 1 : 0) + (sheetAberto() ? 1 : 0) : 0);
+const naFichaRonda = () => S.view === 'ronda' && !!S.rd && S.rd.le != null;
 function agendarHist() { clearTimeout(H.t); H.t = setTimeout(() => { ajustarHist(); depoisDaFicha(); }, 0); }
 function ajustarHist() {
   if (H.ida) return;
@@ -260,7 +261,9 @@ function aoVoltar(e) {
   if (sheetAberto() && nivel() > n) { if (S.sujo) { mover(1); return pedirFechar(); } fecharSheet(); }
   if (S.view === 'admin' && S.asec && estreito() && nivel() > n) { S.asec = ''; render(); }
   if (emTrat() && S.trat && estreito() && nivel() > n) { S.trat = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); }
-  if ((S.view !== 'les' || S.lview) && nivel() > n) { S.view = 'les'; S.lview = S.trat = S.hview = ''; S.asec = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); }
+  if (naFichaRonda() && nivel() > n) { S.rd.le = null; render(); scrollTo(0, 0); }
+  if (daMais() && nivel() > n) irPara('mais');
+  if (onde() !== 'les' && nivel() > n) irPara('les');
   if (!n && S.user) janela({titulo: 'Sair do aplicativo?', texto: 'Para sair, toque de novo na seta de voltar. Os registros feitos estão salvos.', acoes: [['Continuar no aplicativo', null, 'pri'], ['Encerrar minha sessão', () => { sair(); }, 'sec']], tipo: 'saida'});
 }
 const sheetAberto = () => !!document.querySelector('.sheet:not(.sai)');
@@ -286,7 +289,7 @@ function pillSync() {
   $('syncN').textContent = n || '';
   $('syncTx').textContent = (S.sincronizando && !foraDoAr() ? 'Sincronizando' : S.online ? 'Online' : semTx()) + (n ? ' · ' + n + ' na fila' : '');
   el.setAttribute('aria-label', $('syncTx').textContent);
-  faixaManut();
+  faixaManut(); filaNaRonda();
 }
 
 /* ------------------------------------------------------------------ manutenção
@@ -677,7 +680,7 @@ function faixaConta() {
   setTimeout(() => d.remove(), 7000);
 }
 function iniciarSessao() {
-  S.vAnim = null; S.asec = ''; S.rqf = ''; S.rsel = null;
+  S.vAnim = null; S.asec = ''; S.rqf = ''; S.rsel = null; S.filtros = {}; S.rd = S.cad = null;
   carregarFotos([S.user.email]).then(desenharEu); desenharEu();
   aparenciaDaConta().catch(() => {});
   S.view = 'les'; S.q = ''; S.por = 'le'; S.area = ''; S.grupo = ''; S.st = ''; S.limite = PAGINA; S.pview = 'ext'; S.lview = S.trat = '';
@@ -697,7 +700,7 @@ function abrirLink() {
   S.link = null; if (sheetAberto()) return; // não atropela o que a pessoa já abriu
   if (!(k[0] === 'le' ? S.les.has(+k[1]) : S.hid.has(k[1]))) return toast('Item do aviso não encontrado neste aparelho.');
   if (k[0] === 'le') return abrirLe(+k[1]);
-  S.view = 'hid'; render(); abrirHid(k[1]);
+  irPara('hid'); abrirHid(k[1]);
 }
 function verificarInatividade() {
   if (S.user && Date.now() - S.ultimoToque > INATIVIDADE_MS) { toast('Sessão encerrada: 1 hora sem uso.', 5000); sair(); }
@@ -856,31 +859,56 @@ async function sincronizar() {
   pedirCiencia(); avisarManut(); avisarIncons();
 }
 
-/* ------------------------------------------------------------------ navegação */
+/* ------------------------------------------------------------------ navegação (1.24, aprovada pelo Samuel em 25/12)
+   Quatro portas: Inspecionar, Resolver, Envios e Mais, com a câmera no meio. Cada tela tem uma chave só, a mesma no menu, nas abas e no voltar do aparelho. */
 const IC = {
-  les: '<path d="M9 6h6v3a3 3 0 0 1 2 3v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a3 3 0 0 1 2-3z"/><path d="M10 6V3h4v3M14 4h4l2 3"/>',
-  hid: '<path d="M8 21h8M9 21v-8h6v8M7 13h10M9 13V9a3 3 0 0 1 6 0v4M12 6V3M5 16h4M15 16h4"/>',
-  painel: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  les: '<path d="M9 4h6v3H9zM7 5H5v16h14V5h-2"/><path d="M8.5 13.5l2.5 2.5 4.5-5"/>',
+  res: '<path d="M4 13l2.4-7.5h11.2L20 13v5.5H4z"/><path d="M4 13h4.6l1.4 2.4h4L15.4 13H20"/>',
+  camera: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M8 9v6M11 9v6M13.5 9v6M16 9v6"/>',
   remessas: '<path d="M2 7h12v10H2zM14 10h4l4 4v3h-8"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>',
-  checklist: '<path d="M9 4h6v3H9zM7 5H5v16h14V5h-2"/><path d="M8.5 13.5l2.5 2.5 4.5-5"/>',
-  req: '<path d="M4 13l2.4-7.5h11.2L20 13v5.5H4z"/><path d="M4 13h4.6l1.4 2.4h4L15.4 13H20"/>',
+  mais: '<path d="M4 7h16M4 12h16M4 17h10"/>',
+  painel: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  rep: '<path d="M8 21h8M9 21v-8h6v8M7 13h10M9 13V9a3 3 0 0 1 6 0v4M12 6V3M5 16h4M15 16h4"/>',
   aud: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/><path d="M7.6 10.8l2.1 2.1 3.8-4.2"/>',
   admin: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
-const TITULOS = {les: 'Extintores', hid: 'Hidrantes', painel: 'Painel', remessas: 'Remessas', checklist: 'Checklist veicular', req: 'Requisições', aud: 'Auditoria', admin: 'Administração'};
+const icone = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>`;
+const TITULOS = {les: 'Inspecionar', res: 'Resolver', remessas: 'Envios', mais: 'Mais', ronda: 'Ronda', painel: 'Painel', rep: 'Reposições', aud: 'Auditoria', admin: 'Administração', checklist: 'Checklist veicular'};
+const PORTA = {les: 'les', hid: 'les', ronda: 'les', res: 'res', req: 'res', trat: 'res', htrat: 'res', cad: 'res', remessas: 'remessas'};
+const DESTINO = {trat: ['les', 'trat'], htrat: ['hid', 'trat'], rep: ['hid', 'rep']}; // telas que são uma visão de outra
+const onde = () => (S.view === 'les' && S.lview ? 'trat' : S.view === 'hid' && S.hview ? (S.hview === 'rep' ? 'rep' : 'htrat') : S.view);
+const porta = () => PORTA[onde()] || (estreito() ? 'mais' : onde());
+// o que no celular fica dentro de Mais e, na tela larga, no próprio menu. No servidor a permissão é conferida de novo
+const outras = () => [['painel', 'Painel', 'Extintores, hidrantes, trocas e tratativas', vePainel()], ['rep', 'Reposições', 'Mangueiras e peças repostas nos hidrantes', S.hid.size > 0],
+  ['aud', 'Auditoria', 'Quem fez o quê, quando e onde', isAdmin() && S.aud], ['admin', 'Administração', 'Usuários, listas, e-mails e cópias', isAdmin()]].filter(x => x[3]);
+const daMais = () => estreito() && !PORTA[onde()] && S.view !== 'mais'; // tela aberta pela lista de Mais
+// cada porta guarda a própria busca e os próprios filtros
+const FILTROS = ['q', 'por', 'area', 'grupo', 'st', 'hq', 'harea', 'hgrupo', 'hst'];
+function trocarFiltros(de, para) {
+  if (de === para) return;
+  S.filtros[de] = FILTROS.map(k => S[k]);
+  FILTROS.forEach((k, i) => { S[k] = S.filtros[para] ? S.filtros[para][i] : k === 'por' ? 'le' : ''; });
+}
+function irPara(k) {
+  const de = porta(), aba = ondeAba($('view')), [v, sub] = DESTINO[k] || [k, ''];
+  if (S.view === 'ronda') gpsSolta();
+  S.view = v; S.lview = v === 'les' ? sub : ''; S.hview = v === 'hid' ? sub : '';
+  S.asec = S.trat = ''; S.rsel = null; S.limite = PAGINA;
+  trocarFiltros(de, porta());
+  render(); scrollTo(0, 0);
+  if (de === porta()) deslizaAba($('view'), aba);
+  if (v === 'remessas' || (v === 'admin' && isAdmin())) carregarRemessas();
+  if (v === 'admin' || v === 'req') carregarRelAdm();
+}
 function rail() {
-  const pend = lesAtivos().filter(l => status(l.numero) !== 'ok').length;
-  const pendH = S.hid.size ? hidsAtivos().filter(h => hidStatus(h) === 'pe').length : 0;
-  const it = [['les', 'Extintores', pend], ['hid', 'Hidrantes', pendH]];
-  if (S.b112) it.push(['req', 'Requisições', reqGrupos().length, 'requisições em aberto']);
-  if (vePainel()) it.push(['painel', 'Painel']); // no servidor também
-  it.push(['remessas', 'Remessas']);
-  if (isAdmin() && S.aud && !estreito()) it.push(['aud', 'Auditoria']); // no celular fica dentro de Admin
-  if (isAdmin()) it.push(['admin', 'Admin']); // só o Admin vê e, no servidor, só ele altera
-  const antes = $('rail').querySelector('.nm'), de = antes && antes.getBoundingClientRect(), tela = rail.tela; rail.tela = S.view;
+  const largo = !estreito(), p = porta(), n = S.b112 ? reqGrupos().length : 0;
+  const bt = ([k, t, c]) => `<button class="nav${p === k ? ' on' : ''}" data-nav="${k}" type="button"${p === k ? ' aria-current="page"' : ''}>${p === k ? '<i class="nm"></i>' : ''}${icone(k)}<span>${t}</span>${c ? `<span class="ct av" title="${plural(c, 'pedido das áreas', 'pedidos das áreas')} em aberto">${c}</span>` : ''}</button>`;
+  // na tela larga a câmera só aparece em aparelho de toque: o tablet usa, o computador não
+  const cam = !largo ? `<button class="cam-bt" type="button" data-act="camera" aria-label="Ler com a câmera">${icone('camera')}</button>` : matchMedia('(pointer:coarse)').matches ? `<button class="nav" type="button" data-act="camera">${icone('camera')}<span>Ler com a câmera</span></button>` : '';
+  const antes = $('rail').querySelector('.nm'), de = antes && antes.getBoundingClientRect(), era = rail.era; rail.era = p;
   $('rail').innerHTML = '<div class="brand"><img src="emblema.webp" alt="" width="40" height="40"><div><b>FIRE SAFETY</b><small>Segurança Patrimonial</small></div></div>' +
-    it.map(([k, t, c, av]) => `<button class="nav${S.view === k ? ' on' : ''}" data-nav="${k}" type="button"${S.view === k ? ' aria-current="page"' : ''}>${S.view === k ? '<i class="nm"></i>' : ''}<svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg><span>${t}</span>${c ? `<span class="ct${av ? ' av' : ''}"${av ? ` title="${c} ${av}"` : ''}>${c}</span>` : ''}</button>`).join('');
-  if (de && tela && tela !== S.view) desliza($('rail').querySelector('.nm'), de);
+    bt(['les', 'Inspecionar']) + bt(['res', 'Resolver', n]) + (largo ? '' : cam) + bt(['remessas', 'Envios']) + (largo ? cam + outras().map(([k, t]) => bt([k, t])).join('') : bt(['mais', 'Mais']));
+  if (de && era && era !== p) desliza($('rail').querySelector('.nm'), de);
 }
 // a marca do item ativo desliza do lugar anterior para o novo
 function desliza(el, de) {
@@ -889,29 +917,32 @@ function desliza(el, de) {
   el.animate([{transform: `translate(${de.left - p.left}px,${de.top - p.top}px) scaleX(${de.width / p.width})`}, {transform: 'none'}], {duration: 260, easing: 'cubic-bezier(.2,.7,.2,1)'});
 }
 // abas: o traço desliza até a escolhida. ops: [chave, nome, quantidade]
-const abas = (attr, atual, ops, rot = 'Visão') => `<div class="abas" role="group" aria-label="${rot}">${ops.map(([k, t, n]) => `<button type="button" ${attr}="${k}" class="${k === atual ? 'on' : ''}" aria-pressed="${k === atual}">${k === atual ? '<i class="fil"></i>' : ''}${t}${n ? `<b>${n}</b>` : ''}</button>`).join('')}</div>`;
+const abas = (attr, atual, ops, rot = 'Visão') => `<div class="abas" role="group" aria-label="${rot}">${ops.map(([k, t, n]) => `<button type="button" ${attr}="${k}" class="${k === atual ? 'on' : ''}" aria-pressed="${k === atual}">${k === atual ? '<i class="fil"></i>' : ''}${t}${n ? `<b>${nf(n)}</b>` : ''}</button>`).join('')}</div>`;
 const ondeAba = raiz => { const f = raiz.querySelector('.abas .fil'); return f && f.getBoundingClientRect(); };
 function deslizaAba(raiz, de) { const f = raiz.querySelector('.abas .fil'); if (f && de) desliza(f, {left: de.left, width: de.width, top: f.getBoundingClientRect().top}); }
 const btNovo = (act, txt) => `<button class="ghost novo" type="button" data-act="${act}" aria-label="${txt}"><span>${txt}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>`;
-// filtro ativo sempre à vista no celular
-function centrarFiltro(v) { v.querySelectorAll('.seg > .on').forEach(b => { const s = b.parentElement; if (s.scrollWidth > s.clientWidth) s.scrollLeft = b.getBoundingClientRect().left - s.getBoundingClientRect().left - (s.clientWidth - b.offsetWidth) / 2; }); }
+// filtro ou aba escolhida sempre à vista no celular
+function centrarFiltro(v) { v.querySelectorAll('.seg > .on, .abas > .on').forEach(b => { const s = b.parentElement; if (s.scrollWidth > s.clientWidth) s.scrollLeft = b.getBoundingClientRect().left - s.getBoundingClientRect().left - (s.clientWidth - b.offsetWidth) / 2; }); }
 function render() {
   if (!S.user) return;
-  if (S.view === 'painel' && !vePainel()) S.view = 'les'; // o perfil mudou com o app aberto
+  if ((S.view === 'painel' && !vePainel()) || (S.view === 'ronda' && !S.rd)) S.view = 'les'; // o perfil mudou com o app aberto
+  const k = onde(), era = S.vAnim, nova = era !== k, aba = nova && !!PORTA[k] && PORTA[k] === PORTA[era], v = $('view'); // entre abas da mesma porta, só o conteúdo entra
   rail(); pillSync();
-  $('vTitle').textContent = TITULOS[S.view === 'admin' && S.asec === 'aud' && estreito() ? 'aud' : S.view];
-  $('topExtra').innerHTML = S.view === 'les' && podeCadastrar() ? btNovo('novoLe', 'Novo LE')
-    : S.view === 'remessas' && !(podeMang() && S.rview === 'mang') ? btNovo('novaRemessa', 'Nova remessa')
-    : S.view === 'hid' && S.hid.size && podeCadastrar() ? btNovo('novoHid', 'Novo hidrante')
-    : S.view === 'painel' ? '<button class="ghost" type="button" data-act="comparar">Comparar</button>' : '';
-  const v = $('view'), nova = S.vAnim !== S.view;
-  S.vAnim = S.view; S.sub = '';
-  v.classList.toggle('entra', nova);
-  v.innerHTML = conteudo();
-  centrarFiltro(v);
+  $('app').classList.toggle('cheia', k === 'ronda');
+  $('vTitle').textContent = TITULOS[k] || TITULOS[PORTA[k]];
+  $('topExtra').innerHTML = k === 'les' && podeCadastrar() ? btNovo('novoLe', 'Novo LE')
+    : k === 'remessas' && !(podeMang() && S.rview === 'mang') ? btNovo('novaRemessa', 'Nova remessa')
+    : k === 'hid' && S.hid.size && podeCadastrar() ? btNovo('novoHid', 'Novo hidrante')
+    : k === 'painel' ? '<button class="ghost" type="button" data-act="comparar">Comparar</button>' : '';
+  S.vAnim = k; S.sub = '';
+  const h = conteudo();
+  // na ronda, quem está digitando o número ou com o dedo no botão não perde o toque por causa de uma atualização
+  if (k !== 'ronda' || nova || (h !== render.h && !digitando('rdN'))) { v.classList.toggle('entra', nova && !aba); v.classList.toggle('muda', aba); v.innerHTML = render.h = h; centrarFiltro(v); }
+  if (k === 'ronda') rondaNaTela();
   $('vSub').textContent = S.sub;
   agendarHist();
 }
+const digitando = id => { const a = document.activeElement; return !!a && a.id === id; };
 // digitando na busca: troca só o que vem depois do campo, para o teclado não piscar nem o acento se perder
 function renderBusca(campo) {
   const n = document.createElement('div'), v = $('view'), bar = campo.closest('.bar'); n.innerHTML = conteudo();
@@ -925,16 +956,24 @@ function renderBusca(campo) {
   const ix = v.querySelector('.aidx'), nx = n.querySelector('.aidx'); if (ix && nx) ix.replaceWith(nx); // contagem de cada assunto acompanha a busca
   centrarFiltro(v);
 }
+const abasInsp = () => abas('data-nav', onde(), [['les', 'Extintores'], ['hid', 'Hidrantes']]);
+const abasRes = () => abas('data-nav', onde(), [['res', 'Tudo'], ...(S.b112 ? [['req', 'Das áreas', reqGrupos().length]] : []), ['trat', 'Extintores', abertasLe().size], ['htrat', 'Hidrantes', hidsAbertos().length], ['cad', 'Cadastro', incons().size]]);
 function conteudo() {
-  if (S.view === 'remessas') return vRemessas();
-  if (S.view === 'hid') return vHid();
-  if (S.view === 'checklist') return '<div class="empty">Em definição.</div>';
-  if (!S.les.size && S.view !== 'admin' && S.view !== 'aud' && S.view !== 'req') return `<div class="empty">${S.sincronizando ? 'Baixando a base de LEs pela primeira vez…' : S.online ? 'Nenhum LE carregado ainda.' : 'Sem sinal. A base de LEs será baixada quando a conexão voltar.'}</div>`;
-  if (S.view === 'les') return vLes();
-  if (S.view === 'painel') return vPainel();
-  if (S.view === 'req') return vReq();
-  if (S.view === 'aud') return isAdmin() && S.aud ? vAud() : '';
-  if (S.view === 'admin') return isAdmin() ? vAdmin() : '';
+  const k = onde(), topo = PORTA[k] === 'res' ? abasRes() : k === 'les' || k === 'hid' ? abasInsp() : '';
+  if (k === 'mais') return vMais();
+  if (k === 'remessas') return vRemessas();
+  if (S.view === 'hid') return topo + vHid();
+  if (k === 'checklist') return '<div class="empty">Em definição.</div>';
+  if (k === 'req') return topo + vReq();
+  if (k === 'aud') return isAdmin() && S.aud ? vAud() : '';
+  if (k === 'admin') return isAdmin() ? vAdmin() : '';
+  if (!S.les.size) return topo + `<div class="empty">${S.sincronizando ? 'Baixando a base de LEs pela primeira vez…' : S.online ? 'Nenhum LE carregado ainda.' : 'Sem sinal. A base de LEs será baixada quando a conexão voltar.'}</div>`;
+  if (k === 'les') return topo + vLes();
+  if (k === 'ronda') return vRonda();
+  if (k === 'res') return topo + vRes();
+  if (k === 'trat') return topo + vTratLe();
+  if (k === 'cad') return topo + vCad();
+  if (k === 'painel') return vPainel();
   return '';
 }
 
@@ -1004,8 +1043,6 @@ function linha(l) {
   return `<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${pCii}${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${av.length ? `<span class="sub red">${esc(av.join(' · '))}</span>` : ''}</span><span class="r">${s}${pt.length ? '<span class="q">troca pedida</span>' : ''}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
 }
 const EX_BUSCA = {le: 'Nº do LE, área ou local', cii: 'Nº do CII, área ou local'};
-// troca entre as visões de uma tela: [chave, nome, quantidade]
-const segVisao = (attr, atual, ops) => `<div class="seg visao" role="group" aria-label="Visão">${ops.map(([k, x, n]) => `<button type="button" ${attr}="${k}" class="${atual === k ? 'on' : ''}" aria-pressed="${atual === k}">${x}${n === undefined ? '' : `<span class="n">${nf(n)}</span>`}</button>`).join('')}</div>`;
 // busca, grupo e área; conta(g) = quantos LEs do grupo com os demais filtros
 function barraLes(conta) {
   const gs = grupos(); if (lesAtivos().some(l => !l.grupo)) gs.push('Sem grupo');
@@ -1022,12 +1059,10 @@ function semLes(outros) {
   return n ? `<div class="empty">Nenhum ${S.por.toUpperCase()} com este número. <button type="button" class="link" data-por="${ou}">Procurar no ${ou.toUpperCase()} (${nf(n)})</button></div>` : '<div class="empty">Nenhum LE com estes filtros.</div>';
 }
 function vLes() {
-  const vis = segVisao('data-lview', S.lview, [['', 'Inspeção'], ['trat', 'Tratativas', abertasLe().size]]);
-  if (S.lview === 'trat') return vis + vTratLe();
   const ob = ordBusca(), L = filtrar().sort((a, b) => ob(a, b) || a.numero - b.numero);
   // contagens de cada situação respeitam busca, área e grupo; as de grupo respeitam busca, área e situação
   const sits = SITUACOES, nSit = sits.map(([k]) => filtrar({st: k}).length);
-  let h = vis + barraLes(g => filtrar({grupo: g}).length);
+  let h = heroi() + barraLes(g => filtrar({grupo: g}).length);
   h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${sits.map(([k, t], i) => `<button type="button" data-st="${k}" class="${S.st === k ? 'on' : ''}"${S.st === k ? ' aria-pressed="true"' : ''}>${t}<span class="n">${nf(nSit[i])}</span></button>`).join('')}</div></div>`;
   h += `<p class="count">${plural(L.length, 'LE', 'LEs')} · situação de ${nomeMes(indice().mes)}</p>`;
   if (S.st === 'pe' && !S.area) {
@@ -1115,24 +1150,25 @@ function linhaTratLe(l, at, it, d) {
   const re = reincAb(l.numero, it), vz = x => { const r = re.find(([k]) => k === x); return r ? ` ${r[1]}x` : ''; }, pt = relTro(l.numero).length;
   const fila = S.fila.some(f => (f.tipo === 'insp' || f.tipo === 'troca') && f.dados.le === l.numero), b = S.q ? buscaLe(S.q)(l) : 0, pCii = b === 2 || b === 3 || (S.por === 'cii' && l.cii) ? `<b>CII ${esc(l.cii)}</b> · ` : '';
   const tx = at === 'av' ? '' : it.slice().sort((x, y) => (y === at) - (x === at)).map(x => assunto(x, true) + (at === 'rc' ? vz(x) : '') + (!VENC_NC(x) ? '' : vencido(l) ? ' desde ' + fValidade(mesMais(mesValidade(l.validade), 1)) : l.validade ? ` na inspeção (validade ${fValidade(l.validade)} no cadastro)` : '')).join(' · ');
-  const quando = at === 'av' ? (mesValidade(l.validade) === mesDe(Date.now()) ? 'este mês' : 'mês que vem') : d === '9' ? '' : diasTx(difDias(d, hojeIso()));
-  return `<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${pCii}${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${tx ? `<span class="sub red">${esc(tx)}</span>` : ''}</span>` +
-    `<span class="r"><span class="ha">${quando}</span>${re.length && at !== 'rc' ? '<span class="q">reincidente</span>' : ''}${pt ? '<span class="q">troca pedida</span>' : ''}${fila ? '<span class="q">na fila</span>' : ''}</span></button>`;
+  const quando = at === 'av' ? (mesValidade(l.validade) === mesDe(Date.now()) ? 'este mês' : 'mês que vem') : d === '9' || (vencido(l) && at !== 'rc') ? '' : diasTx(difDias(d, hojeIso()));
+  return comAcao(`<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${pCii}${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${tx ? `<span class="sub red">${esc(tx)}</span>` : ''}</span>` +
+    `<span class="r">${quando ? `<span class="ha">${quando}</span>` : ''}${re.length && at !== 'rc' ? '<span class="q">reincidente</span>' : ''}${pt ? '<span class="q">troca pedida</span>' : ''}${fila ? '<span class="q">na fila</span>' : ''}</span></button>`, at === 'av' ? '' : acaoLe(l.numero));
 }
 // o que vale para o LE na hora de registrar: validade, relato da área, conferência do dia e o que está em aberto
-function situar(n) {
-  const l = S.les.get(n), ult = ultimoRegistro(n), inc = incons().get(n), vm = mesValidade(l.validade), conf = !!inc && S.conf.get(n) === chaveConf(n);
-  S.sel = null; S.foto = null; S.selRel = relLe(n);
-  S.selVenc = !!vm && vm < mesDe(Date.now()); S.valOk = conf && inc.some(([k]) => k === 'venc');
-  S.prevNc = !ult || ult.status !== 'nc' ? null : S.valOk ? Object.assign({}, ult, {tipos: ult.tipos.filter(t => !VENC_NC(t))}) : ult; // validade conferida: o apontamento de vencido cai
-  return inc && !conf ? inc : null; // inconsistência que ainda falta conferir
+function estadoLe(n) {
+  const l = S.les.get(n), ult = ultimoRegistro(n), inc = incons().get(n), vm = mesValidade(l.validade), conf = !!inc && S.conf.get(n) === chaveConf(n), valOk = conf && inc.some(([k]) => k === 'venc');
+  return {rel: relLe(n), venc: !!vm && vm < mesDe(Date.now()), valOk, inc: inc && !conf ? inc : null, // inc = inconsistência que ainda falta conferir
+    nc: !ult || ult.status !== 'nc' ? null : valOk ? Object.assign({}, ult, {tipos: ult.tipos.filter(t => !VENC_NC(t))}) : ult}; // validade conferida: o apontamento de vencido cai
 }
-/* o que impede o Conforme em um toque: [frase, botão, ação]. Nada = pode. Vale o que situar(n) deixou pronto */
-function impede(inc) {
-  const x = exigeCorrecao();
-  return inc ? ['O cadastro deste extintor precisa ser conferido antes.', 'Conferir agora', 'conferirLe']
-    : x.troca ? [S.selVenc ? 'Extintor vencido só fica conforme depois da troca.' : 'Extintor usado só fica conforme depois da troca.', 'Registrar a troca', 'trocarLe']
-    : S.selRel.length ? ['A área relatou um problema neste extintor.', 'Responder o relato', 'registrarOk']
+function situar(n) { // deixa pronto para a ficha
+  const e = estadoLe(n); S.sel = S.foto = null; S.selRel = e.rel; S.selVenc = e.venc; S.valOk = e.valOk; S.prevNc = e.nc; return e;
+}
+/* o que impede o Conforme em um toque: [frase, botão, ação]. Nada = pode */
+function impede(e) {
+  const x = corrigir(e.venc, e.nc);
+  return e.inc ? ['O cadastro deste extintor precisa ser conferido antes.', 'Conferir agora', 'conferirLe']
+    : x.troca ? [e.venc ? 'Extintor vencido só fica conforme depois da troca.' : 'Extintor usado só fica conforme depois da troca.', 'Registrar a troca', 'trocarLe']
+    : e.rel.length ? ['A área relatou um problema neste extintor.', 'Responder o relato', 'registrarOk']
     : x.itens.length ? ['Há problema em aberto. Marque o que já foi corrigido para liberar o Conforme.', DZ ? 'Ver no desenho' : 'Ver o problema', 'registrarNc'] : null;
 }
 const RISCO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="risca" d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
@@ -1143,7 +1179,7 @@ function abrirLe(n, v) { // v = resultado já escolhido
   let sit = '';
   if (e && e.ultima) sit = `${fDataHora(e.ultima.feito_em)}${e.ultima.tipos && e.ultima.tipos.length ? ' · ' + esc(e.ultima.tipos.join(', ')) : ''}${e.n > 1 ? ` · ${e.n - 1} reinspeç${e.n > 2 ? 'ões' : 'ão'}` : ''}`;
   else if (e && e.ag) sit = `Desde ${fData(e.ag.feito_em)}${e.ag.motivo ? ' · ' + esc(e.ag.motivo) : ''}`;
-  const inc = situar(n), ult = ultimoRegistro(n), reinsp = !!(e && e.ultima), um = !reinsp && !impede(inc);
+  const est = situar(n), ult = ultimoRegistro(n), reinsp = !!(e && e.ultima), um = !reinsp && !impede(est);
   if (ult && !reinsp) sit = (sit ? sit + '<br>' : '') + `Último registro: ${nomeSit(ult.status)} em ${fData(ult.feito_em)}${ult.tipos && ult.tipos.length ? ' · ' + esc(ult.tipos.join(', ')) : ''}`;
   const hoje = mesDe(Date.now()), rl = S.selRel, pt = relTro(n);
   if (rl.length) sit = 'Relato da área, ainda sem atendimento' + (sit ? '<br>' + (reinsp ? nomeSit(e.ultima.status) + ' em ' : '') + sit : '');
@@ -1160,9 +1196,9 @@ function abrirLe(n, v) { // v = resultado já escolhido
     `<div class="reg${um ? ' um' : ''}">${um ? btConforme(n) : ''}<div class="opts" role="radiogroup" aria-label="Resultado">${[['ok', 'Conforme'], ['nc', 'Não conforme'], ['ag', 'Aguardando inspeção']].map(([v, t]) => `<button type="button" class="opt" data-v="${v}" role="radio" aria-checked="false">${t}${ult && ult.status === v ? '<small>último registro</small>' : ''}</button>`).join('')}</div>${um ? '<button type="button" class="link" data-act="registrarOk">Conforme com observação</button>' : ''}</div>` +
     `<div id="det"></div><button class="pri fixo" id="salvarInsp" type="button" disabled data-n="${n}">Salvar inspeção</button>` +
     `<dl class="kv pe"><dt>Reincidência</dt><dd>${textoReinc(n)}</dd></dl>` +
-    `<div class="mais${S.b112 && veHist() ? ' tres ficha' : ''}">${S.b112 ? `<button class="sec" type="button" data-act="trocarLe" data-n="${n}">Trocar extintor</button>` : ''}<button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button>${veHist() ? `<button class="sec" type="button" data-act="historico" data-n="${n}">Histórico</button>` : ''}</div>`);
+    `<div class="mais">${S.b112 ? `<button class="sec" type="button" data-act="trocarLe" data-n="${n}">Trocar extintor</button>` : ''}${veHist() ? menuBt([['Editar dados', 'editarLe'], ['Histórico', 'historico']], `data-n="${n}"`) : `<button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button>`}</div>`);
   mostrarContatos(); gpsLiga();
-  if (inc) return conferirLe(n, inc);
+  if (est.inc) return conferirLe(n, est.inc, () => abrirLe(n, v));
   if (v) { d.firstElementChild.classList.add('foco'); detalhe(v); } // veio da ronda ou do Resolver: direto ao que interessa
 }
 function txValidade(l, conferida) {
@@ -1171,7 +1207,8 @@ function txValidade(l, conferida) {
 }
 const TIPO_VENCIDO = () => S.ncTipos.find(t => t.trim().toLowerCase() === 'extintor vencido');
 // o que falta para ficar conforme: a troca (vencido ou usado; pedido do Samuel, 23/12) e os itens corrigidos no local
-const exigeCorrecao = () => ({troca: S.selVenc || !!(S.prevNc && S.prevNc.tipos.some(CARGA_NC)), itens: S.prevNc ? S.prevNc.tipos.filter(t => !CARGA_NC(t)) : []});
+const corrigir = (venc, nc) => ({troca: venc || !!(nc && nc.tipos.some(CARGA_NC)), itens: nc ? nc.tipos.filter(t => !CARGA_NC(t)) : []});
+const exigeCorrecao = () => corrigir(S.selVenc, S.prevNc);
 function detalhe(v) {
   S.sel = v;
   document.querySelectorAll('.opt').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-checked', b.dataset.v === v); });
@@ -1265,14 +1302,14 @@ const campoVal = v => `<div class="fld"><label for="cfVal">Validade no extintor<
 // a conferência vale para o LE do jeito que está: mudou a validade, o CII ou o registro, avisa de novo
 const chaveConf = n => { const l = S.les.get(n), u = ultimoRegistro(n); return [hojeIso(), S.user.email, l.validade, chaveCii(l.cii), u && u.id].join('|'); };
 // ao abrir a ficha: confirma ou corrige antes de inspecionar. Fechar sem confirmar volta para a lista
-function conferirLe(n, inc) {
+function conferirLe(n, inc, volta) { // volta = para onde ir depois de confirmar
   const l = S.les.get(n), v = inc.find(([k]) => k !== 'cii'), c = inc.find(([k]) => k === 'cii'), G = c ? lesComCii(l.cii, n) : NADA;
   const d = janela({titulo: 'Confira o LE ' + n, tipo: 'le', corpo: (v ? `<p>${esc(v[1])}</p>${campoVal(mesValidade(l.validade))}` : '') +
     (c ? `<p>${esc(G.length === 1 ? c[1].slice(0, -1) + ', ' + [G[0].area, G[0].localizacao].filter(Boolean).join(', ') + '.' : c[1])} Gentileza conferir.</p><div class="fld"><label for="cfCii">CII no extintor</label><input class="in" id="cfCii" data-cii autocomplete="off" maxlength="60" value="${esc(chaveCii(l.cii))}"></div>` : ''),
-    acoes: [['Confirmar e continuar', b => { confirmarLe(n, d, b); return false; }, 'pri']]});
+    acoes: [['Confirmar e continuar', b => { confirmarLe(n, d, b, volta); return false; }, 'pri']]});
   d.sair = d.fechar; d.fechar = () => { d.sair(); fecharSheet(); };
 }
-async function confirmarLe(n, d, btn) {
+async function confirmarLe(n, d, btn, volta) {
   const l = S.les.get(n), cv = $('cfVal'), cc = $('cfCii'), mud = {};
   if (cv) { if (!valeMes(cv.value)) return toast('Confira a validade.'); if (cv.value !== mesValidade(l.validade)) mud.validade = ultimoDia(cv.value); }
   if (cc) {
@@ -1284,7 +1321,7 @@ async function confirmarLe(n, d, btn) {
   const mudou = Object.keys(mud).length > 0;
   ocupado(btn, true, 'Salvando…');
   try { if (mudou) await gravarLe(n, mud); } catch (e) { ocupado(btn, false); return toast('Não foi possível salvar no aparelho: ' + e.message); }
-  S.conf.set(n, chaveConf(n)); d.sair(); abrirLe(n);
+  S.conf.set(n, chaveConf(n)); d.sair(); volta();
   if (mudou) { toast('Cadastro corrigido. ' + (S.online ? 'Enviando…' : 'Será enviado quando o sinal voltar.')); sincronizar(); }
 }
 // a validade tem de combinar com o registro: "vencido" só com a data vencida, "conforme" só com a data em dia. cx = a caixa "Extintor vencido"
@@ -1298,7 +1335,7 @@ function corrigirVal(n, cx) {
       ocupado(b, true, 'Salvando…');
       gravarLe(n, {validade: ultimoDia(x)}).then(() => {
         S.conf.set(n, chaveConf(n)); d.fechar();
-        if (!cx) { abrirLe(n); if (!venc) detalhe('ok'); }
+        if (!cx) { voltarLe(n); if (!venc && sheetAberto()) detalhe('ok'); }
         else if ($('leVal')) { $('leVal').innerHTML = txValidade(S.les.get(n)); if (venc) { S.selVenc = S.sujo = cx.checked = true; cx.dataset.ab = '1'; if (S.dz) S.dz.pinta(); } }
         toast(venc ? 'Validade corrigida: extintor vencido.' : 'Validade corrigida: extintor em dia.', 4000);
         sincronizar();
@@ -1323,6 +1360,7 @@ function avisarIncons() {
     if (b.dataset.inc) { I.m = b.dataset.inc; I.lim = PAGINA; pinta(0); } else { I.lim += PAGINA; pinta(top); }
   });
 }
+const linhaInc = (l, motivo) => `<button type="button" class="row" data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${esc(l.area || 'Área não informada')}</span><span class="sub mot">${esc(motivo)}</span></span></button>`;
 function listaIncons(I) {
   const M = incons(), todos = [...M.keys()].map(n => S.les.get(n)), porArea = {}, nome = l => l.area || 'Área não informada', de = (l, k) => M.get(l.numero).find(x => x[0] === k);
   todos.forEach(l => { porArea[nome(l)] = (porArea[nome(l)] || 0) + 1; });
@@ -1333,7 +1371,7 @@ function listaIncons(I) {
   X.sort((a, b) => (I.m === 'cii' && (nCii(a) < nCii(b) ? -1 : nCii(a) > nCii(b) ? 1 : 0)) || nome(a).localeCompare(nome(b), 'pt-BR') || a.numero - b.numero);
   return `<div class="incf"><select class="in" id="incArea" data-livre aria-label="Área"><option value="">Todas as áreas</option>${Object.keys(porArea).sort((a, b) => a.localeCompare(b, 'pt-BR')).map(a => `<option value="${esc(a)}"${I.area === a ? ' selected' : ''}>${esc(a)} · ${porArea[a]}</option>`).join('')}</select>` +
     `<div class="seg" role="group" aria-label="Motivo">${G.map(([k, t, x]) => `<button type="button" data-inc="${k}" class="${I.m === k ? 'on' : ''}" aria-pressed="${I.m === k}">${t}<span class="n">${nf(x.length)}</span></button>`).join('')}</div></div>` +
-    `<div class="incl">${X.slice(0, I.lim).map(l => `<button type="button" class="row" data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${esc(nome(l))}</span><span class="sub mot">${esc(de(l, I.m)[1])}</span></span></button>`).join('')}` +
+    `<div class="incl">${X.slice(0, I.lim).map(l => linhaInc(l, de(l, I.m)[1])).join('')}` +
     (X.length > I.lim ? `<button class="ghost more" type="button" data-mais>Mostrar mais ${Math.min(PAGINA, X.length - I.lim)}</button>` : '') + '</div>';
 }
 async function reduzirFoto(file, max = 1280, qual = 0.7) {
@@ -1354,14 +1392,13 @@ async function gravarInsp(d, foto) {
   const itens = [await enfileirar('insp', env, DESFAZER_MS)];
   if (foto) itens.push(await enfileirar('foto', {id: insp.id, dados: foto}, DESFAZER_MS));
   S.feito = {k: insp.le, t: Date.now()}; anotarLocal(insp.id);
-  return {insp, itens};
+  const {id, le} = insp;
+  return {le, nome: 'LE ' + le, itens, tira: async () => { S.insp.delete(id); invalidar(); desfeitos.add(id); LOC.itens = LOC.itens.filter(i => i.id !== id); salvarLoc(); await DB.del('insp', id); }};
 }
-async function desfazerInsp(g) {
+async function desfazer(g) { // g: itens da fila e o que tirar do aparelho
   if (!g.itens.every(i => S.fila.includes(i) && segurado(i))) { toast('Este registro já seguiu. Se precisar, registre de novo.', 4000); return false; }
-  const id = g.insp.id;
-  S.fila = S.fila.filter(i => !g.itens.includes(i)); S.insp.delete(id); S.feito = S.relx = null; invalidar();
-  desfeitos.add(id); LOC.itens = LOC.itens.filter(i => i.id !== id); salvarLoc();
-  await DB.delMany('fila', g.itens.map(i => i.chave)); await DB.del('insp', id);
+  S.fila = S.fila.filter(i => !g.itens.includes(i)); S.feito = S.relx = null;
+  await DB.delMany('fila', g.itens.map(i => i.chave)); await g.tira();
   pillSync(); return true;
 }
 /* a barra fica à mão durante o tempo de desfazer. "volta" = o que mostrar depois de desfeito */
@@ -1370,7 +1407,7 @@ function barra(txt, g, volta) {
   tirarBarra();
   const d = document.createElement('div'); d.id = 'barra'; d.setAttribute('role', 'status');
   d.innerHTML = `<span>${esc(txt)}</span><button type="button">Desfazer</button><i style="--t:${DESFAZER_MS}ms"></i>`;
-  d.lastElementChild.previousElementSibling.onclick = async e => { e.stopPropagation(); marcarUso(); tirarBarra(); if (await desfazerInsp(g)) { volta(); toast(`LE ${g.insp.le}: registro desfeito.`); } };
+  d.lastElementChild.previousElementSibling.onclick = async e => { e.stopPropagation(); marcarUso(); tirarBarra(); if (await desfazer(g)) { volta(); toast(`${g.nome}: registro desfeito.`); } };
   document.body.appendChild(d);
   BARRA = {d, g, t: setTimeout(() => { tirarBarra(); sincronizar(); }, DESFAZER_MS + 50)};
 }
@@ -1383,20 +1420,185 @@ function soltarBarra() {
 }
 // salvo: fecha a ficha, mostra a barra e, na ronda, passa para o próximo
 function registrado(g, txt) {
-  const n = g.insp.le, r = S.view === 'ronda' ? S.rd : null;
-  if (r) { r.le = null; r.fez = (r.fez || 0) + 1; }
+  const r = S.view === 'ronda' ? S.rd : null; if (r) r.le = null;
   fecharSheet(); render(); if (r) scrollTo(0, 0);
-  barra(txt + (S.online ? '' : ', salvo no aparelho'), g, () => { if (r && S.view === 'ronda' && S.rd === r) { r.le = n; r.fez--; } render(); });
+  barra(txt + (S.online ? '' : ', salvo no aparelho'), g, () => { if (r && S.view === 'ronda' && S.rd === r) r.le = g.le; render(); });
 }
 async function conformeJa(n, btn) {
   if (btn.disabled || btn.classList.contains('foi')) return;
-  const inc = situar(n); if (impede(inc)) return abrirLe(n); // mudou desde que a tela abriu
+  if (impede(situar(n))) return voltarLe(n); // mudou desde que a tela abriu
   btn.classList.add('foi'); btn.querySelector('span').textContent = 'Registrado'; vibrar(20);
   let g; try { g = await gravarInsp({le: n, status: 'ok', obs: S.valOk ? 'Validade conferida: ' + fValidade(S.les.get(n).validade) : null, mais: S.valOk ? {validade_conferida: true} : {}}); }
   catch (e) { btn.classList.remove('foi'); btn.querySelector('span').textContent = 'Conforme'; return toast('Não foi possível salvar no aparelho: ' + e.message); }
   await new Promise(r => setTimeout(r, semMovimento() ? 60 : 420)); // o tempo de ver o certo ser riscado
   registrado(g, `LE ${n} conforme`);
 }
+
+/* ------------------------------------------------------------------ Resolver e Mais (aprovados pelo Samuel em 25/12)
+   Resolver junta o que precisa de alguém: pedidos das áreas, tratativas de extintores e hidrantes e o cadastro a conferir.
+   Cada linha já traz o próximo passo. Em "Tudo" vêm os mais antigos de cada assunto; a lista inteira fica na aba. */
+const RES_N = 5;
+const hidsAbertos = () => hidsAtivos().filter(h => hidE(h.codigo).irreg.length);
+const comAcao = (linha, ac) => ac ? `<div class="rs">${linha}${ac}</div>` : linha;
+const btAcao = (act, txt, dado) => `<button type="button" class="ac" data-act="${act}" ${dado}>${txt}</button>`;
+const btSegura = (alvo, txt = 'Resolvido') => `<button type="button" class="ac segura" data-seg="${esc(alvo)}" title="Segure para confirmar"><span>${txt}</span></button>`;
+// o próximo passo do extintor. Um só problema, que não pede troca: resolve ali mesmo, segurando o botão
+function acaoLe(n) {
+  const e = estadoLe(n), x = corrigir(e.venc, e.nc), dado = `data-n="${n}"`;
+  if (e.inc) return btAcao('conferirLe', 'Conferir', dado);
+  if (x.troca) return S.b112 ? btAcao('trocarLe', 'Trocar', dado) : '';
+  if (e.rel.length || !x.itens.length || x.itens.some(LE_SEM_LOCAL)) return '';
+  return x.itens.length === 1 && !EXIGE_TEXTO(x.itens[0]) ? btSegura('le:' + n) : btAcao('registrarNc', 'Corrigir', dado);
+}
+const LE_SEM_LOCAL = t => /^LE - Local/i.test(t); // o local não existe mais: é caso de desativar, não de corrigir
+async function resolverJa(alvo) {
+  const [q, id] = [alvo.slice(0, alvo.indexOf(':')), alvo.slice(alvo.indexOf(':') + 1)];
+  if (q === 'irr') return resolverIrrJa(id);
+  const n = +id, e = estadoLe(n), x = corrigir(e.venc, e.nc);
+  if (e.inc || x.troca || e.rel.length || x.itens.length !== 1) return abrirLe(n); // mudou desde que a lista apareceu
+  const obs = [e.valOk ? 'Validade conferida: ' + fValidade(S.les.get(n).validade) : '', 'Corrigido: ' + x.itens[0]].filter(Boolean).join(' · ');
+  let g; try { g = await gravarInsp({le: n, status: 'ok', obs, mais: Object.assign({corrigidos: x.itens, corrige: e.nc.id}, e.valOk ? {validade_conferida: true} : {})}); }
+  catch (er) { return toast('Não foi possível salvar no aparelho: ' + er.message); }
+  registrado(g, `LE ${n} resolvido e conforme`);
+}
+async function resolverIrrJa(id) {
+  const i = S.irreg.get(id); if (!i) return render();
+  S.irreg.delete(id); invalidarHid(); salvarHid();
+  const it = await enfileirar('irreg_ok', {id, hidrante: i.hidrante, acoes: i.tipos.slice(), feito_em: new Date().toISOString()}, DESFAZER_MS);
+  render();
+  barra(`${i.hidrante} resolvido` + (S.online ? '' : ', salvo no aparelho'), {nome: i.hidrante, itens: [it], tira: async () => { S.irreg.set(id, i); invalidarHid(); await salvarHid(); }}, render);
+}
+// segurar para confirmar: o botão enche em 0,8 segundo; soltou antes, nada acontece
+const SEGURA = {t: 0, b: null};
+function segurar(b) { soltar(); SEGURA.b = b; b.classList.add('enche'); SEGURA.t = setTimeout(() => { const a = b.dataset.seg; soltar(); SEGURA.fim = Date.now(); vibrar(25); resolverJa(a); }, 800); }
+function soltar() { if (SEGURA.b) { clearTimeout(SEGURA.t); SEGURA.b.classList.remove('enche'); SEGURA.b = null; } }
+function vRes() {
+  carregarPainel('trat', 'tratativas', {}); // desde quando cada item está aberto
+  const G = S.b112 ? reqGrupos() : [], AB = abertasLe(), desde = desdeLe(), M = incons(), H = hidsAbertos().map(h => [h, hidE(h.codigo).irreg.map(i => i.feito_em).sort()[0]]).sort((a, b) => (a[1] < b[1] ? -1 : 1));
+  const L = [...AB].map(([n, it]) => { const l = S.les.get(n); return [l, it, it.map(x => desde(l, x)).filter(Boolean).sort()[0] || '9']; }).sort((a, b) => (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : a[0].numero - b[0].numero));
+  const bloco = (k, t, n, L) => n ? `<section class="rb"><div class="rb-t"><h3>${t}</h3>${n > RES_N ? `<button type="button" class="link" data-nav="${k}">Ver todos, ${nf(n)}</button>` : ''}</div><div class="list">${L.slice(0, RES_N).join('')}</div></section>` : '';
+  return bloco('req', 'Das áreas', G.length, G.slice(0, RES_N).map(linhaReq)) + bloco('trat', 'Extintores', L.length, L.slice(0, RES_N).map(([l, it, d]) => linhaTratLe(l, 'todas', it, d))) +
+    bloco('htrat', 'Hidrantes', H.length, H.slice(0, RES_N).map(([h, d]) => linhaTratHid(h, 'todas', d))) +
+    bloco('cad', 'Cadastro', M.size, [...M].slice(0, RES_N).map(([n, it]) => comAcao(linhaInc(S.les.get(n), it[0][1]), btAcao('conferirLe', 'Conferir', `data-n="${n}"`)))) ||
+    '<div class="empty">Nada para resolver.</div>';
+}
+// cadastro a conferir: a mesma lista do aviso do dia, sem prazo e sem janela
+function vCad() {
+  if (!incons().size) return '<div class="empty">Nenhum cadastro para conferir.</div>';
+  if (!S.cad) S.cad = {m: '', area: '', lim: PAGINA};
+  return `<div class="inc pag">${listaIncons(S.cad)}</div>`;
+}
+const vMais = () => `<div class="list">${[['', 'Minha conta', 'Tema, PIN e sair'], ...outras()].map(([k, t, s]) => `<button type="button" class="row lm" ${k ? `data-nav="${k}"` : 'data-act="conta"'}><span><span class="t1">${t}</span><span class="sub">${s}</span></span>${SETA}</button>`).join('')}</div>`;
+const SETA = '<svg class="seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+// menu que nasce do botão: itens [texto, ação]. Fecha ao escolher, no toque fora e no Esc
+const menuBt = (itens, dado) => `<div class="mn"><button type="button" class="sec" data-act="mn" aria-haspopup="true" aria-expanded="false">Mais ações</button><div class="mn-p" hidden>${itens.map(([t, a]) => `<button type="button" data-act="${a}" ${dado}>${t}</button>`).join('')}</div></div>`;
+function menuAbre(b, abre = b.getAttribute('aria-expanded') !== 'true') { b.setAttribute('aria-expanded', abre); b.nextElementSibling.hidden = !abre; }
+const fecharMenus = alvo => document.querySelectorAll('.mn>[aria-expanded=true]').forEach(b => { if (b !== alvo) menuAbre(b, false); });
+
+/* ------------------------------------------------------------------ ronda (aprovada pelo Samuel em 25/12)
+   Um extintor atrás do outro, sem voltar à lista. S.rd: g = grupo ('' = todos), le = extintor na tela.
+   A localização tem sempre preferência na sugestão; o nome do local e o caminho de costume entram junto. Extintor fora do lugar não conta.
+   Janeiro é fase de teste: quase sem sugestão, enquanto o app aprende onde fica cada um. */
+const nomeGrupo = g => (g ? g.replace(/^G(?=\d+$)/, 'Grupo ') : 'Todos os grupos');
+const doGrupo = g => lesAtivos().filter(l => !g || l.grupo === g);
+const mesAtual = () => nomeMes(mesDe(Date.now())).split(' ')[0];
+const grupoSalvo = g => { let G = {}; try { G = JSON.parse(localStorage.getItem('fs-ronda')) || {}; if (g !== undefined) { G[S.user.email] = g; localStorage.setItem('fs-ronda', JSON.stringify(G)); } } catch (_) {} return G[S.user.email]; };
+const grupoRonda = () => (grupos().includes(S.user.grupo) ? S.user.grupo : grupoSalvo()); // nada = ainda não escolheu
+const andou = g => { const L = doGrupo(g), n = L.filter(l => status(l.numero) === 'ok').length; return [n, L.length, `<div class="fio-p"><i style="transform:scaleX(${L.length ? n / L.length : 0})"></i></div>`]; };
+function heroi() { // no alto da lista: quanto falta no mês e a entrada da ronda
+  const g = S.rd ? S.rd.g : grupoRonda() || '', [n, de, fio] = andou(g);
+  return `<div class="heroi"><div class="kh"><b>${nf(n)}</b><span>de ${nf(de)} extintores${g ? ' do ' + nomeGrupo(g) : ''}<br>inspecionados em ${mesAtual()}</span></div>${fio}${n < de ? `<button type="button" class="pri" data-act="ronda">${S.rd ? 'Continuar ronda' : 'Começar ronda'}</button>` : ''}</div>`;
+}
+function abrirRonda() { if (S.rd) return irPara('ronda'); const g = grupoRonda(); return g === undefined ? pedirGrupo() : comecarRonda(g); }
+function pedirGrupo() { janela({titulo: 'Ronda de qual grupo?', acoes: [...grupos(), ''].map(g => [nomeGrupo(g), () => { grupoSalvo(g); comecarRonda(g); }, 'sec'])}); }
+function comecarRonda(g) { S.rd = {g, le: null}; irPara('ronda'); }
+function irLe(n) { // extintor escolhido pela sugestão, pelo número ou pela câmera
+  const l = S.les.get(n); if (!l || l.ativo === false) return toast(`Não há LE ${n} no cadastro.`);
+  S.rd.le = n; render(); scrollTo(0, 0);
+}
+function vRonda() {
+  const r = S.rd, [n, de, fio] = andou(r.g), nova = r.tela !== r.le; r.tela = r.le;
+  return `<div class="rd-top"><button type="button" class="link" data-act="rdGrupo" aria-label="Trocar o grupo da ronda">${nomeGrupo(r.g)}</button><span class="num">${nf(n)} de ${nf(de)}</span><span id="rdFila"></span><button type="button" class="link" data-nav="les">Sair</button></div>${fio}` +
+    `<div class="cartao${nova ? ' vem' : ''}">${r.le != null && S.les.has(r.le) ? cartaoLe(r.le) : cartaoProx()}</div>`;
+}
+function cartaoLe(n) {
+  const l = S.les.get(n), e = estadoLe(n), imp = impede(e), u = ultimaDoMes(n), ult = ultimoRegistro(n), pt = relTro(n).length > 0, feita = u && !e.rel.length;
+  const reg = ult && `${nomeSit(ult.status)} em ${fData(ult.feito_em)}${(ult.tipos || []).length ? ': ' + ult.tipos.join(', ') : ''}`, dado = `data-n="${n}"`;
+  const itens = [...(feita || imp ? [] : [['Conforme com observação', 'registrarOk']]), ...(S.b112 ? [['Trocar extintor', 'trocarLe']] : []), ['Editar dados', 'editarLe'], ...(veHist() ? [['Histórico', 'historico']] : []), ['Ver a ficha', 'abrirFicha']];
+  return `<div class="rd-n"><div><span class="rot">LE</span><span class="gr">${n}</span><p class="on">${esc(l.area || 'Área não informada')}<br>${esc(l.localizacao || 'Localização não informada')}</p></div>${DZ ? DZ.extintor({tipo: l.tipo || '', validade: l.validade ? fValidade(l.validade) : ''}) : ''}</div>` +
+    `<dl class="rd-d"><dt>Extintor</dt><dd>${l.tipo ? esc(l.tipo) + ' ' + esc(fCarga(l)) : 'Não informado'}${l.cii ? ' · CII ' + esc(l.cii) : ''}</dd><dt>Validade</dt><dd>${txValidade(l, e.valOk)}</dd>` +
+    (reg ? `<dt>Último registro</dt><dd${ult.status === 'nc' ? ' class="red"' : ''}>${esc(reg)}</dd>` : '') + (e.rel.length ? `<dt>Relato da área</dt><dd class="red">${esc(problemasDe(e.rel).join(', '))}</dd>` : '') +
+    (S.rd.g && l.grupo !== S.rd.g ? `<dt>Grupo</dt><dd class="warn">${esc(l.grupo ? nomeGrupo(l.grupo) : 'Sem grupo')}, fora desta ronda</dd>` : '') + `</dl>${menuBt(itens, dado)}<div class="fim">` +
+    (feita ? `<p class="feita"><span class="st ok"><i>${CK}</i></span>Já inspecionado em ${mesAtual()}.</p><button type="button" class="pri" data-act="rdProx">Escolher o próximo</button><button type="button" class="sec" data-act="abrirFicha" ${dado}>Registrar de novo</button>`
+      : (pt ? `<p class="note">A área pediu a troca deste extintor.</p>${imp && imp[2] === 'trocarLe' || !S.b112 ? '' : `<button type="button" class="sec" data-act="trocarLe" ${dado}>Registrar a troca pedida</button>`}` : '') +
+        (imp ? `<p class="note">${imp[0]}</p><button type="button" class="pri" data-act="${imp[2]}" ${dado}>${imp[1]}</button>${imp[2] === 'trocarLe' && e.venc ? `<button type="button" class="link" data-act="corrigirVal" ${dado}>Validade errada no cadastro</button>` : ''}` : btConforme(n)) +
+        `<div class="duo"><button type="button" class="sec" data-act="registrarNc" ${dado}>Não conforme</button><button type="button" class="sec" data-act="registrarAg" ${dado}>Aguardando inspeção</button></div>`) + '</div>';
+}
+function cartaoProx() {
+  const r = S.rd, falta = doGrupo(r.g).filter(l => status(l.numero) !== 'ok');
+  if (!falta.length) return `<h3>Ronda terminada</h3><p class="note">Todos os extintores ${r.g ? 'do ' + nomeGrupo(r.g) : ''} foram inspecionados em ${mesAtual()}.</p><div class="fim"><button type="button" class="pri" data-nav="les">Voltar para a lista</button></div>`;
+  const la = S.les.get(meusUltimos()[0]), daArea = la ? falta.filter(l => l.area === la.area).sort((a, b) => Math.abs(a.numero - la.numero) - Math.abs(b.numero - la.numero)) : [];
+  return `<h3>${la ? 'Qual é o próximo?' : 'Por onde começar?'}</h3><div id="rdP" aria-live="polite"></div>` +
+    (daArea.length ? `<details class="ap rd-l"><summary><span>Faltam ${nf(daArea.length)} em ${esc(la.area)}</span></summary><div class="list">${daArea.slice(0, 40).map(linha).join('')}</div></details>` : '') +
+    `<div class="fim"><label class="lb" for="rdN">Número do LE</label><div class="rd-num"><input class="in" id="rdN" data-livre inputmode="numeric" autocomplete="off" maxlength="6" enterkeyhint="go"><button type="button" class="sec" data-act="rdAbrir">Abrir</button></div>` +
+    `<button type="button" class="pri" data-act="camera">Ler com a câmera</button><button type="button" class="link" data-act="rdLista">Ver a lista dos ${nf(falta.length)} que faltam</button></div>`;
+}
+function abrirNumero() {
+  const v = $('rdN').value.replace(/\D/g, ''); if (!v) { $('rdN').focus(); return toast('Digite o número do LE.'); }
+  $('rdN').blur(); irLe(+v);
+}
+// onde a pessoa acabou de passar: os dois últimos registros dela, nas últimas 2 horas
+function meusUltimos() {
+  const de = new Date(Date.now() - 2 * 3600e3).toISOString(), L = [];
+  for (const i of S.insp.values()) if (i.inspetor === S.user.email && i.feito_em > de && !(i.tipos || []).some(FORA_LOCAL)) L.push(i);
+  return [...new Set(L.sort((a, b) => (a.feito_em < b.feito_em ? 1 : -1)).map(i => i.le))].slice(0, 2);
+}
+// não entra na sugestão: já inspecionado no mês, aguardando desde hoje ou fora do lugar
+function naoSugerir() {
+  const s = new Set(), hoje = hojeIso();
+  for (const {numero: n} of lesAtivos()) {
+    const e = indice().porLe.get(n), u = ultimoRegistro(n);
+    if (status(n) === 'ok' || (e && e.ag && diaSP(e.ag.feito_em) === hoje) || (u && u.status === 'nc' && (u.tipos || []).some(FORA_LOCAL))) s.add(n);
+  }
+  return s;
+}
+/* A preparação (costume e pontos) é pesada para refazer a cada registro: vale 10 minutos, ou até chegarem pontos novos */
+function preparo() {
+  const p = S.prep;
+  if (p && p.les === S.les && p.pontos === S.pontos && Date.now() - p.em < 600e3) return p.x;
+  const x = PX.preparar(S.les, S.pontos, S.insp.values(), i => (i.tipos || []).some(FORA_LOCAL));
+  S.prep = {x, les: S.les, pontos: S.pontos, em: Date.now()}; return x;
+}
+const distTx = m => m == null ? '' : m < 15 ? ' · bem perto' : m < 1000 ? ` · a cerca de ${m < 100 ? Math.round(m / 10) * 10 : Math.round(m / 50) * 50} m` : ` · a cerca de ${(m / 1000).toFixed(1).replace('.', ',')} km`;
+/* Fase de teste até a data que o banco guarda, ou enquanto menos da metade do grupo tiver ponto: só uma sugestão, e só quando o costume é claro e o GPS não diz que está longe */
+function htmlSugestoes() {
+  if (!PX) return '';
+  const g = gpsMelhor(20e3), aqui = g && g.prec <= 150 ? {lat: g.lat, lng: g.lng, m: g.prec} : null, [ultimo, anterior] = meusUltimos(), L = doGrupo(S.rd.g), com = L.filter(l => S.pontos.has(l.numero)).length;
+  const teste = hojeIso() < (S.pontosDesde || '2027-02-01') || com * 2 < L.length;
+  let P = PX.proximos(preparo(), {aqui, ultimo: ultimo ?? null, anterior: anterior ?? null, eu: S.user.email, grupo: S.rd.g, fora: naoSugerir()});
+  if (teste) { const J = P.slice().sort((a, b) => b.jeito - a.jeito); P = J.length && J[0].jeito - (J[1] ? J[1].jeito : 0) >= 1 && !(J[0].m > 200) ? [J[0]] : []; } else P = P.slice(0, 3);
+  sugeridos.p = aqui;
+  return P.map(x => { const l = S.les.get(x.le); return `<button type="button" class="prox" data-le="${x.le}"><span class="n">${x.le}</span><span><b>${esc([l.area, l.localizacao].filter(Boolean).join(', ') || 'Local não informado')}</b><small>${esc((l.tipo || '') + ' ' + fCarga(l))}${distTx(x.m)}</small></span>${SETA}</button>`; }).join('') +
+    (teste ? `<p class="note">O app está aprendendo onde fica cada extintor: ${nf(com)} de ${nf(L.length)} até agora.</p>` : '');
+}
+const sugeridos = {t: 0, em: 0, p: null}; // última conta, última mudança na tela e de onde foi feita
+function pintarSugestoes() {
+  const c = $('rdP'); if (!c) return;
+  const h = htmlSugestoes(); sugeridos.t = Date.now();
+  if (c.dataset.h === h) return;
+  if (c.dataset.h !== undefined) sugeridos.em = performance.now();
+  c.dataset.h = h; c.innerHTML = h;
+}
+// a pessoa andou: refaz a sugestão, no máximo a cada 5 segundos
+function aoAndar() {
+  if (S.view !== 'ronda' || !S.rd || S.rd.le != null || sheetAberto() || Date.now() - sugeridos.t < 5000) return;
+  const g = gpsMelhor(20e3), a = sugeridos.p; if (g && g.prec <= 150 && PX && (!a || PX.metros(a, g) > 15)) pintarSugestoes();
+}
+function rondaNaTela() { GPS.aoLer = aoAndar; gpsLiga(); filaNaRonda(); if (S.prep) pintarSugestoes(); else setTimeout(pintarSugestoes, 30); } // a primeira conta espera a tela aparecer
+function filaNaRonda() { const f = $('rdFila'); if (f) f.textContent = !S.online ? 'Sem sinal' : S.fila.length ? `${S.fila.length} na fila` : ''; }
+// depois de conferir, corrigir ou editar: volta para o cartão da ronda, ou para a ficha
+function voltarLe(n, v) { if (S.view === 'ronda' && !v) { fecharSheet(); return render(); } return abrirLe(n, v); }
+
 
 async function salvarInspecao(n, btn) {
   if (!S.sel) return;
@@ -1509,7 +1711,7 @@ async function salvarLe(n, btn) {
   const novo = await gravarLe(n, mud);
   if (mud.validade || mud.cii) S.conf.set(n, chaveConf(n)); // acabou de conferir
   fecharSheet(); render();
-  if (novo.ativo !== false) abrirLe(n);
+  if (novo.ativo !== false) voltarLe(n);
   toast((mud.ativo === false ? 'LE ' + n + ' desativado. ' : mud.ativo === true ? 'LE ' + n + ' reativado. ' : 'Alteração salva. ') + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'));
   sincronizar();
 }
@@ -1719,7 +1921,7 @@ async function carregarPainel(k, fn, args) {
     kv.set('pano:' + k, S.pano[k]).catch(() => {});
     if (d.ciclos) { S.thCiclos = d.ciclos; kv.set('thCiclos', d.ciclos).catch(() => {}); }
     if (S.user && (S.view === 'painel' || S.view === 'hid')) render();
-    else if (S.user && k === 'trat' && emTrat()) { const q = $('q'); if (q && document.activeElement === q) renderBusca(q); else render(); }
+    else if (S.user && k === 'trat' && (emTrat() || S.view === 'res')) { const q = $('q'); if (q && document.activeElement === q) renderBusca(q); else render(); }
     pintarCmp();
   } catch (e) {
     S.panoErr[k] = Date.now();
@@ -2116,14 +2318,13 @@ function vHid() {
   const nGr = gs.map(g => filtrarHid({grupo: g}).length);
   const comM = hidsAtivos().filter(h => h.mangueiras > 0), feitos = comM.filter(h => hidStatus(h) === 'ok').length;
   const selGr = `<select class="in" id="hGrupo" aria-label="Grupo"><option value="">Todos os grupos</option>${gs.map((g, i) => `<option value="${esc(g)}"${S.hgrupo === g ? ' selected' : ''}>${esc(g)} · ${nf(nGr[i])}</option>`).join('')}</select>`;
-  const segV = segVisao('data-hview', S.hview, [['', 'Hidrantes'], ['trat', 'Tratativas', hidsAtivos().filter(h => hidE(h.codigo).irreg.length).length], ['rep', 'Reposições']]);
   const selArea = `<select class="in" id="hArea" aria-label="Área"><option value="">Todas as áreas</option>${areasHid().map(a => `<option${S.harea === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select>`;
   if (S.hview === 'rep') {
-    return segV + `<div class="bar">${selGr}${selArea}</div>` +
+    return `<div class="bar">${selGr}${selArea}</div>` +
       `<p class="count">Reposições do teste hidrostático ${cicloHid().slice(0, 4)}${S.harea ? ' · ' + esc(S.harea) : ''}${S.hgrupo ? ' · ' + esc(S.hgrupo) : ''}</p>` + vReposicoes(filtrarHid({q: '', st: ''}));
   }
-  if (S.hview === 'trat') return segV + vTratHid();
-  let h = segV + `<div class="bar"><input class="in" id="hq" autocapitalize="characters" autocomplete="off" placeholder="Código ou local" value="${esc(S.hq)}" aria-label="Buscar hidrante pelo código ou local">` +
+  if (S.hview === 'trat') return vTratHid();
+  let h = `<div class="bar"><input class="in" id="hq" autocapitalize="characters" autocomplete="off" placeholder="Código ou local" value="${esc(S.hq)}" aria-label="Buscar hidrante pelo código ou local">` +
     selGr + selArea + `</div>`;
   h += `<div class="filtros"><div class="seg" role="group" aria-label="Situação">${HID_SIT.map(([k, t], i) => `<button type="button" data-hst="${k}" class="${S.hst === k ? 'on' : ''}"${S.hst === k ? ' aria-pressed="true"' : ''}>${t}<span class="n${k === 'irr' && nSit[i] ? ' nc' : ''}">${nf(nSit[i])}</span></button>`).join('')}</div></div>`;
   if (!S.thCiclos) carregarPainelAno('hid', null);
@@ -2141,9 +2342,14 @@ function vHid() {
 }
 
 // tratativas dos hidrantes: as irregularidades abertas, separadas por item
+const nomeIrr = x => x.replace(/\s*\(.*\)$/, '');
+function linhaTratHid(h, at, d) {
+  const ir = hidE(h.codigo).irreg, uma = ir.length === 1 && ir[0].tipos.length === 1 && !EXIGE_TEXTO(ir[0].tipos[0]) && !relHid(h.codigo).length; // um item só: resolve ali mesmo
+  return comAcao(`<button type="button" class="row hrow" data-hid="${esc(h.codigo)}"><span class="le">${esc(h.codigo)}</span><span><span class="t1">${esc(h.localizacao || 'Localização não informada')}</span><span class="sub">${[h.area || 'Área não informada', h.grupo].filter(Boolean).map(esc).join(' · ')}</span><span class="sub red">${esc([...new Set(ir.flatMap(i => i.tipos))].sort((a, b) => (b === at) - (a === at)).map(nomeIrr).join(' · '))}</span></span><span class="r"><span class="ha">${diasTx(difDias(diaSP(d), hojeIso()))}</span>${naFilaHid(h.codigo) ? '<span class="q">na fila</span>' : ''}</span></button>`, uma ? btSegura('irr:' + ir[0].id) : '');
+}
 function vTratHid() {
   const at = S.trat || (estreito() ? '' : 'todas'), B = filtrarHid({q: '', st: ''}), n = {};
-  const ab = h => hidE(h.codigo).irreg, tem = k => h => k === 'todas' ? ab(h).length > 0 : ab(h).some(i => i.tipos.includes(k)), nome = x => x.replace(/\s*\(.*\)$/, '');
+  const ab = h => hidE(h.codigo).irreg, tem = k => h => k === 'todas' ? ab(h).length > 0 : ab(h).some(i => i.tipos.includes(k)), nome = nomeIrr;
   B.forEach(h => new Set(ab(h).flatMap(i => i.tipos)).forEach(x => { n[x] = (n[x] || 0) + 1; })); if (at && at !== 'todas' && !n[at]) n[at] = 0;
   const A = [['todas', 'Todas', B.filter(tem('todas')).length], ...Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR')).map(([k, v]) => [k, nome(k), v])];
   if (!at) return vTrat(A, '', '');
@@ -2151,7 +2357,7 @@ function vTratHid() {
   const gs = gruposHid(), sel = (id, tit, todos, ops, v) => `<select class="in" id="${id}" aria-label="${tit}"><option value="">${todos}</option>${ops.map(o => `<option${v === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
   let h = `<div class="bar">${sel('hGrupo', 'Grupo', 'Todos os grupos', gs, S.hgrupo)}${sel('hArea', 'Área', 'Todas as áreas', areasHid(), S.harea)}</div><p class="count">${plural(L.length, 'hidrante', 'hidrantes')}, do mais antigo ao mais novo</p>`;
   if (!L.length) h += '<div class="empty">Nada para tratar aqui.</div>';
-  h += `<div class="list">${L.slice(0, S.limite).map(([x, d]) => `<button type="button" class="row hrow" data-hid="${esc(x.codigo)}"><span class="le">${esc(x.codigo)}</span><span><span class="t1">${esc(x.localizacao || 'Localização não informada')}</span><span class="sub">${[x.area || 'Área não informada', x.grupo].filter(Boolean).map(esc).join(' · ')}</span><span class="sub red">${esc([...new Set(ab(x).flatMap(i => i.tipos))].sort((a, b) => (b === at) - (a === at)).map(nome).join(' · '))}</span></span><span class="r"><span class="ha">${diasTx(difDias(diaSP(d), hojeIso()))}</span>${naFilaHid(x.codigo) ? '<span class="q">na fila</span>' : ''}</span></button>`).join('')}</div>`;
+  h += `<div class="list">${L.slice(0, S.limite).map(([x, d]) => linhaTratHid(x, at, d)).join('')}</div>`;
   if (L.length > S.limite) h += `<button class="ghost more" type="button" data-act="mais">Mostrar mais ${Math.min(PAGINA, L.length - S.limite)}</button>`;
   return vTrat(A, at, h);
 }
@@ -2644,7 +2850,7 @@ function guardarRemessa(r) {
 function vRemessas() {
   const D = S.rem;
   if (!D) return `<div class="empty">${S.remErro ? esc(S.remErro) + (S.remErro === 'Sem sinal.' ? ' As remessas aparecem quando a conexão voltar.' : '') : 'Carregando remessas…'}</div>`;
-  const seg = podeMang() ? `<div class="seg pseg" role="group" aria-label="Remessas">${[['ext', 'Extintores'], ['mang', 'Mangueiras']].map(([k, t]) => `<button type="button" data-rview="${k}" class="${S.rview === k ? 'on' : ''}"${S.rview === k ? ' aria-pressed="true"' : ''}>${t}</button>`).join('')}</div>` : '';
+  const seg = podeMang() ? abas('data-rview', S.rview, [['ext', 'Extintores'], ['mang', 'Mangueiras']], 'Remessas') : '';
   if (podeMang() && S.rview === 'mang') return seg + vMangueiras();
   const L = (D.remessas || []).filter(r => !banco17() || !ehMang(r));
   const f = (REM_FILTROS.find(x => x[0] === S.remFiltro) || REM_FILTROS[0])[2];
@@ -2973,7 +3179,7 @@ async function carregarAud(mes) {
   try { const d = await rpc('auditoria', {p_token: tk, p_mes: mes + '-01'}); if (!d.ok) throw new Error(d.erro); x.d = d; x.em = Date.now(); x.erro = 0; }
   catch (_) { x.erro = Date.now(); }
   x.carr = false;
-  if (S.token === tk && (S.view === 'aud' || S.asec === 'aud') && !sheetAberto() && !janelaAberta()) render();
+  if (S.token === tk && S.view === 'aud' && !sheetAberto() && !janelaAberta()) render();
 }
 const dur = m => m == null ? '–' : m < 120 ? Math.max(1, m) + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' dias';
 const abre = k => ` data-pg="${esc(k)}"${S.pgAb.has(k) ? ' open' : ''}`; // continua aberto quando a tela atualiza
@@ -3032,7 +3238,6 @@ function vAdmin() {
   if (!S.online) return '<div class="empty">A administração precisa de sinal.</div>';
   const us = S.usuarios || [];
   const P = [];
-  if (S.aud && estreito()) P.push(['aud', 'Auditoria', '', S.asec === 'aud' ? vAud() : '']);
   let h = `<section><h3>Usuários</h3><p>O app sorteia um PIN provisório, e a pessoa cria o dela na primeira entrada.</p>` +
     us.map(u => `<div class="it"><div>${esc(u.nome)}${u.ativo ? '' : ' <span class="tag">desativado</span>'}<small>${esc(u.email)} · ${esc(u.perfil)}${u.grupo ? ' · ' + esc(u.grupo) : ''}</small></div><div class="r"><button class="ib" type="button" data-act="editarUsuario" data-email="${esc(u.email)}" aria-label="Editar ${esc(u.nome)}">${LAPIS}</button></div></div>`).join('') +
     `<button class="sec" type="button" data-act="novoUsuario" style="margin-top:12px">Novo usuário</button></section>`;
@@ -3327,7 +3532,7 @@ async function salvarTroca(n, btn) {
     await enfileirar('troca', {id, le: n, solicitante, motivo: mot, cii, tipo, carga: +carga, unidade, validade, obs, corrigidos, relatos: rl.map(x => x.id), feito_em: agora});
     if (gera) anotarLocal(id + '-i');
   } catch (x) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + x.message); return; }
-  invalidar();
+  invalidar(); if (gera && S.view === 'ronda') S.rd.le = null;
   fecharSheet(); render();
   toast((resta.length ? `Troca registrada. O LE ${n} continua não conforme: ${resta.join(', ')}. ` : 'Troca registrada. ') + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'), resta.length ? 5000 : 2800);
   sincronizar();
@@ -3722,23 +3927,25 @@ document.addEventListener('click', () => { H.toque = true; agendarHist(); }, tru
 document.addEventListener('click', async e => {
   marcarUso();
   const t = e.target.closest('button, [data-le], #lgConsulta');
+  fecharMenus(t);
   if (!t) return;
   if (t.id === 'lgConsulta') { if (!navigator.onLine) { e.preventDefault(); avisoLogin('Sem sinal. A consulta precisa de internet.'); } return; } // link para a página das áreas
   const d = t.dataset;
   if (d.k) return tecla(d.k);
   if (d.recent !== undefined) { t.blur(); return escolherConta(d.recent, true); }
-  if (d.nav) { S.view = d.nav; S.asec = S.lview = S.trat = ''; if (S.hview === 'trat') S.hview = ''; S.rsel = null; S.limite = PAGINA; render(); window.scrollTo(0, 0); if (d.nav === 'remessas' || (d.nav === 'admin' && isAdmin())) carregarRemessas(); if (d.nav === 'admin' || d.nav === 'req') carregarRelAdm(); return; }
+  if (d.nav) return irPara(d.nav);
+  if (d.seg) { if (Date.now() - (SEGURA.fim || 0) > 600) toast('Segure o botão até encher para confirmar.'); return; }
+  if (t.closest('.inc.pag') && (d.inc || d.mais !== undefined)) { if (d.inc) { S.cad.m = d.inc; S.cad.lim = PAGINA; } else S.cad.lim += PAGINA; return render(); }
   if (d.rqf !== undefined) { S.rqf = d.rqf; S.rsel = null; S.limite = PAGINA; render(); if (d.rqf === 'fim') carregarRelAdm(); return; }
   if (d.rqSel) { if (S.rsel.has(d.rqSel)) S.rsel.delete(d.rqSel); else S.rsel.add(d.rqSel); return render(); }
   if (d.rf !== undefined && t.closest('.seg')) { S.remFiltro = d.rf; S.limite = PAGINA; render(); return; }
   if (d.cat !== undefined && t.closest('#nrCats')) return nrCategoria(d.cat);
   if (d.rem && !d.act) return abrirRemessa(d.rem);
-  if (d.rview && t.closest('.seg')) { S.rview = d.rview; S.limite = PAGINA; render(); return; }
+  if (d.rview) { const de = ondeAba($('view')); S.rview = d.rview; S.limite = PAGINA; render(); deslizaAba($('view'), de); return; }
   if (d.mfar) { S.mfar = d.mfar; S.limite = PAGINA; render(); return; }
   if (d.mselarea !== undefined) { const L = recPendEnvio().filter(x => (S.hid.get(x.hidrante).area || 'Área não informada') === d.mselarea); const todos = L.every(x => S.msel.has(x.id)); L.forEach(x => (todos ? S.msel.delete(x.id) : S.msel.add(x.id))); guardarCamposEnvio(); render(); return; }
   if (d.asec !== undefined) { S.asec = d.asec; render(); scrollTo(0, 0); return; }
   if (d.st !== undefined && t.closest('.seg')) { S.st = d.st; S.limite = PAGINA; render(); return; }
-  if (d.lview !== undefined && t.closest('.seg')) { S.lview = d.lview; S.trat = ''; S.limite = PAGINA; S.vAnim = null; render(); return; }
   if (d.trat !== undefined) { S.trat = d.trat; S.limite = PAGINA; render(); if (estreito()) scrollTo(0, 0); return; }
   if (d.rtr) return irTrat(d.rtr);
   if (d.rmes !== undefined) { S.rmes = +d.rmes; render(); scrollTo(0, 0); return; }
@@ -3758,10 +3965,10 @@ document.addEventListener('click', async e => {
   if (d.ircad) { S.view = 'hid'; S.hview = ''; S.hst = 'cad'; S.harea = ''; S.hq = ''; S.hgrupo = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
   if (d.temaOp) return escolherAparencia({tema: d.temaOp, modo: aparAtual().modo});
   if (d.modoOp) return escolherAparencia({tema: aparAtual().tema, modo: d.modoOp});
+  if (d.le && !d.act && S.view === 'ronda' && !t.closest('.sheet')) { if (t.className !== 'prox' || performance.now() - sugeridos.em > 350) irLe(+d.le); return; } // sugestão que acabou de mudar embaixo do dedo não conta
   if (d.le && !d.act) { fecharSheet(); return abrirLe(+d.le); }
   if (d.hid && !d.act) { fecharSheet(); return abrirHid(d.hid); }
   if (d.hst !== undefined && t.closest('.seg')) { S.hst = d.hst; S.limite = PAGINA; render(); return; }
-  if (d.hview !== undefined && t.closest('.seg')) { S.hview = d.hview; S.trat = ''; S.limite = PAGINA; render(); return; }
   if (d.hparea !== undefined) { S.harea = d.hparea; S.limite = PAGINA; render(); return; }
   if (t.classList.contains('opt')) return detalhe(d.v);
   if (t.id === 'salvarInsp') return salvarInspecao(+d.n, t);
@@ -3833,7 +4040,14 @@ document.addEventListener('click', async e => {
     case 'salvarTroca': return salvarTroca(+d.n, t);
     case 'corrigirVal': return corrigirVal(+d.n);
     case 'conformeJa': return conformeJa(+d.n, t);
-    case 'conferirLe': { const inc = situar(+d.n); return inc ? conferirLe(+d.n, inc) : render(); }
+    case 'conferirLe': { const inc = estadoLe(+d.n).inc; return inc ? conferirLe(+d.n, inc, render) : render(); }
+    case 'abrirFicha': return abrirLe(+d.n);
+    case 'mn': return menuAbre(t);
+    case 'ronda': return abrirRonda();
+    case 'rdGrupo': return pedirGrupo();
+    case 'rdProx': S.rd.le = null; render(); return scrollTo(0, 0);
+    case 'rdAbrir': return abrirNumero();
+    case 'rdLista': { const g = S.rd.g; irPara('les'); S.st = 'pe'; S.grupo = g; S.q = S.area = ''; return render(); }
     case 'registrarOk': case 'registrarNc': case 'registrarAg': { const v = d.act.slice(9).toLowerCase(); return sheetAberto() ? detalhe(v) : abrirLe(+d.n, v); }
     case 'descRel': return descartarRelatos([d.id]);
     case 'descSel': return descartarRelatos(idsMarcados());
@@ -3883,6 +4097,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', async e => {
   const t = e.target;
+  if (t.id === 'incArea' && t.closest('.pag')) { S.cad.area = t.value; S.cad.lim = PAGINA; return render(); }
   if (t.id === 'fGrupo') { S.grupo = t.value; S.limite = PAGINA; render(); }
   if (t.id === 'fArea') { S.area = t.value; S.limite = PAGINA; render(); }
   if (t.id === 'hTipo' && $('hPrev')) previaCod();
@@ -3918,7 +4133,11 @@ document.addEventListener('change', async e => {
 });
 document.addEventListener('keydown', e => {
   marcarUso();
+  const foco = document.activeElement;
+  if (e.key === 'Escape' && document.querySelector('.mn>[aria-expanded=true]')) return fecharMenus();
   if (e.key === 'Escape' && sheetAberto() && !janelaAberta()) pedirFechar();
+  if (e.key === 'Enter' && foco.id === 'rdN') return abrirNumero();
+  if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && foco.classList.contains('segura')) segurar(foco);
   if (!$('login').classList.contains('hide') && document.activeElement !== $('loginEmail')) {
     if (/^\d$/.test(e.key)) tecla(e.key);
     else if (e.key === 'Backspace') tecla('⌫');
@@ -3926,10 +4145,15 @@ document.addEventListener('keydown', e => {
   }
 });
 document.addEventListener('pointerdown', () => marcarUso(), {passive: true});
+// segurar para confirmar, com o dedo, o mouse ou o teclado. Se a tela rolar ou a pessoa soltar antes, nada acontece
+document.addEventListener('pointerdown', e => { const b = e.target.closest('.segura'); if (b && !e.button) segurar(b); });
+for (const x of ['pointerup', 'pointercancel', 'keyup']) document.addEventListener(x, soltar);
+addEventListener('blur', soltar);
+document.addEventListener('contextmenu', e => { if (e.target.closest('.segura')) e.preventDefault(); });
 window.addEventListener('popstate', aoVoltar);
 window.addEventListener('online', () => { S.online = true; pillSync(); sincronizar(); procurarVersao(); });
 window.addEventListener('offline', () => { S.online = false; S.fora = 0; pillSync(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { soltarBarra(); gpsDesliga(); } else { verificarInatividade(); if (S.user) sincronizar(); procurarVersao(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { soltarBarra(); gpsDesliga(); } else { verificarInatividade(); if (S.user) sincronizar(); if (S.view === 'ronda' || sheetAberto()) gpsLiga(); procurarVersao(); } });
 
 /* ------------------------------------------------------------------ aviso de registro e local da inspeção (banco 1.15)
    Um aviso por pessoa, no primeiro acesso. Sem a ciência, a localização do aparelho nem é consultada.
