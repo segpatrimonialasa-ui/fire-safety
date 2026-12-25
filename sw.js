@@ -1,7 +1,10 @@
 /* Fire Safety 2.0 — service worker: guarda o app no tablet para abrir sem internet.
    Ao publicar uma nova versão do app, aumente o número abaixo. */
-const VERSAO = 'fs2-v1.23.0';
-const ARQUIVOS = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'emblema.webp', 'logo.webp', 'sp.webp', 'fontes/inter.woff2', 'fontes/archivo.woff2'];
+const VERSAO = 'fs2-v1.24.0';
+// O leitor da câmera (pasta leitor/) pesa 22 MB e quase nunca muda: fica guardado à parte, na primeira vez que é usado,
+// e continua no aparelho quando o app muda de versão. Se algum arquivo dele mudar, aumente este número.
+const LEITOR = 'fsleitor-1';
+const ARQUIVOS = ['./', 'index.html', 'app.js', 'proximo.js', 'desenhos.js', 'camera.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'emblema.webp', 'logo.webp', 'sp.webp', 'fontes/inter.woff2', 'fontes/archivo.woff2'];
 
 self.addEventListener('install', e => {
   // sempre da internet, sem passar pela cópia do navegador: senão a versão nova poderia nascer com um arquivo antigo
@@ -9,7 +12,7 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('fs2-') && k !== VERSAO).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => (k.startsWith('fs2-') && k !== VERSAO) || (k.startsWith('fsleitor-') && k !== LEITOR)).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('message', e => { if (e.data === 'ativar') self.skipWaiting(); });
@@ -28,6 +31,16 @@ self.addEventListener('fetch', e => {
   // config.js: tenta a rede primeiro, para valer logo depois de editado
   if (url.pathname.endsWith('/config.js')) {
     e.respondWith(fetch(req).then(r => { if (r.ok) { const cp = r.clone(); caches.open(VERSAO).then(c => c.put('config.js', cp)); } return r; }).catch(() => caches.match('config.js')));
+    return;
+  }
+
+  // Leitor da câmera: do aparelho; na primeira vez, da internet
+  if (url.pathname.includes('/leitor/')) {
+    e.respondWith((async () => {
+      const c = await caches.open(LEITOR), g = await c.match(req); if (g) return g;
+      const r = await fetch(req); if (r.ok) e.waitUntil(c.put(req, r.clone()).catch(() => {}));
+      return r;
+    })());
     return;
   }
 

@@ -240,7 +240,7 @@ const janelaAberta = () => document.querySelector('.janela');
    Voltar fecha a ficha, depois volta para Inspecionar (o que veio de Mais volta antes para lá) e, no fim, pergunta antes de sair.
    O navegador ignora páginas criadas sem toque da pessoa: por isso só são criadas depois de um toque (H.toque). */
 const H = {n: 0, ida: false, toque: false, t: 0, fim: 0};
-const nivel = () => (S.user && !$('app').classList.contains('hide') ? 1 + (onde() !== 'les' ? 1 : 0) + (daMais() ? 1 : 0) + (S.view === 'admin' && S.asec && estreito() ? 1 : 0) + (emTrat() && S.trat && estreito() ? 1 : 0) + (naFichaRonda() ? 1 : 0) + (sheetAberto() ? 1 : 0) : 0);
+const nivel = () => (S.user && !$('app').classList.contains('hide') ? 1 + (onde() !== 'les' ? 1 : 0) + (daMais() ? 1 : 0) + (S.view === 'admin' && S.asec && estreito() ? 1 : 0) + (emTrat() && S.trat && estreito() ? 1 : 0) + (naFichaRonda() ? 1 : 0) + (sheetAberto() ? 1 : 0) + (CAM ? 1 : 0) : 0);
 const naFichaRonda = () => S.view === 'ronda' && !!S.rd && S.rd.le != null;
 function agendarHist() { clearTimeout(H.t); H.t = setTimeout(() => { ajustarHist(); depoisDaFicha(); }, 0); }
 function ajustarHist() {
@@ -258,6 +258,7 @@ function aoVoltar(e) {
   if (subiu) { if (janelaAberta() && janelaAberta().dataset.tipo === 'saida') fecharJanela(); return agendarHist(); }
   const j = janelaAberta();
   if (j) { if (!['versao', 'ciencia', 'incons'].includes(j.dataset.tipo)) j.fechar(); return mover(1); }
+  if (CAM && nivel() > n) CAM.fechar();
   if (sheetAberto() && nivel() > n) { if (S.sujo) { mover(1); return pedirFechar(); } fecharSheet(); }
   if (S.view === 'admin' && S.asec && estreito() && nivel() > n) { S.asec = ''; render(); }
   if (emTrat() && S.trat && estreito() && nivel() > n) { S.trat = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); }
@@ -632,6 +633,7 @@ async function confirmarNovoPin(pin) {
 }
 async function sair(volta) { // volta = a sessão caiu com a pessoa usando: o nome dela já vem escolhido
   const fx = $('faixa'); if (fx) fx.remove();
+  if (CAM) CAM.fechar();
   soltarBarra(); fecharSheet();
   const email = S.user ? S.user.email : '', tk = S.token;
   if (tk && navigator.onLine && !S.sincronizando && !S.fila.some(i => i.email === email) && !LOC.cien[email] && !LOC.itens.some(i => i.e === email)) rpc('sair', {p_token: tk}).catch(() => {});
@@ -688,6 +690,7 @@ function iniciarSessao() {
   mostrar('app'); marcarUso(true);
   render();
   sincronizar().then(abrirLink);
+  if (temCamera()) setTimeout(() => { if (S.user) arquivo('camera').then(m => m.adiantar()).catch(() => {}); }, 15e3); // lê o QR também sem sinal
 }
 /* Link do aviso no Google Chat: #le=200 ou #hid=HE-001 abre a ficha depois de entrar e atualizar */
 function guardarLink(n = H.n) {
@@ -905,7 +908,7 @@ function rail() {
   const largo = !estreito(), p = porta(), n = S.b112 ? reqGrupos().length : 0;
   const bt = ([k, t, c]) => `<button class="nav${p === k ? ' on' : ''}" data-nav="${k}" type="button"${p === k ? ' aria-current="page"' : ''}>${p === k ? '<i class="nm"></i>' : ''}${icone(k)}<span>${t}</span>${c ? `<span class="ct av" title="${plural(c, 'pedido das áreas', 'pedidos das áreas')} em aberto">${c}</span>` : ''}</button>`;
   // na tela larga a câmera só aparece em aparelho de toque: o tablet usa, o computador não
-  const cam = !largo ? `<button class="cam-bt" type="button" data-act="camera" aria-label="Ler com a câmera">${icone('camera')}</button>` : matchMedia('(pointer:coarse)').matches ? `<button class="nav" type="button" data-act="camera">${icone('camera')}<span>Ler com a câmera</span></button>` : '';
+  const cam = !largo ? `<button class="cam-bt" type="button" data-act="camera" aria-label="Ler com a câmera">${icone('camera')}</button>` : temCamera() ? `<button class="nav" type="button" data-act="camera">${icone('camera')}<span>Ler com a câmera</span></button>` : '';
   const antes = $('rail').querySelector('.nm'), de = antes && antes.getBoundingClientRect(), era = rail.era; rail.era = p;
   $('rail').innerHTML = '<div class="brand"><img src="emblema.webp" alt="" width="40" height="40"><div><b>FIRE SAFETY</b><small>Segurança Patrimonial</small></div></div>' +
     bt(['les', 'Inspecionar']) + bt(['res', 'Resolver', n]) + (largo ? '' : cam) + bt(['remessas', 'Envios']) + (largo ? cam + outras().map(([k, t]) => bt([k, t])).join('') : bt(['mais', 'Mais']));
@@ -1197,7 +1200,7 @@ function abrirLe(n, v) { // v = resultado já escolhido
     `<div class="reg${um ? ' um' : ''}">${um ? btConforme(n) : ''}<div class="opts" role="radiogroup" aria-label="Resultado">${[['ok', 'Conforme'], ['nc', 'Não conforme'], ['ag', 'Aguardando inspeção']].map(([v, t]) => `<button type="button" class="opt" data-v="${v}" role="radio" aria-checked="false">${t}${ult && ult.status === v ? '<small>último registro</small>' : ''}</button>`).join('')}</div>${um ? '<button type="button" class="link" data-act="registrarOk">Conforme com observação</button>' : ''}</div>` +
     `<div id="det"></div><button class="pri fixo" id="salvarInsp" type="button" disabled data-n="${n}">Salvar inspeção</button>` +
     `<dl class="kv pe"><dt>Reincidência</dt><dd>${textoReinc(n)}</dd></dl>` +
-    `<div class="mais">${S.b112 ? `<button class="sec" type="button" data-act="trocarLe" data-n="${n}">Trocar extintor</button>` : ''}${veHist() ? menuBt([['Editar dados', 'editarLe'], ['Histórico', 'historico']], `data-n="${n}"`) : `<button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button>`}</div>`);
+    `<div class="mais">${S.b112 ? `<button class="sec" type="button" data-act="trocarLe" data-n="${n}">Trocar extintor</button>` : ''}${veHist() || temCamera() ? menuBt([...(temCamera() ? [['Conferir a etiqueta', 'conferirEtq']] : []), ['Editar dados', 'editarLe'], ...(veHist() ? [['Histórico', 'historico']] : [])], `data-n="${n}"`) : `<button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button>`}</div>`);
   mostrarContatos(); gpsLiga();
   if (est.inc) return conferirLe(n, est.inc, () => abrirLe(n, v));
   if (v) { d.firstElementChild.classList.add('foco'); detalhe(v); } // veio da ronda ou do Resolver: direto ao que interessa
@@ -1524,7 +1527,7 @@ function vRonda() {
 function cartaoLe(n) {
   const l = S.les.get(n), e = estadoLe(n), imp = impede(e), u = ultimaDoMes(n), ult = ultimoRegistro(n), pt = relTro(n).length > 0, feita = u && !e.rel.length;
   const reg = ult && `${nomeSit(ult.status)} em ${fData(ult.feito_em)}${(ult.tipos || []).length ? ': ' + ult.tipos.join(', ') : ''}`, dado = `data-n="${n}"`;
-  const itens = [...(feita || imp ? [] : [['Conforme com observação', 'registrarOk']]), ...(S.b112 ? [['Trocar extintor', 'trocarLe']] : []), ['Editar dados', 'editarLe'], ...(veHist() ? [['Histórico', 'historico']] : []), ['Ver a ficha', 'abrirFicha']];
+  const itens = [...(feita || imp ? [] : [['Conforme com observação', 'registrarOk']]), ...(temCamera() ? [['Conferir a etiqueta', 'conferirEtq']] : []), ...(S.b112 ? [['Trocar extintor', 'trocarLe']] : []), ['Editar dados', 'editarLe'], ...(veHist() ? [['Histórico', 'historico']] : []), ['Ver a ficha', 'abrirFicha']];
   return `<div class="rd-n"><div><span class="rot">LE</span><span class="gr">${n}</span><p class="on">${esc(l.area || 'Área não informada')}<br>${esc(l.localizacao || 'Localização não informada')}</p></div>${DZ ? DZ.extintor({tipo: l.tipo || '', validade: l.validade ? fValidade(l.validade) : ''}) : ''}</div>` +
     `<dl class="rd-d"><dt>Extintor</dt><dd>${l.tipo ? esc(l.tipo) + ' ' + esc(fCarga(l)) : 'Não informado'}${l.cii ? ' · CII ' + esc(l.cii) : ''}</dd><dt>Validade</dt><dd>${txValidade(l, e.valOk)}</dd>` +
     (reg ? `<dt>Último registro</dt><dd${ult.status === 'nc' ? ' class="red"' : ''}>${esc(reg)}</dd>` : '') + (e.rel.length ? `<dt>Relato da área</dt><dd class="red">${esc(problemasDe(e.rel).join(', '))}</dd>` : '') +
@@ -1646,6 +1649,83 @@ async function salvarInspecao(n, btn) {
 }
 
 /* Edição dos dados do LE (o número nunca muda) */
+/* ------------------------------------------------------------------ câmera (aprovada pelo Samuel em 25/12)
+   camera.js lê o QR do cartão de parede, o código de barras e os números da etiqueta; aqui se decide o que cada leitura quer dizer.
+   O QR do cartão abre direto. O que vem da etiqueta a pessoa confere antes: ela diz qual é o extintor, não onde ele está. */
+let CAM = null;
+const temCamera = () => matchMedia('(pointer:coarse)').matches; // celular e tablet
+async function abrirCamera(o) {
+  if (CAM) return;
+  const m = await arquivo('camera').catch(() => null); if (CAM || !S.user) return;
+  if (!m) return toast('A câmera ainda não foi baixada neste aparelho. Abra o app uma vez com sinal.', 4000);
+  CAM = m.abrir(Object.assign({aoFechar: () => { CAM = null; agendarHist(); }}, o)); agendarHist();
+}
+const leDoCartao = t => { const m = /\/area\/\?le=(\d{1,5})(?:[&#]|$)/i.exec(t); return m ? +m[1] : 0; }, qrDaArea = t => /\/area\/?(?:[?#]|$)/i.test(t) && !leDoCartao(t);
+const ciisDoCodigo = c => (leDoCartao(c.t) || qrDaArea(c.t) ? [] : [...new Set([chaveCii(c.t), chaveCii(c.t.replace(/\D/g, ''))])].filter(Boolean)); // o código da etiqueta pode trazer zeros ou letras em volta
+const leTx = l => [l.area || 'Área não informada', l.localizacao, l.tipo ? l.tipo + ' ' + fCarga(l) : ''].filter(Boolean).join(' · ');
+const DE_NOVO = ['Ler de novo', 'denovo', 'sec'];
+// lido só uma vez, um número escrito pode ter saído errado: vale quando existe no cadastro ou se repete
+const escrito = (x, foto) => (x && (x.vezes > 1 || foto) ? x.v : '');
+function ciiEscrito(n) { // "CII 4471" às vezes é lido como 14471: vale o que existe no cadastro
+  const v = n.cii ? chaveCii(n.cii.v) : ''; return !v || lesComCii(v, 0).length || v.length < 5 || v[0] !== '1' || !lesComCii(v.slice(1), 0).length ? v : chaveCii(v.slice(1));
+}
+function lerExtintor() {
+  const naRonda = S.view === 'ronda' && S.rd, ir = n => (naRonda && S.view === 'ronda' ? irLe(n) : abrirLe(n));
+  const digitar = () => { if (naRonda) { S.rd.le = null; render(); $('rdN').focus(); } else { S.por = 'le'; irPara('les'); $('q').focus(); } };
+  abrirCamera({titulo: 'Ler extintor', pede: 'Aponte para o QR do cartão ou para a etiqueta do extintor.', digitar, ler: ({codigos, n, ms, foto}) => {
+    const q = codigos.map(c => leDoCartao(c.t)).find(Boolean), noCad = v => { const l = S.les.get(v); return l && l.ativo !== false ? l : null; };
+    if (q) return noCad(q) ? {abre: () => ir(q), grande: 'LE ' + q} : {tom: 'erro', sobre: 'Lido no cartão', grande: 'LE ' + q, texto: 'Este LE não está ativo no cadastro.', acoes: [['Ler outro', 'denovo', 'pri']]};
+    const achou = (cii, via) => {
+      const L = lesComCii(cii, 0), tom = via ? 'aviso' : 'ok', de = `CII ${cii}, lido ${via || 'no código de barras'}`;
+      return L.length === 1 ? {tom, sobre: de, grande: 'LE ' + L[0].numero, texto: `${leTx(L[0])}. Confira se você está neste local.`, acoes: [DE_NOVO, ['Abrir a ficha', () => ir(L[0].numero), 'pri']]}
+        : {tom: 'aviso', sobre: `${de}. Está em ${L.length} LEs do cadastro`, grande: 'Qual é o local?', lista: L.slice(0, 6).map(l => ['LE ' + l.numero, leTx(l), () => ir(l.numero)]), acoes: [DE_NOVO]};
+    };
+    const c = codigos.flatMap(ciisDoCodigo).find(v => lesComCii(v, 0).length); if (c) return achou(c);
+    const e = ciiEscrito(n); if (e && lesComCii(e, 0).length) return achou(e, 'nos números escritos');
+    const le = +escrito(n.le, foto); if (le && noCad(le)) return {tom: 'aviso', sobre: 'Lido nos números escritos. Confere?', grande: 'LE ' + le, texto: leTx(noCad(le)), acoes: [DE_NOVO, ['Abrir a ficha', () => ir(le), 'pri']]};
+    const so = escrito(n.cii, foto) || (codigos.length && !codigos.some(x => qrDaArea(x.t)) && (foto || ms > 6000) ? codigos[0].t : '');
+    if (so) return {tom: 'aviso', sobre: 'Não está no cadastro', grande: /^\d{1,8}$/.test(so) ? 'CII ' + chaveCii(so) : corta(so, 20), texto: 'Este número não é o CII de nenhum LE. Leia o QR do cartão ou digite o número do LE.', acoes: [DE_NOVO, ['Digitar o LE', digitar, 'pri']]};
+    return codigos.length ? {segue: codigos.some(x => qrDaArea(x.t)) ? 'Este é o QR da área. Aponte para o cartão ou para a etiqueta do extintor.' : 'Este código não é de nenhum extintor. Procurando outro…'} : null;
+  }});
+}
+// O extintor que está no local é o do cadastro? O que o código de barras traz pode não ser o CII: sem o número escrito, o app avisa e a pessoa confere.
+function conferirEtiqueta(n) {
+  const l = S.les.get(n), meu = chaveCii(l.cii), devia = meu ? `Aqui devia estar o CII ${meu}.` : `O LE ${n} está sem CII no cadastro.`;
+  abrirCamera({titulo: 'Conferir o LE ' + n, pede: 'Aponte para a etiqueta do extintor que está neste local.', ler: ({codigos, n: N, ms, foto}) => {
+    const L = codigos.flatMap(ciisDoCodigo), e = ciiEscrito(N), q = codigos.map(c => leDoCartao(c.t)).find(Boolean);
+    if (meu && (L.includes(meu) || e === meu)) return {tom: 'ok', sobre: 'Confere', grande: 'CII ' + meu, texto: `É o extintor cadastrado no LE ${n}.`, acoes: [['Continuar', null, 'pri']]};
+    if (q && q !== n && S.les.has(q)) return {tom: 'erro', sobre: 'Este cartão é de outro local', grande: 'LE ' + q, texto: leTx(S.les.get(q)), acoes: [DE_NOVO, ['Abrir o LE ' + q, () => (S.view === 'ronda' && S.rd ? (fecharSheet(), irLe(q)) : abrirLe(q)), 'pri']]};
+    const lido = e && (N.cii.vezes > 1 || foto) ? e : '', cii = lido || L.find(v => lesComCii(v, n).length) || (foto || ms > 6000 ? L.find(v => v.length < 7) : '');
+    if (!cii) return codigos.length ? {segue: q ? 'Este é o cartão da parede. Aponte para a etiqueta do extintor.' : 'Este código não é um CII. Procurando outro…'} : null;
+    const o = lesComCii(cii, n), x = o.length === 1 ? o[0] : null, certo = lido || o.length;
+    return {tom: certo ? 'erro' : 'aviso', sobre: !meu ? 'Lido na etiqueta' : certo ? `Este não é o extintor do LE ${n}` : 'Lido no código de barras', grande: 'CII ' + cii,
+      texto: `${o.length ? `No cadastro ele é do LE ${o[0].numero}${o[0].area ? ', ' + o[0].area : ''}. ` : 'Ele não está em nenhum LE do cadastro. '}${devia}${lido ? '' : ' Confira com o número escrito na etiqueta.'}`,
+      acoes: [DE_NOVO, ['Corrigir o cadastro', () => { editarLe(n); porExtintor('e', cii, x); }, 'sec'], ...(S.b112 ? [['Registrar a troca', () => { trocarLe(n); porExtintor('tr', cii, x); }, 'pri']] : [])]};
+  }});
+}
+// preenche a ficha com o extintor que está ali (x = os dados dele no outro LE); quem confere e salva é a pessoa
+function porExtintor(f, cii, x) {
+  const por = (id, v) => { const c = $(f + id); if (c && !c.disabled && v != null && v !== '') c.value = v; };
+  por('Cii', cii); if (x) { por('Tipo', x.tipo); por('Carga', x.carga == null ? '' : String(x.carga).replace('.', ',')); por('Unid', x.unidade); por('Val', mesValidade(x.validade)); }
+  S.sujo = true; toast(x ? `Preenchido com os dados do LE ${x.numero}. Confira antes de salvar.` : 'Confira o tipo, a carga e a validade antes de salvar.', 4500);
+}
+// etiqueta do extintor que está entrando: preenche a troca, e a pessoa confere antes de registrar
+const TIPO_LIDO = {'CO²': 'CO²', 'Pó ABC': 'ABC', 'Pó BC': 'BC', 'Água': 'AP'};
+function lerNovo() {
+  const hoje = mesDe(Date.now());
+  abrirCamera({titulo: 'Etiqueta do extintor novo', pede: 'Aponte para a etiqueta do extintor novo.', numeros: true, digitar: () => { if ($('trCii')) $('trCii').focus(); }, ler: ({codigos, n, ms, foto, numeros}) => {
+    const L = codigos.flatMap(ciisDoCodigo).filter(v => v.length < 7), e = n.cii ? chaveCii(n.cii.v) : '', cii = e && (L.includes(e) || escrito(n.cii, foto)) ? e : L[0] || '';
+    if (!cii) return codigos.length ? {segue: codigos.some(c => leDoCartao(c.t)) ? 'Este é o cartão da parede. Aponte para a etiqueta do extintor novo.' : 'Este código não é o CII. Procurando outro…'} : null;
+    const v = (n.validade ? n.validade.v : '').split('/'), val = v[1] && `${v[1]}-${v[0]}` >= hoje && `${v[1]}-${v[0]}` <= mesMais(hoje, 120) ? `${v[1]}-${v[0]}` : '', tipo = n.tipo ? TIPO_LIDO[n.tipo.v] || '' : '', c = /^([\d,.]+) (kg|L)$/.exec(n.carga ? n.carga.v : '');
+    if (numeros && !(val && tipo && c) && ms < 7000 && !foto) return {segue: `CII ${cii}. Lendo tipo, carga e validade…`};
+    const lido = [tipo && [tipo, c && n.carga.v].filter(Boolean).join(' '), val && 'validade ' + fValidade(val)].filter(Boolean).join(', '), falta = [!tipo && 'tipo', !c && 'carga', !val && 'validade'].filter(Boolean);
+    return {tom: e === cii ? 'ok' : 'aviso', sobre: e === cii ? 'Lido na etiqueta do novo' : 'Lido no código de barras. Confira com o número escrito', grande: 'CII ' + cii, texto: `${lido ? lido + '. ' : ''}${falta.length ? `Preencha ${falta.join(', ').replace(/, ([^,]*)$/, ' e $1')} na ficha.` : 'Confira antes de registrar.'}`, acoes: [falta.length && !numeros && navigator.onLine ? ['Ler o resto da etiqueta (baixa 20 MB, uma vez)', 'numeros', 'sec full'] : DE_NOVO, ['Usar na troca', () => {
+      const por = (id, x) => { if (x && $(id)) $(id).value = x; };
+      por('trCii', cii); por('trTipo', tipo); por('trVal', val); if (c) { por('trCarga', c[1].replace('.', ',')); por('trUnid', c[2] === 'L' ? 'LT' : 'KG'); } S.sujo = true;
+    }, 'pri']]};
+  }});
+}
+
 const TIPOS_EXT = ['CO²', 'BC', 'ABC', 'AP'];
 function formLe(l) {
   l = l || {};
@@ -3539,7 +3619,7 @@ function trocarLe(n) {
     `<p class="note" style="margin-top:-6px">${efeito}</p>` + (rl.length || pt.length ? `<ul class="tl rel">${rl.concat(pt).map(x => `<li><b>${x.assunto === 'troca' ? '' : 'Relato da área: '}${textoRelato(x)}</b>${x.detalhe ? '<br>' + esc(x.detalhe) : ''}</li>`).join('')}</ul>` : '') +
     par('trSol', 'Quem pediu a troca', [['area', 'Área'], ['sp', 'Segurança Patrimonial']]) +
     par('trMot', 'Tipo de troca', [['vencimento', 'Troca operacional'], ['uso', 'Troca por uso']]) +
-    `<h3 class="sh3">Extintor novo</h3>` +
+    `<h3 class="sh3">Extintor novo</h3>` + (temCamera() ? '<button type="button" class="sec full" data-act="lerNovo">Ler a etiqueta com a câmera</button>' : '') +
     `<div class="grid2"><div class="fld"><label for="trCii">CII</label><input class="in" id="trCii" data-cii autocomplete="off" maxlength="60">${l.cii ? `<p class="note">Atual: ${esc(l.cii)}</p>` : ''}</div>` +
     `<div class="fld"><label for="trVal">Validade</label><input class="in" id="trVal" type="month" min="${hoje}" max="${mesMais(hoje, 120)}">${l.validade ? `<p class="note">Atual: ${fValidade(l.validade)}</p>` : ''}</div></div>` +
     `<div class="grid3"><div class="fld"><label for="trTipo">Tipo</label><select class="in" id="trTipo"><option value="">Escolha</option>${tipos.map(t => `<option${l.tipo === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>` +
@@ -4088,6 +4168,9 @@ document.addEventListener('click', async e => {
     case 'rdGrupo': return pedirGrupo();
     case 'rdProx': S.rd.le = null; render(); return scrollTo(0, 0);
     case 'rdAbrir': return abrirNumero();
+    case 'camera': return lerExtintor();
+    case 'conferirEtq': return conferirEtiqueta(+d.n);
+    case 'lerNovo': return lerNovo();
     case 'rdLista': { const g = S.rd.g; irPara('les'); S.st = 'pe'; S.grupo = g; S.q = S.area = ''; return render(); }
     case 'registrarOk': case 'registrarNc': case 'registrarAg': { const v = d.act.slice(9).toLowerCase(); return sheetAberto() ? detalhe(v) : abrirLe(+d.n, v); }
     case 'descRel': return descartarRelatos([d.id]);
@@ -4175,6 +4258,7 @@ document.addEventListener('change', async e => {
 document.addEventListener('keydown', e => {
   marcarUso();
   const foco = document.activeElement;
+  if (e.key === 'Escape' && CAM && !janelaAberta()) return CAM.fechar();
   if (e.key === 'Escape' && document.querySelector('.mn>[aria-expanded=true]')) return fecharMenus();
   if (e.key === 'Escape' && sheetAberto() && !janelaAberta()) pedirFechar();
   if (e.key === 'Enter' && foco.id === 'rdN') return abrirNumero();
