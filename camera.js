@@ -90,7 +90,7 @@ export function abrir(o) {
   document.addEventListener('visibilitychange', olho);
 
   const estado = s => { mira.classList.toggle('lendo', s === 'lendo'); mira.classList.toggle('achou', s === 'achou'); };
-  const bts = (...L) => { const b = L.filter(Boolean); return b.length ? `<div class="cam-a">${b.map(([c, t]) => `<button type="button" class="sec" data-c="${c}">${t}</button>`).join('')}</div>` : ''; };
+  const bts = (...L) => { const b = L.filter(Boolean); return b.length ? `<div class="cam-a">${b.map(([c, t], i) => `<button type="button" class="sec${(b.length % 2 ? !i : b[0][0] === 'nums') ? ' full' : ''}" data-c="${c}">${t}</button>`).join('')}</div>` : ''; };
   const DIGITAR = o.digitar && ['digita', 'Digitar o número'], FOTO = ['foto', 'Tirar foto da etiqueta'];
   let comBotoes = null; // o que está embaixo do texto agora: sem isso, cada quadro lido piscaria a tela
   function diz(t, botoes = comBotoes ?? bts(DIGITAR)) {
@@ -118,7 +118,7 @@ export function abrir(o) {
   function mostra(r) {
     res = r; comBotoes = null;
     base.innerHTML = `<div class="achado" role="status"><p class="q ${r.tom}">${esc(r.sobre)}</p><p class="g">${esc(r.grande)}</p>${r.texto ? `<p class="s">${esc(r.texto)}</p>` : ''}${r.lista ? `<div class="list">${r.lista.map(([t, s], i) => `<button type="button" class="row lm" data-l="${i}"><span><span class="t1">${esc(t)}</span><span class="sub">${esc(s)}</span></span><svg class="seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>`).join('')}</div>` : ''}` +
-      `<div class="cam-a">${r.acoes.map(([t, , c], i) => `<button type="button" class="${c}" data-r="${i}">${esc(t)}</button>`).join('')}</div></div>`;
+      `<div class="cam-a">${r.acoes.map(([t, , c], i, L) => `<button type="button" class="${c}${L.length % 2 && i === L.length - 1 ? ' full' : ''}" data-r="${i}">${esc(t)}</button>`).join('')}</div></div>`;
   }
 
   async function viva() {
@@ -127,12 +127,12 @@ export function abrir(o) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('sem câmera ao vivo');
       const s = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: 'environment', width: {ideal: 1920}, height: {ideal: 1080}}});
       if (v !== vez) return s.getTracks().forEach(t => t.stop());
-      trilha = s; video = document.createElement('video'); video.playsInline = true; video.muted = true; video.srcObject = s; vis.replaceChildren(video); await video.play();
+      trilha = s; video = document.createElement('video'); video.playsInline = true; video.muted = true; video.srcObject = s; vis.replaceChildren(video); mira.classList.remove('hide'); await video.play();
       const f = s.getVideoTracks()[0], c = f.getCapabilities ? f.getCapabilities() : {}; luz.hidden = !c.torch;
       if ((c.focusMode || []).includes('continuous')) f.applyConstraints({advanced: [{focusMode: 'continuous'}]}).catch(() => {});
       f.onended = () => { if (v === vez && vivo) { vez++; para(); diz('A câmera foi interrompida.', bts(['liga', 'Abrir de novo'], DIGITAR)); } };
     } catch (e) {
-      if (v !== vez) return; para(); foto = true;
+      if (v !== vez) return; para(); foto = true; mira.classList.add('hide');
       diz(e && e.name === 'NotAllowedError' ? 'A câmera está bloqueada para o app. Libere nas permissões do navegador ou tire uma foto: a leitura é a mesma.' : 'A câmera ao vivo não abriu. Tire uma foto: a leitura é a mesma.', bts(FOTO, DIGITAR)); return;
     }
     numeros = pronto || await guardados(PESADOS); if (v === vez) procura(v);
@@ -174,8 +174,8 @@ export function abrir(o) {
   let ultima = null;
   arq.onchange = () => { const f = arq.files[0]; arq.value = ''; if (f) leFoto(f); };
   async function leFoto(f) {
-    const v = ++vez; foto = true; res = null; N = {}; para(); ultima = f; estado('lendo'); diz('Lendo a foto…', ' ');
-    let b; try { b = await createImageBitmap(f); } catch (_) { estado(''); return diz('Não consegui abrir esta foto.', bts(FOTO, DIGITAR)); }
+    const v = ++vez; foto = true; res = null; N = {}; para(); ultima = f; mira.classList.add('hide'); diz('Lendo a foto…', ' ');
+    let b; try { b = await createImageBitmap(f); } catch (_) { return diz('Não consegui abrir esta foto.', bts(FOTO, DIGITAR)); }
     if (v !== vez) return;
     const im = document.createElement('canvas'), e = Math.min(1, 1280 / Math.max(b.width, b.height)); im.width = b.width * e; im.height = b.height * e; im.getContext('2d').drawImage(b, 0, 0, im.width, im.height); vis.replaceChildren(im);
     const nat = await doAparelho(), d = recorte(b, 0, 0, b.width, b.height, 1920); let codigos = [];
@@ -189,7 +189,7 @@ export function abrir(o) {
     } catch (_) {}
     if (v !== vez) return;
     if (trata(await o.ler({codigos, n: N, ms: Infinity, foto: true, numeros}))) return;
-    estado(''); diz(numeros || !navigator.onLine ? 'Não consegui ler. Chegue mais perto e evite reflexo.' : 'Nenhum código legível nesta foto. O app também lê os números escritos.', bts(!numeros && navigator.onLine && ['nums', 'Ler os números (baixa 20 MB, uma vez)'], FOTO, DIGITAR));
+    diz(numeros || !navigator.onLine ? 'Não consegui ler. Chegue mais perto e evite reflexo.' : 'Nenhum código legível nesta foto. O app também lê os números escritos.', bts(!numeros && navigator.onLine && ['nums', 'Ler os números (baixa 20 MB, uma vez)'], FOTO, DIGITAR));
   }
 
   cam.addEventListener('click', async e => {

@@ -1722,7 +1722,7 @@ function lerNovo() {
     return {tom: e === cii ? 'ok' : 'aviso', sobre: e === cii ? 'Lido na etiqueta do novo' : 'Lido no código de barras. Confira com o número escrito', grande: 'CII ' + cii, texto: `${lido ? lido + '. ' : ''}${falta.length ? `Preencha ${falta.join(', ').replace(/, ([^,]*)$/, ' e $1')} na ficha.` : 'Confira antes de registrar.'}`, acoes: [falta.length && !numeros && navigator.onLine ? ['Ler o resto da etiqueta (baixa 20 MB, uma vez)', 'numeros', 'sec full'] : DE_NOVO, ['Usar na troca', () => {
       const por = (id, x) => { if (x && $(id)) $(id).value = x; };
       por('trCii', cii); por('trTipo', tipo); por('trVal', val); if (c) { por('trCarga', c[1].replace('.', ',')); por('trUnid', c[2] === 'L' ? 'LT' : 'KG'); } S.sujo = true;
-    }, 'pri']]};
+    }, falta.length && !numeros ? 'pri full' : 'pri']]};
   }});
 }
 
