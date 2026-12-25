@@ -1531,7 +1531,7 @@ function cartaoLe(n) {
   return `<div class="rd-n"><div><span class="rot">LE</span><span class="gr">${n}</span><p class="on">${esc(l.area || 'Área não informada')}<br>${esc(l.localizacao || 'Localização não informada')}</p></div>${DZ ? DZ.extintor({tipo: l.tipo || '', validade: l.validade ? fValidade(l.validade) : ''}) : ''}</div>` +
     `<dl class="rd-d"><dt>Extintor</dt><dd>${l.tipo ? esc(l.tipo) + ' ' + esc(fCarga(l)) : 'Não informado'}${l.cii ? ' · CII ' + esc(l.cii) : ''}</dd><dt>Validade</dt><dd>${txValidade(l, e.valOk)}</dd>` +
     (reg ? `<dt>Último registro</dt><dd${ult.status === 'nc' ? ' class="red"' : ''}>${esc(reg)}</dd>` : '') + (e.rel.length ? `<dt>Relato da área</dt><dd class="red">${esc(problemasDe(e.rel).join(', '))}</dd>` : '') +
-    (S.rd.g && l.grupo !== S.rd.g ? `<dt>Grupo</dt><dd class="warn">${esc(l.grupo ? nomeGrupo(l.grupo) : 'Sem grupo')}, fora desta ronda</dd>` : '') + `</dl>${menuBt(itens, dado)}<div class="fim">` +
+    (S.rd.g && l.grupo !== S.rd.g ? `<dt>Grupo</dt><dd class="warn">${esc(l.grupo ? nomeGrupo(l.grupo) : 'Sem grupo')}, fora desta ronda</dd>` : '') + `</dl><div class="rd-ac">${menuBt(itens, dado)}${feita ? '' : '<button type="button" class="link" data-act="rdProx">Outro extintor</button>'}</div><div class="fim">` +
     (feita ? `<p class="feita"><span class="st ok"><i>${CK}</i></span>Já inspecionado em ${mesAtual()}.</p><button type="button" class="pri" data-act="rdProx">Escolher o próximo</button><button type="button" class="sec" data-act="abrirFicha" ${dado}>Registrar de novo</button>`
       : (pt ? `<p class="note">A área pediu a troca deste extintor.</p>${imp && imp[2] === 'trocarLe' || !S.b112 ? '' : `<button type="button" class="sec" data-act="trocarLe" ${dado}>Registrar a troca pedida</button>`}` : '') +
         (imp ? `<p class="note">${imp[0]}</p><button type="button" class="pri" data-act="${imp[2]}" ${dado}>${imp[1]}</button>${imp[2] === 'trocarLe' && e.venc ? `<button type="button" class="link" data-act="corrigirVal" ${dado}>Validade errada no cadastro</button>` : ''}` : btConforme(n)) +
@@ -2464,8 +2464,9 @@ function abrirHid(c, rel = []) { // rel: relatos da área que a pessoa vai confi
     `<div class="sit dupla"><small>Condição</small><span class="st ${ncH ? 'nc' : 'ok'}"><i>${ncH ? '!' : CK}</i>${ncH ? 'Não conforme' : 'Sem irregularidade aberta'}</span>` +
     `<small>Teste hidrostático ${cicloHid().slice(0, 4)}</small><div>${hStH(s)}<span class="note">${sit}</span></div></div>` +
     (rl.length ? caixaRel('rhid', c, rl) + (rel.length ? '' : `<div class="acts" id="relHidActs"><button class="sec" type="button" data-act="irregRel" data-cod="${esc(c)}">Registrar irregularidade</button><button class="sec" type="button" data-act="resolverRel" data-cod="${esc(c)}">Resolver</button></div>`) : '') +
-    `<div class="hid-ac"><button class="${s === 'pe' || falta ? 'pri' : 'sec'}" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar teste hidrostático</button>` +
-    menuBt([['Foto e GPS', 'fotoGpsHid'], ['Editar cadastro', 'editarHid']].concat(banco17() && veHist() ? [['Histórico', 'historicoHid']] : []), `data-cod="${esc(c)}"`) + '</div>' +
+    // com relato da área em aberto, o relato vem primeiro: o teste fica em Mais ações
+    `<div class="hid-ac">${rl.length ? '' : `<button class="${s === 'pe' || falta ? 'pri' : 'sec'}" type="button" data-act="recolherHid" data-cod="${esc(c)}">Registrar teste hidrostático</button>`}` +
+    menuBt([...(rl.length ? [['Registrar teste hidrostático', 'recolherHid']] : []), ['Foto e GPS', 'fotoGpsHid'], ['Editar cadastro', 'editarHid']].concat(banco17() && veHist() ? [['Histórico', 'historicoHid']] : []), `data-cod="${esc(c)}"`) + '</div>' +
     formHidReg(c, rel) +
     `<h3 class="sh3">Cadastro</h3>` + (h.tem_foto ? `<div class="hfoto" id="hFoto"><p class="note">Carregando foto…</p></div>` : '') +
     `<dl class="kv"><dt>Tipo</dt><dd>${TIPO_HID[h.tipo] || 'Hidrante'}</dd>` +
@@ -2554,7 +2555,7 @@ const PECAS = [
   ['tampao', 'Tampão', 'rep_tampao', () => tipoHid(/tamp[aã]o/i, 'Falta ou dano no tampão'), 'Falta ou dano'],
   ['vazamento', 'Vazamento', '', () => tipoHid(/vazamento/i, 'Vazamento no hidrante'), 'Vazando'],
 ];
-const stepper = (act, attr, k, t) => `<div class="stp"><button type="button" data-act="${act}Menos" data-${attr}k="${k}" aria-label="Diminuir ${t}">−</button><input class="in" data-${attr}q="${k}" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="0" aria-label="${t}"><button type="button" data-act="${act}Mais" data-${attr}k="${k}" aria-label="Aumentar ${t}">+</button></div>`;
+const stepper = (act, attr, k, nome, t = esc(nome)) => `<div class="stp"><button type="button" data-act="${act}Menos" data-${attr}k="${k}" aria-label="Diminuir ${t}">−</button><input class="in" data-${attr}q="${k}" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="0" aria-label="${t}"><button type="button" data-act="${act}Mais" data-${attr}k="${k}" aria-label="Aumentar ${t}">+</button></div>`;
 const MED = [['25', '2½"'], ['15', '1½"']];
 // a medida que este hidrante usa: a do último recolhimento conhecido dele; sem registro, 2½" (quase nove em cada dez)
 const medidaHid = c => { const u = [...S.recolh.values()].filter(x => x.hidrante === c && (x.rec_15 || x.rec_25)).sort((a, b) => (a.feito_em < b.feito_em ? 1 : -1))[0]; return u && u.rec_15 > u.rec_25 ? '15' : '25'; };
@@ -2568,7 +2569,7 @@ function recolherHid(c) {
     `<div id="rcDig" class="hide"><div class="qlist">${CAMPOS_RECOLH.map(([k, t]) => `<div class="qi"><div><b>${t}</b></div>${stepper('rc', 'r', k, t)}</div>`).join('')}</div></div>` +
     `<div id="rcFalta" class="hide"><div class="fld"><label for="rcJust" id="rcFaltaTx"></label><textarea class="in" id="rcJust" rows="2" maxlength="500"></textarea></div></div>` +
     `<div class="fld"><label for="rcObs">Observação (opcional)</label><textarea class="in" id="rcObs" rows="2" maxlength="500"></textarea></div>` +
-    `<p class="note" id="rcTx" aria-live="polite"></p><button class="pri fixo" type="button" data-act="salvarRecolh" id="rcSalvar">Registrar teste</button>`);
+    `<div class="fim-f"><p class="note" id="rcTx" aria-live="polite"></p><button class="pri" type="button" data-act="salvarRecolh" id="rcSalvar">Registrar teste</button></div>`); // o que está sendo registrado fica sempre à vista, junto do botão
   desenhoTeste(h); rcAtualizar();
 }
 const rcCheio = () => S.hid.get(S.rc.cod).mangueiras - S.rc.antes; // quantas ainda cabem neste ciclo
@@ -2637,12 +2638,12 @@ function rcAtualizar() {
       `<button type="button" class="link" data-act="rcDig" aria-expanded="${r.dig}">${r.dig ? 'Fechar as quantidades' : 'Outra quantidade ou reposição'}</button>`;
   $('rcDig').classList.toggle('hide', !r.dig);
   for (const k of Object.keys(r.q)) { const i = document.querySelector(`[data-rq="${k}"]`); if (i && document.activeElement !== i) i.value = r.q[k] || ''; }
-  $('rcFalta').classList.toggle('hide', !falta || !dito);
+  $('rcFalta').classList.toggle('hide', !falta || !(rec + rep || r.cobra));
   if (falta) $('rcFaltaTx').textContent = `${falta === 1 ? 'Falta' : 'Faltam'} ${qtdM(falta)}. Justificativa (obrigatória)`;
   const mat = MAT_HID.filter(([k]) => r.m[k]).map(([k, , u, v]) => r.m[k] + ' ' + (r.m[k] === 1 ? u : v));
-  bt.classList.toggle('hide', !dito); bt.classList.toggle('verde', !falta && !pr.length);
+  bt.classList.toggle('hide', !dito); bt.parentElement.classList.toggle('fixa', dito); bt.classList.toggle('verde', !falta && !pr.length);
   bt.textContent = falta ? 'Registrar teste incompleto' : pr.length ? `Registrar teste e ${plural(pr.length, 'problema', 'problemas')}` : 'Tudo em ordem: registrar teste';
-  $('rcTx').textContent = !dito ? 'Repôs ou falta alguma peça? Toque nela.' : [rec + rep ? [rec ? plural(rec, 'recolhida', 'recolhidas') : '', rep ? plural(rep, 'reposta', 'repostas') : ''].filter(Boolean).join(' e ') + (med ? ' de ' + med : '') : '', mat.length ? 'Reposto: ' + mat.join(', ') : '',
+  $('rcTx').textContent = !dito ? (mat.length || pr.length ? 'Falta dizer as mangueiras recolhidas.' : 'Repôs ou falta alguma peça? Toque nela.') : [rec + rep ? [rec ? plural(rec, 'recolhida', 'recolhidas') : '', rep ? plural(rep, 'reposta', 'repostas') : ''].filter(Boolean).join(' e ') + (med ? ' de ' + med : '') : '', mat.length ? 'Reposto: ' + mat.join(', ') : '',
     pr.length ? 'Abre irregularidade: ' + pr.map(p => p[3]()).join(', ') : 'Em ordem: ' + PECAS.filter(p => p[5]).map(p => p[5](h)).join(', ')].filter(Boolean).join('. ') + '.';
   if (S.dz) S.dz.pinta();
 }
@@ -2652,7 +2653,7 @@ async function salvarRecolh(btn) {
   const just = ($('rcJust').value || '').trim(), obs = ($('rcObs').value || '').trim();
   const temMang = Object.values(r.q).some(Boolean), temMat = Object.values(r.m).some(Boolean);
   if (!falta && !temMang && !temMat && !pr.length) { toast('Nada a registrar: mangueiras completas e nenhum material reposto.'); return; }
-  if (falta && !just) { toast('Faltam ' + qtdM(falta) + '. Escreva a justificativa.'); $('rcJust').focus(); return; }
+  if (falta && !just) { r.cobra = true; rcAtualizar(); toast(`${falta === 1 ? 'Falta' : 'Faltam'} ${qtdM(falta)}. Escreva a justificativa.`); $('rcJust').focus(); return; }
   ocupado(btn, true, 'Salvando…');
   const agora = new Date().toISOString(), conforme = !falta && !pr.length, itens = [];
   const x = falta || temMang || temMat ? Object.assign({id: uuid(), hidrante: h.codigo, ciclo: cicloHid()}, r.q, r.m, {conforme, esperado: h.mangueiras, faltantes: falta, justificativa: falta ? just : null, obs: obs || null, inspetor: S.user.email, feito_em: agora, pendente: true}) : null;
