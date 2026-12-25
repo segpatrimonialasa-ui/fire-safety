@@ -792,6 +792,10 @@ body:has(#barra) #toast{bottom:calc(140px + env(safe-area-inset-bottom))}
 @keyframes barraT{from{opacity:0;transform:translate(-50%,-8px)}}
 @media(max-width:620px){.rs>.row{grid-template-columns:50px minmax(0,1fr)}.rs>.row.hrow{grid-template-columns:62px minmax(0,1fr)}.ac{min-width:86px;padding:0 10px}}
 @media(max-height:700px){.cheia .bt-ok{min-height:62px}.rd-n .gr{font-size:54px;margin-bottom:8px}.rd-n{padding-top:12px}.rd-n .on{font-size:16px}.rd-d{gap:3px 14px;margin:10px 0}.cheia .rd-ac{margin-bottom:12px}.duo .sec{min-height:48px;font-size:14px}}
+/* cabeçalho do celular: o título e as abas ficam na mesma altura em todas as telas */
+@media(max-width:860px){.top-t{min-height:40px}.sync:not(.off){justify-self:end}}
+/* procurando no celular: o resultado sobe para o lugar do andamento do mês */
+@media(max-width:860px){#view:has(#q:not(:placeholder-shown))>.heroi{display:none}}
 /* o problema no desenho */
 .hid-ac{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:4px 0 22px}.hid-ac>.pri,.hid-ac>.sec{margin:0;padding-left:10px;padding-right:10px}.hid-ac .mn>.sec{height:100%}
 .hid-ac .mn-p{bottom:auto;top:calc(100% + 8px);transform-origin:right top}

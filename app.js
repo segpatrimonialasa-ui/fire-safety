@@ -1118,6 +1118,7 @@ const ASSUNTOS = [[/^LE - Local/i, 'LE não existe'], [/^extintor vencido/i, 'Ve
   [/placa/i, 'Falta placa'], [/suporte.*ch[aã]o/i, 'Falta suporte de chão'], [/suporte/i, 'Falta suporte de parede'], [/falta.*pintura/i, 'Falta pintura no piso'], [/pintura/i, 'Pintura do piso apagada'], [/lacre/i, 'Lacre'], [/manômetro/i, 'Manômetro'], [/mangueira|bico/i, 'Mangueira ou bico'], [/rótulo/i, 'Rótulo']];
 const assunto = (x, um) => { const a = ASSUNTOS.find(([r]) => r.test(x)); return a ? (um && a[2]) || a[1] : x; };
 const VENC_NC = x => /^extintor vencido/i.test(x);
+const mesmoNc = (x, y) => x === y || assunto(x) === assunto(y);
 const reincAb = (n, it) => reincNc(n).filter(([k, v]) => v >= 2 && it.includes(k));
 const diasTx = d => d < 1 ? 'hoje' : d === 1 ? 'há 1 dia' : d < 60 ? `há ${d} dias` : d < 730 ? `há ${Math.floor(d / 30.44)} meses` : `há ${Math.floor(d / 365.25)} anos`;
 // desde quando: o vencido conta da validade; os demais, da data em que o item apareceu (vem do banco)
@@ -1131,15 +1132,17 @@ const vTrat = (A, at, corpo) => `<div class="adm trat${S.trat ? ' dentro' : ''}"
   (at ? `<div class="acon"><button class="link volta" type="button" data-trat="" aria-label="Voltar aos assuntos">${esc((A.find(a => a[0] === at) || [])[1] || assunto(at))}</button>${corpo}</div>` : '') + '</div>';
 function vTratLe() {
   carregarPainel('trat', 'tratativas', {});
-  const at = S.trat || (estreito() ? '' : 'todas'), AB = abertasLe(), hoje = mesDe(Date.now()), prox = mesMais(hoje, 1), desde = desdeLe();
+  let at = S.trat || (estreito() ? '' : 'todas');
+  const AB = abertasLe(), hoje = mesDe(Date.now()), prox = mesMais(hoje, 1), desde = desdeLe();
   const base = o => filtrar(Object.assign({st: ''}, o)), it = l => AB.get(l.numero) || NADA, aVencer = l => { const v = mesValidade(l.validade); return v === hoje || v === prox; };
-  const no = k => k === 'todas' ? l => AB.has(l.numero) : k === 'rc' ? l => AB.has(l.numero) && reincAb(l.numero, it(l)).length > 0 : k === 'av' ? l => aVencer(l) : l => it(l).includes(k);
-  const B = base(), n = {}; B.forEach(l => it(l).forEach(x => { n[x] = (n[x] || 0) + 1; }));
-  if (at && !['todas', 'rc', 'av'].includes(at) && !n[at]) n[at] = 0;
-  const A = [['todas', 'Todas', B.filter(no('todas')).length], ...Object.entries(n).sort((a, b) => VENC_NC(b[0]) - VENC_NC(a[0]) || b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR')).map(([k, v]) => [k, assunto(k), v, VENC_NC(k)]),
+  const no = k => k === 'todas' ? l => AB.has(l.numero) : k === 'rc' ? l => AB.has(l.numero) && reincAb(l.numero, it(l)).length > 0 : k === 'av' ? l => aVencer(l) : l => it(l).some(x => mesmoNc(x, k));
+  // itens da lista com o mesmo nome curto contam numa linha só: M = nome curto e [item, quantos LEs]
+  const B = base(), M = new Map(); B.forEach(l => { const v = new Set(); it(l).forEach(x => { const a = assunto(x); if (!v.has(a)) { v.add(a); M.has(a) ? M.get(a)[1]++ : M.set(a, [x, 1]); } }); });
+  if (at && !['todas', 'rc', 'av'].includes(at)) { const a = assunto(at); if (M.has(a)) at = M.get(a)[0]; else M.set(a, [at, 0]); }
+  const A = [['todas', 'Todas', B.filter(no('todas')).length], ...[...M].map(([a, [k, v]]) => [k, a, v, VENC_NC(k)]).sort((a, b) => b[3] - a[3] || b[2] - a[2] || a[1].localeCompare(b[1], 'pt-BR')),
     ['rc', 'Reincidentes', B.filter(no('rc')).length, false, true], ['av', 'A vencer', B.filter(no('av')).length]];
   if (!at) return vTrat(A, '', '');
-  const ob = ordBusca(), ini = l => at === 'av' ? String(l.validade) : (at === 'todas' || at === 'rc' ? it(l) : [at]).map(x => desde(l, x)).filter(Boolean).sort()[0] || '9';
+  const ob = ordBusca(), ini = l => at === 'av' ? String(l.validade) : (at === 'todas' || at === 'rc' ? it(l) : it(l).filter(x => mesmoNc(x, at))).map(x => desde(l, x)).filter(Boolean).sort()[0] || '9';
   const L = B.filter(no(at)).map(l => [l, ini(l)]).sort((a, b) => ob(a[0], b[0]) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[0].numero - b[0].numero));
   const pend = L.reduce((a, [l]) => a + it(l).length, 0);
   const nota = at === 'todas' ? `${plural(L.length, 'LE', 'LEs')} com ${plural(pend, 'pendência', 'pendências')}, do mais antigo ao mais novo` : at === 'rc' ? `${plural(L.length, 'LE', 'LEs')} com a mesma falha em 2 meses ou mais, nos últimos 12 meses`
@@ -1153,7 +1156,7 @@ function vTratLe() {
 function linhaTratLe(l, at, it, d) {
   const re = reincAb(l.numero, it), vz = x => { const r = re.find(([k]) => k === x); return r ? ` ${r[1]}x` : ''; }, pt = relTro(l.numero).length;
   const fila = S.fila.some(f => (f.tipo === 'insp' || f.tipo === 'troca') && f.dados.le === l.numero), b = S.q ? buscaLe(S.q)(l) : 0, pCii = b === 2 || b === 3 || (S.por === 'cii' && l.cii) ? `<b>CII ${esc(l.cii)}</b> · ` : '';
-  const tx = at === 'av' ? '' : it.slice().sort((x, y) => (y === at) - (x === at)).map(x => assunto(x, true) + (at === 'rc' ? vz(x) : '') + (!VENC_NC(x) ? '' : vencido(l) ? ' desde ' + fValidade(mesMais(mesValidade(l.validade), 1)) : l.validade ? ` na inspeção (validade ${fValidade(l.validade)} no cadastro)` : '')).join(' · ');
+  const tx = at === 'av' ? '' : [...new Set(it.slice().sort((x, y) => mesmoNc(y, at) - mesmoNc(x, at)).map(x => assunto(x, true) + (at === 'rc' ? vz(x) : '') + (!VENC_NC(x) ? '' : vencido(l) ? ' desde ' + fValidade(mesMais(mesValidade(l.validade), 1)) : l.validade ? ` na inspeção (validade ${fValidade(l.validade)} no cadastro)` : '')))].join(' · ');
   const quando = at === 'av' ? (mesValidade(l.validade) === mesDe(Date.now()) ? 'este mês' : 'mês que vem') : d === '9' || (vencido(l) && at !== 'rc') ? '' : diasTx(difDias(d, hojeIso()));
   return comAcao(`<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${pCii}${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${tx ? `<span class="sub red">${esc(tx)}</span>` : ''}</span>` +
     `<span class="r">${quando ? `<span class="ha">${quando}</span>` : ''}${re.length && at !== 'rc' ? '<span class="q">reincidente</span>' : ''}${pt ? '<span class="q">troca pedida</span>' : ''}${fila ? '<span class="q">na fila</span>' : ''}</span></button>`, at === 'av' ? '' : acaoLe(l.numero));
@@ -3005,7 +3008,6 @@ function vMangueiras() {
   const mano = okAnos.includes(S.mano) ? S.mano : okAnos[0];
   const daVez = (r, k) => r.situacao === k && (k !== 'ok' || anoRem(r) === mano);
   for (const k of ['retorno', 'baixa', 'ok']) { const L = rems.filter(r => daVez(r, k)); cont[k] = [L.reduce((a, r) => a + qtdMangRem(r), 0), `${L.length} remessa${L.length === 1 ? '' : 's'}${k === 'ok' ? ' · TH ' + mano : ''}`]; }
-  S.sub = 'Envio para teste hidrostático';
   let h = `<div class="farois" role="group" aria-label="Situação das mangueiras">${FAROIS.map(([k, t, c]) => `<button type="button" class="farol${S.mfar === k ? ' on' : ''}" data-mfar="${k}"${S.mfar === k ? ' aria-pressed="true"' : ''}><span class="fl"><i class="${c}"></i>${t}</span><b>${nf(cont[k][0])}</b><span class="fs">mangueiras · ${cont[k][1]}</span></button>`).join('')}</div>`;
   if (S.mfar !== 'envio') {
     const L = rems.filter(r => daVez(r, S.mfar)).sort((a, b) => (a.data < b.data ? 1 : -1));
@@ -3738,7 +3740,8 @@ function vPainelRes(seg) {
   const lHist = mes ? linhasDia(D, [3, 4]) : meses.slice().reverse().map(m => { const Q = D.filter(x => noMes(x[0], m)), r = soma(Q, 4), a = ab(m); return [cap(nMes(m)), [nf(soma(Q, 3)), nf(r), nf(a), taxa(r, a)], `data-rmes="${m}"`]; });
   const sHist = secao(mes ? 'Dia a dia' : 'Mês a mês', lHist.length ? gTab(mes ? ['Dia', 'Entraram', 'Resolvidas'] : ['Mês', 'Entraram', 'Resolvidas', 'Em aberto', 'Taxa'], lHist, mes ? 'rola' : '') : '<p class="note">Nenhum movimento no período.</p>');
   // por assunto: as frentes ou, com uma escolhida, os itens dela
-  const por = (i, L) => { const g = {}; L.forEach(x => { (g[x[i]] = g[x[i]] || []).push(x); }); return g; }, sF = SA.filter(x => x[0] === fim), i0 = F ? 2 : 1, gP = por(i0, P), gS = por(i0, sF), chaves = F ? [...new Set([...Object.keys(gP), ...Object.keys(gS)])] : FRENTES.map(x => x[0]).filter(x => x !== 'hid' || S.hid.size);
+  const rep = {}, um = F === 'ven' || F === 'nc' ? x => (rep[assunto(x)] = rep[assunto(x)] || x) : x => x; // itens com o mesmo nome curto numa linha só
+  const por = (i, L) => { const g = {}; L.forEach(x => { const k = um(x[i]); (g[k] = g[k] || []).push(x); }); return g; }, sF = SA.filter(x => x[0] === fim), i0 = F ? 2 : 1, gP = por(i0, P), gS = por(i0, sF), chaves = F ? [...new Set([...Object.keys(gP), ...Object.keys(gS)])] : FRENTES.map(x => x[0]).filter(x => x !== 'hid' || S.hid.size);
   const linha = (c, nome, at) => { const r = soma(gP[c] || [], 4), a = soma(gS[c] || [], 3); return [esc(nome), [nf(soma(gP[c] || [], 3)), nf(r), nf(a), taxa(r, a)], at, a]; };
   const lAs = F ? chaves.map(c => linha(c, F === 'ven' || F === 'nc' ? assunto(c) : c.replace(/\s*\(.*\)$/, ''), hojeP ? `data-rtr="${F === 'sol' ? 'sol:' + (/^troca/i.test(c) ? 'tro' : 'irr') : F === 'hid' ? 'hid:' + esc(c) : 'ext:' + esc(c)}"` : '')).sort((a, b) => b[3] - a[3]) : chaves.map(c => linha(c, FRENTES.find(x => x[0] === c)[1], `data-rfr="${c}"`));
   if (!F || F === 'ven' || F === 'nc') { const r = soma(P, 5), a = soma(sF, 4); lAs.push(['Reincidentes<small>já contados acima</small>', ['', nf(r), nf(a), taxa(r, a)], hojeP ? 'data-rtr="ext:rc"' : '']); }
@@ -3952,7 +3955,6 @@ function linhaFim(x) {
 function vReq() {
   const G = reqGrupos(), n = k => G.filter(reqDe(k)).length, fim = S.rqf === 'fim';
   const L = fim ? (S.relAdm && S.relAdm.encerrados) || [] : G.filter(reqDe(S.rqf));
-  S.sub = G.length ? nf(G.length) + ' em aberto' : '';
   let h = `<div class="filtros"><div class="seg" role="group" aria-label="Requisições">${RQF.filter(([k]) => k !== 'fim' || veContato()).map(([k, t]) => `<button type="button" data-rqf="${k}" class="${S.rqf === k ? 'on' : ''}" aria-pressed="${S.rqf === k}">${t}${k === 'fim' ? '' : `<span class="n">${n(k)}</span>`}</button>`).join('')}</div></div>`;
   if (S.relAdm && S.relAdm.cheio && ehGestor()) h += '<div class="warnbox">O limite de relatos foi atingido. Descarte os falsos para voltar a receber.</div>';
   if (fim) h += L.length ? `<div class="list">${L.map(linhaFim).join('')}</div><p class="note" style="margin-top:12px">Os 50 encerrados mais recentes.</p>` : `<div class="empty">${S.relAdm ? 'Nenhuma encerrada ainda.' : S.online ? 'Carregando…' : 'As encerradas precisam de sinal.'}</div>`;
