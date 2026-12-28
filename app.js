@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.27.0';
+const VERSAO = '1.27.1';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -214,11 +214,11 @@ function pedirFechar() {
   if (!S.sujo) return fecharSheet();
   janela({titulo: 'Fechar sem salvar?', texto: 'O que você preencheu nesta ficha será perdido.', acoes: [['Continuar preenchendo', null, 'pri'], ['Fechar sem salvar', () => fecharSheet(), 'sec']]});
 }
-/* janela de pergunta, no centro da tela. acoes: [texto, função, classe]; "fixa" não fecha tocando fora */
+/* janela de pergunta, no centro da tela. acoes: [texto, função, classe, detalhe em HTML]; "fixa" não fecha tocando fora */
 function janela({titulo, texto = '', corpo = '', acoes, fixa, tipo = ''}) {
   fecharJanela();
   const d = document.createElement('div'), antes = document.activeElement; d.className = 'janela'; d.dataset.tipo = tipo;
-  d.innerHTML = `<div role="alertdialog" aria-modal="true" aria-labelledby="jTit">${tipo === 'versao' ? '<img class="j-logo" src="emblema.webp" alt="">' : ''}<h3 id="jTit">${esc(titulo)}</h3>${texto ? `<p>${esc(texto)}</p>` : ''}${corpo}<div class="jac">${acoes.map(([t, , c], i) => `<button type="button" class="${c}" data-j="${i}">${esc(t)}</button>`).join('')}</div></div>`;
+  d.innerHTML = `<div role="alertdialog" aria-modal="true" aria-labelledby="jTit">${tipo === 'versao' ? '<img class="j-logo" src="emblema.webp" alt="">' : ''}<h3 id="jTit">${esc(titulo)}</h3>${texto ? `<p>${esc(texto)}</p>` : ''}${corpo}<div class="jac">${acoes.map(([t, , c, x = ''], i) => `<button type="button" class="${c}" data-j="${i}"${/ on$/.test(c) ? ' aria-current="true"' : ''}>${esc(t)}${x}</button>`).join('')}</div></div>`;
   d.addEventListener('click', e => {
     const b = e.target.closest('[data-j]');
     if (b) { const f = acoes[+b.dataset.j][1]; if (!f || f(b) !== false) d.fechar(); } else if (e.target === d && !fixa) d.fechar();
@@ -662,7 +662,7 @@ async function sair(volta) { // volta = a sessão caiu com a pessoa usando: o no
   const email = S.user ? S.user.email : '', tk = S.token;
   if (tk && navigator.onLine && !S.sincronizando && !S.fila.some(i => i.email === email) && !LOC.cien[email] && !LOC.itens.some(i => i.e === email)) rpc('sair', {p_token: tk}).catch(() => {});
   fecharJanela(); esquecerSessao();
-  gpsDesliga(); S.rd = null;
+  gpsDesliga(); S.rd = S.gr = null;
   S.user = null; S.token = null; S.rem = null; S.remEm = 0; S.relAdm = null; S.rsel = null; S.usuarios = null; S.destinatarios = null; S.aud = null;
   await limparChaves().catch(() => {}); await soltarChaves().catch(() => {}); enviarLocais().catch(() => {});
   $('view').textContent = ''; $('eu').textContent = ''; // a tela anterior (contatos, usuários) não fica escondida atrás do PIN
@@ -706,7 +706,7 @@ function faixaConta() {
   setTimeout(() => d.remove(), 7000);
 }
 function iniciarSessao() {
-  S.vAnim = null; S.asec = ''; S.rqf = ''; S.rsel = null; S.filtros = {}; S.rd = S.cad = null;
+  S.vAnim = null; S.asec = ''; S.rqf = ''; S.rsel = null; S.filtros = {}; S.rd = S.gr = S.cad = null;
   carregarFotos([S.user.email]).then(desenharEu); desenharEu();
   aparenciaDaConta().catch(() => {});
   S.view = 'les'; S.q = ''; S.area = ''; S.grupo = ''; S.st = ''; S.limite = PAGINA; S.pview = 'ext'; S.lview = S.trat = '';
@@ -891,11 +891,11 @@ async function sincronizar() {
 }
 
 /* ------------------------------------------------------------------ navegação (1.24, aprovada pelo Samuel em 25/12)
-   Quatro portas: Inspecionar, Resolver, Envios e Mais, com a câmera no meio. Cada tela tem uma chave só, a mesma no menu, nas abas e no voltar do aparelho. */
+   Quatro portas: Inspecionar, Resolver, Envios e Mais. A câmera fica no canto superior da inspeção (Samuel, 28/12). Cada tela tem uma chave só, a mesma no menu, nas abas e no voltar do aparelho. */
 const IC = {
   les: '<path d="M9 4h6v3H9zM7 5H5v16h14V5h-2"/><path d="M8.5 13.5l2.5 2.5 4.5-5"/>',
   res: '<path d="M4 13l2.4-7.5h11.2L20 13v5.5H4z"/><path d="M4 13h4.6l1.4 2.4h4L15.4 13H20"/>',
-  camera: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M8 9v6M11 9v6M13.5 9v6M16 9v6"/>',
+  camera: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M8.5 8.5H11V11H8.5zM13.5 8.5H16V11h-2.5zM8.5 13.5H11V16H8.5zM13.5 13.5h.01M16 13.5V16h-2.5"/>',
   remessas: '<path d="M2 7h12v10H2zM14 10h4l4 4v3h-8"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>',
   mais: '<path d="M4 7h16M4 12h16M4 17h10"/>',
   painel: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
@@ -904,7 +904,7 @@ const IC = {
   admin: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
 const icone = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>`;
-const TITULOS = {les: 'Inspecionar', res: 'Resolver', remessas: 'Envios', mais: 'Mais', ronda: 'Ronda', painel: 'Painel', rep: 'Reposições', aud: 'Auditoria', admin: 'Administração', checklist: 'Checklist veicular'};
+const TITULOS = {les: 'Inspecionar', res: 'Resolver', remessas: 'Envios', mais: 'Mais', ronda: 'Inspeção', painel: 'Painel', rep: 'Reposições', aud: 'Auditoria', admin: 'Administração', checklist: 'Checklist veicular'};
 const PORTA = {les: 'les', hid: 'les', ronda: 'les', res: 'res', req: 'res', trat: 'res', htrat: 'res', cad: 'res', remessas: 'remessas'};
 const DESTINO = {trat: ['les', 'trat'], htrat: ['hid', 'trat'], rep: ['hid', 'rep']}; // telas que são uma visão de outra
 const onde = () => (S.view === 'les' && S.lview ? 'trat' : S.view === 'hid' && S.hview ? (S.hview === 'rep' ? 'rep' : 'htrat') : S.view);
@@ -934,11 +934,9 @@ function irPara(k) {
 function rail() {
   const largo = !estreito(), p = porta(), n = S.b112 ? reqGrupos().length : 0;
   const bt = ([k, t, c]) => `<button class="nav${p === k ? ' on' : ''}" data-nav="${k}" type="button"${p === k ? ' aria-current="page"' : ''}>${p === k ? '<i class="nm"></i>' : ''}${icone(k)}<span>${t}</span>${c ? `<span class="ct av" title="${plural(c, 'pedido das áreas', 'pedidos das áreas')} em aberto">${c}</span>` : ''}</button>`;
-  // na tela larga a câmera só aparece em aparelho de toque: o tablet usa, o computador não
-  const cam = !largo ? `<button class="cam-bt" type="button" data-act="camera" aria-label="Ler com a câmera">${icone('camera')}</button>` : temCamera() ? `<button class="nav" type="button" data-act="camera">${icone('camera')}<span>Ler com a câmera</span></button>` : '';
   const antes = $('rail').querySelector('.nm'), de = antes && antes.getBoundingClientRect(), era = rail.era; rail.era = p;
   $('rail').innerHTML = '<div class="brand"><img src="emblema.webp" alt="" width="40" height="40"><div><b>FIRE SAFETY</b><small>Segurança Patrimonial</small></div></div>' +
-    bt(['les', 'Inspecionar']) + bt(['res', 'Resolver', n]) + (largo ? '' : cam) + bt(['remessas', 'Envios']) + (largo ? cam + outras().map(([k, t]) => bt([k, t])).join('') : bt(['mais', 'Mais']));
+    bt(['les', 'Inspecionar']) + bt(['res', 'Resolver', n]) + bt(['remessas', 'Envios']) + (largo ? outras().map(([k, t]) => bt([k, t])).join('') : bt(['mais', 'Mais']));
   if (de && era && era !== p) desliza($('rail').querySelector('.nm'), de);
 }
 // a marca do item ativo desliza do lugar anterior para o novo
@@ -1518,6 +1516,7 @@ function menuAbre(b, abre = b.getAttribute('aria-expanded') !== 'true') { b.setA
 const fecharMenus = alvo => document.querySelectorAll('.mn>[aria-expanded=true]').forEach(b => { if (b !== alvo) menuAbre(b, false); });
 
 /* ------------------------------------------------------------------ ronda (aprovada pelo Samuel em 25/12)
+   "Ronda" é só o nome daqui de dentro: na tela é sempre inspeção (Samuel, 28/12).
    Um extintor atrás do outro, sem voltar à lista. S.rd: g = grupo ('' = todos), le = extintor na tela.
    A localização tem sempre preferência na sugestão; o nome do local e o caminho de costume entram junto. Extintor fora do lugar não conta.
    Janeiro é fase de teste: quase sem sugestão, enquanto o app aprende onde fica cada um. */
@@ -1525,14 +1524,29 @@ const nomeGrupo = g => (g ? g.replace(/^G(?=\d+$)/, 'Grupo ') : 'Todos os grupos
 const doGrupo = g => lesAtivos().filter(l => !g || l.grupo === g);
 const mesAtual = () => nomeMes(mesDe(Date.now())).split(' ')[0];
 const grupoSalvo = g => { let G = {}; try { G = JSON.parse(localStorage.getItem('fs-ronda')) || {}; if (g !== undefined) { G[S.user.email] = g; localStorage.setItem('fs-ronda', JSON.stringify(G)); } } catch (_) {} return G[S.user.email]; };
-const grupoRonda = () => (grupos().includes(S.user.grupo) ? S.user.grupo : grupoSalvo()); // nada = ainda não escolheu
+// o grupo escolhido agora vale até sair da conta; senão, o da conta da pessoa ou o último gravado no aparelho. '' = todos, nada = ainda não escolheu
+const grupoRonda = () => { const G = grupos(), g = S.gr != null ? S.gr : G.includes(S.user.grupo) ? S.user.grupo : grupoSalvo(); return g === '' || G.includes(g) ? g : undefined; };
+const grupoAtual = () => (S.rd ? S.rd.g : grupoRonda());
+const btGrupo = g => `<button type="button" class="grp" data-act="rdGrupo" aria-haspopup="dialog" aria-label="${esc(nomeGrupo(g))}. Trocar o grupo"><span>${esc(nomeGrupo(g))}</span><svg viewBox="0 0 12 8" aria-hidden="true"><path d="M2 2l4 4 4-4"/></svg></button>`;
+const faltaEmOutro = g => !!g && lesAtivos().some(l => l.grupo !== g && status(l.numero) !== 'ok');
 const andou = g => { const L = doGrupo(g), n = L.filter(l => status(l.numero) === 'ok').length; return [n, L.length, `<div class="fio-p"><i style="transform:scaleX(${L.length ? n / L.length : 0})"></i></div>`]; };
-function heroi() { // no alto da lista: quanto falta no mês e a entrada da ronda
-  const g = S.rd ? S.rd.g : grupoRonda() || '', [n, de, fio] = andou(g);
-  return `<div class="heroi"><div class="kh"><b>${nf(n)}</b><span>de ${nf(de)} extintores${g ? ' do ' + esc(nomeGrupo(g)) : ''}<br>inspecionados em ${mesAtual()}</span></div>${fio}${n < de ? `<button type="button" class="pri" data-act="ronda">${S.rd ? 'Continuar ronda' : 'Começar ronda'}</button>` : ''}</div>`;
+function heroi() { // no alto da lista: o grupo, quanto falta no mês e a entrada da inspeção
+  const g = grupoAtual() || '', [n, de, fio] = andou(g);
+  return `<div class="heroi">${btGrupo(g)}<div class="kh"><b>${nf(n)}</b><span>de ${nf(de)} extintores<br>inspecionados em ${mesAtual()}</span></div>${fio}` +
+    (n < de ? `<button type="button" class="pri" data-act="ronda">${S.rd ? 'Continuar inspeção' : 'Iniciar inspeção'}</button>` : faltaEmOutro(g) ? OUTRO_GRUPO : '') + '</div>';
 }
-function abrirRonda() { if (S.rd) return irPara('ronda'); const g = grupoRonda(); return g === undefined ? pedirGrupo() : comecarRonda(g); }
-function pedirGrupo() { janela({titulo: 'Ronda de qual grupo?', acoes: [...grupos(), ''].map(g => [nomeGrupo(g), () => { grupoSalvo(g); comecarRonda(g); }, 'sec'])}); }
+function abrirRonda() { if (S.rd) return irPara('ronda'); const g = grupoRonda(); return g === undefined ? pedirGrupo(true) : comecarRonda(g); }
+const OUTRO_GRUPO = '<button type="button" class="pri" data-act="rdOutro">Escolher outro grupo</button>'; // o grupo da tela já está todo inspecionado
+// inicia: a escolha já abre a inspeção. Sem isso, só muda o grupo da tela em que a pessoa está
+function pedirGrupo(inicia) {
+  const atual = grupoAtual(), op = g => { const [n, de] = andou(g), on = g === atual; return [nomeGrupo(g), () => mudarGrupo(g, inicia), on ? 'sec on' : 'sec', `<small>${nf(n)} de ${nf(de)}</small>${on ? CK : ''}`]; };
+  const d = janela({titulo: 'Inspecionar qual grupo?', tipo: 'grupo', acoes: [...['', ...grupos()].map(op), ['Cancelar', null, 'link']]}), on = d.querySelector('.on'); if (on) on.focus({preventScroll: true});
+}
+function mudarGrupo(g, inicia) {
+  const outro = g !== grupoAtual(); S.gr = g; grupoSalvo(g);
+  if (inicia || (outro && S.view === 'ronda')) return comecarRonda(g);
+  if (outro) { S.rd = null; render(); }
+}
 function comecarRonda(g) { S.rd = {g, le: null}; irPara('ronda'); }
 function irLe(n) { // extintor escolhido pela sugestão, pelo número ou pela câmera
   const l = S.les.get(n); if (!l || l.ativo === false) return toast(`Não há LE ${n} no cadastro.`);
@@ -1540,7 +1554,8 @@ function irLe(n) { // extintor escolhido pela sugestão, pelo número ou pela c�
 }
 function vRonda() {
   const r = S.rd, [n, de, fio] = andou(r.g), nova = r.tela !== r.le; r.tela = r.le;
-  return `<div class="rd-top"><button type="button" class="link" data-act="rdGrupo" aria-label="Trocar o grupo da ronda">${esc(nomeGrupo(r.g))}</button><span class="num">${nf(n)} de ${nf(de)}</span><span id="rdFila"></span><button type="button" class="link" data-nav="les">Sair</button></div>${fio}` +
+  return `<div class="rd-top"><button type="button" class="link" data-nav="les">Sair</button>${btGrupo(r.g)}${temCamera() ? `<button type="button" class="rd-cam" data-act="camera" aria-label="Ler o cartão da parede com a câmera">${icone('camera')}<span>Ler cartão</span></button>` : ''}</div>` +
+    `<div class="rd-c"><span class="num">${nf(n)} de ${nf(de)}</span><span id="rdFila"></span></div>${fio}` +
     `<div class="cartao${nova ? ' vem' : ''}">${r.le != null && S.les.has(r.le) ? cartaoLe(r.le) : cartaoProx()}</div>`;
 }
 function cartaoLe(n) {
@@ -1550,7 +1565,7 @@ function cartaoLe(n) {
   return `<div class="rd-n"><div><span class="rot">LE</span><span class="gr">${n}</span><p class="on">${esc(l.area || 'Área não informada')}<br>${esc(l.localizacao || 'Localização não informada')}</p></div>${DZ ? DZ.extintor({tipo: l.tipo || '', validade: l.validade ? fValidade(l.validade) : ''}) : ''}</div>` +
     `<dl class="rd-d"><dt>Extintor</dt><dd>${l.tipo ? esc(l.tipo) + ' ' + esc(fCarga(l)) : 'Não informado'}</dd><dt>Validade</dt><dd>${txValidade(l, e.valOk)}</dd>` +
     (reg ? `<dt>Último registro</dt><dd${ult.status === 'nc' ? ' class="red"' : ''}>${esc(reg)}</dd>` : '') + (e.rel.length ? `<dt>Relato da área</dt><dd class="red">${esc(problemasDe(e.rel).join(', '))}</dd>` : '') +
-    (S.rd.g && l.grupo !== S.rd.g ? `<dt>Grupo</dt><dd class="warn">${esc(l.grupo ? nomeGrupo(l.grupo) : 'Sem grupo')}, fora desta ronda</dd>` : '') + `</dl><div class="rd-ac">${menuBt(itens, dado)}${feita ? '' : '<button type="button" class="link" data-act="rdProx">Outro extintor</button>'}</div><div class="fim">` +
+    (S.rd.g && l.grupo !== S.rd.g ? `<dt>Grupo</dt><dd class="warn">${esc(l.grupo ? nomeGrupo(l.grupo) : 'Sem grupo')}, fora do grupo escolhido</dd>` : '') + `</dl><div class="rd-ac">${menuBt(itens, dado)}${feita ? '' : '<button type="button" class="link" data-act="rdProx">Outro extintor</button>'}</div><div class="fim">` +
     (feita ? `<p class="feita"><span class="st ok"><i>${CK}</i></span>Já inspecionado em ${mesAtual()}.</p><button type="button" class="pri" data-act="rdProx">Escolher o próximo</button><button type="button" class="sec" data-act="abrirFicha" ${dado}>Registrar de novo</button>`
       : (pt ? `<p class="note">A área pediu a troca deste extintor.</p>${imp && imp[2] === 'trocarLe' || !S.b112 ? '' : `<button type="button" class="sec" data-act="trocarLe" ${dado}>Registrar a troca pedida</button>`}` : '') +
         (imp ? `<p class="note">${imp[0]}</p><button type="button" class="pri" data-act="${imp[2]}" ${dado}>${imp[1]}</button>${imp[2] === 'trocarLe' && e.venc ? `<button type="button" class="link" data-act="corrigirVal" ${dado}>Validade errada no cadastro</button>` : ''}` : btConforme(n)) +
@@ -1558,12 +1573,12 @@ function cartaoLe(n) {
 }
 function cartaoProx() {
   const r = S.rd, falta = doGrupo(r.g).filter(l => status(l.numero) !== 'ok');
-  if (!falta.length) return `<h3>Ronda terminada</h3><p class="note">Todos os extintores${r.g ? ' do ' + esc(nomeGrupo(r.g)) : ''} foram inspecionados em ${mesAtual()}.</p><div class="fim"><button type="button" class="pri" data-nav="les">Voltar para a lista</button></div>`;
+  if (!falta.length) return `<h3>Inspeção concluída</h3><p class="note">Todos os extintores${r.g ? ' do ' + esc(nomeGrupo(r.g)) : ''} foram inspecionados em ${mesAtual()}.</p><div class="fim">${faltaEmOutro(r.g) ? OUTRO_GRUPO : ''}<button type="button" class="${faltaEmOutro(r.g) ? 'sec' : 'pri'}" data-nav="les">Voltar para a lista</button></div>`;
   const la = S.les.get(meusUltimos()[0]), daArea = la ? falta.filter(l => l.area === la.area).sort((a, b) => Math.abs(a.numero - la.numero) - Math.abs(b.numero - la.numero)) : [];
   return `<h3>${la ? 'Qual é o próximo?' : 'Por onde começar?'}</h3><div id="rdP" aria-live="polite"></div>` +
     (daArea.length ? `<details class="ap rd-l"><summary><span>${daArea.length === 1 ? 'Falta 1' : 'Faltam ' + nf(daArea.length)} em ${esc(la.area)}</span></summary><div class="list">${daArea.slice(0, 40).map(linha).join('')}</div></details>` : '') +
-    `<div class="fim"><label class="lb" for="rdN">Número do LE</label><div class="rd-num"><input class="in" id="rdN" data-livre inputmode="numeric" autocomplete="off" maxlength="6" enterkeyhint="go"><button type="button" class="sec" data-act="rdAbrir">Abrir</button></div>` +
-    `<button type="button" class="pri" data-act="camera">Ler com a câmera</button><button type="button" class="link" data-act="rdLista">${falta.length === 1 ? 'Ver o que falta na lista' : `Ver a lista dos ${nf(falta.length)} que faltam`}</button></div>`;
+    `<div class="fim"><label class="lb" for="rdN">Número do LE</label><div class="rd-num"><input class="in" id="rdN" data-livre inputmode="numeric" autocomplete="off" maxlength="6" enterkeyhint="go"><button type="button" class="pri" data-act="rdAbrir">Abrir</button></div>` +
+    `<button type="button" class="link" data-act="rdLista">${falta.length === 1 ? 'Ver o que falta na lista' : `Ver a lista dos ${nf(falta.length)} que faltam`}</button></div>`;
 }
 function abrirNumero() {
   const v = $('rdN').value.replace(/\D/g, ''); if (!v) { $('rdN').focus(); return toast('Digite o número do LE.'); }
@@ -1690,11 +1705,10 @@ async function abrirCamera(o) {
 }
 const leDoCartao = t => { const m = /\/area\/\?le=(\d{1,5})(?:[&#]|$)/i.exec(t); return m ? +m[1] : 0; }, qrDaArea = t => /\/area\/?(?:[?#]|$)/i.test(t) && !leDoCartao(t);
 function lerExtintor() {
-  const naRonda = S.view === 'ronda' && S.rd, ir = n => (naRonda && S.view === 'ronda' ? irLe(n) : abrirLe(n)), aponte = 'Aponte para o QR do cartão da parede.';
-  const digitar = () => { if (naRonda) { S.rd.le = null; render(); $('rdN').focus(); } else { irPara('les'); $('q').focus(); } };
+  const aponte = 'Aponte para o QR do cartão da parede.', digitar = () => { S.rd.le = null; render(); const c = $('rdN'); if (c) c.focus(); };
   abrirCamera({titulo: 'Ler o cartão', pede: aponte, digitar, ler: codigos => {
     const q = codigos.map(leDoCartao).find(Boolean), l = S.les.get(q);
-    if (q) return l && l.ativo !== false ? {abre: () => ir(q), grande: 'LE ' + q} : {tom: 'erro', sobre: 'Lido no cartão', grande: 'LE ' + q, texto: 'Este LE não está ativo no cadastro.', acoes: [['Ler outro', 'denovo', 'pri']]};
+    if (q) return l && l.ativo !== false ? {abre: () => irLe(q), grande: 'LE ' + q} : {tom: 'erro', sobre: 'Lido no cartão', grande: 'LE ' + q, texto: 'Este LE não está ativo no cadastro.', acoes: [['Ler outro', 'denovo', 'pri']]};
     // o QR colado na etiqueta do extintor é o selo do INMETRO
     return codigos.length ? {segue: (codigos.some(t => /IN\.C-ID\.IO|INMETRO/i.test(t)) ? 'Este é o selo do INMETRO, que não diz qual é o extintor. ' : codigos.some(qrDaArea) ? 'Este é o QR da área. ' : 'Este QR não é do cartão do extintor. ') + aponte} : null;
   }});
@@ -4136,6 +4150,7 @@ document.addEventListener('click', async e => {
     case 'mn': return menuAbre(t);
     case 'ronda': return abrirRonda();
     case 'rdGrupo': return pedirGrupo();
+    case 'rdOutro': return pedirGrupo(true);
     case 'rdProx': S.rd.le = null; render(); return scrollTo(0, 0);
     case 'rdAbrir': return abrirNumero();
     case 'camera': return lerExtintor();

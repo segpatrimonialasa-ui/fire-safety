@@ -1,6 +1,6 @@
 /* Fire Safety 2.0 — service worker: guarda o app no tablet para abrir sem internet.
    Ao publicar uma nova versão do app, aumente o número abaixo. */
-const VERSAO = 'fs2-v1.27.0';
+const VERSAO = 'fs2-v1.27.1';
 // O leitor de QR da câmera (pasta leitor/zxing, de terceiros) pesa 1 MB e quase nunca muda: fica guardado à parte, na primeira
 // vez que é usado, e continua no aparelho quando o app muda de versão. Se ele mudar, aumente este número.
 // leitor/leitor.js, feito para este app, acompanha a versão, na lista abaixo.
