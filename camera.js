@@ -30,6 +30,7 @@ const leEtiqueta = d => pede({op: 'etiqueta', img: pacote(d)});
 const leValidade = (d, lado) => pede({op: 'validade', img: pacote(d), lado});
 
 // A leitura da etiqueta pesa 10 MB na rede: só é baixada quando a pessoa pede, uma vez, e fica guardada no aparelho.
+const PEDE_BAIXAR = 'Para ler a etiqueta do extintor, o app baixa a leitura uma vez só.', SEM_SINAL = 'Sem sinal, só dá para ler o QR do cartão: a leitura da etiqueta ainda não foi baixada neste aparelho.';
 const PESADOS = ['motor.wasm', 'modelos.wasm'], LEVES = ['leitor.js', 'numeros.js', 'etiqueta.js', 'zxing/share.js', 'zxing/reader/index.js', 'zxing/reader/zxing_reader.wasm'];
 let pronto = false;
 const guardados = L => Promise.all(L.map(a => caches.match(aqui(a)))).then(r => r.every(Boolean)).catch(() => false);
@@ -62,7 +63,7 @@ function recorte(fonte, sx, sy, sw, sh, max) {
 const IX = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>', LUZ = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>';
 
 /* Abre a câmera. o:
-   titulo, pede (o que apontar), validade (true quando a leitura precisa também da validade)
+   titulo, pede (o que apontar), etiqueta (true quando só a etiqueta serve), validade (true quando a leitura precisa também da validade)
    ler({codigos, n, ms, foto, numeros}) -> null para seguir procurando | {segue: texto, etiqueta: true quando só a etiqueta resolve} | {abre: função, grande} | cartão com o resultado:
      {tom: 'ok' | 'aviso' | 'erro', sobre, grande, texto, lista: [[título, detalhe, função]], acoes: [[texto, função | 'denovo' | 'numeros' | null, classe]]}
      codigos = o texto de cada QR na imagem; n = o que se leu na etiqueta: {cii, vezes (em quantas imagens), tipo, carga, validade, cortado}
@@ -104,7 +105,8 @@ export function abrir(o) {
 
   function junta(e) { // vale o número lido em mais imagens
     N.cortado = e.cortado; if (!e.cii || (performance.now() < evita && lidos.includes(e.cii))) return;
-    const a = N.lidos.get(e.cii) || {vezes: 0, tipo: '', carga: ''}; N.lidos.set(e.cii, {cii: e.cii, vezes: a.vezes + 1, tipo: e.tipo || a.tipo, carga: e.carga || a.carga});
+    const a = N.lidos.get(e.cii) || {vezes: 0, tipo: '', carga: ''}; // uma letra pode se perder ("ABC" lido "BC"): fica o tipo mais completo
+    N.lidos.set(e.cii, {cii: e.cii, vezes: a.vezes + 1, tipo: a.tipo === 'Pó' || e.tipo.length > a.tipo.length ? e.tipo || a.tipo : a.tipo, carga: e.carga || a.carga});
     Object.assign(N, [...N.lidos.values()].sort((x, y) => y.vezes - x.vezes)[0]);
   }
   // resposta do app: true = parou de procurar
@@ -161,7 +163,9 @@ export function abrir(o) {
           try { junta(await leEtiqueta(d)); if (v === vez && o.validade && N.cii && !N.validade) N.validade = await leValidade(d, k % 2 ? 960 : 736); } catch (_) {} if (v !== vez) return;
           if (pronta(r = ler())) return;
         }
-      } else if (!oferta && navigator.onLine && (o.validade || ms > 3500 || (r && r.etiqueta))) { oferta = true; diz(r && r.segue || 'Para ler a etiqueta do extintor, o app baixa a leitura uma vez só.', bts(BAIXA, DIGITAR)); }
+      } else if (!oferta && (o.etiqueta || ms > 3500 || (r && r.etiqueta))) {
+        if (navigator.onLine) { oferta = true; diz(r && r.segue || PEDE_BAIXAR, bts(BAIXA, DIGITAR)); } else if (!(r && r.segue)) diz(SEM_SINAL);
+      }
       k++; await espera(50);
     }
   }
@@ -198,7 +202,7 @@ export function abrir(o) {
     if (v !== vez) return;
     if (falta(r)) r = ler(true);
     if (trata(r)) return;
-    diz(r && r.segue || (numeros || !navigator.onLine ? 'Não consegui ler. Chegue mais perto e evite reflexo.' : 'Nenhum QR de cartão nesta foto. Para ler a etiqueta do extintor, o app baixa a leitura uma vez só.'), bts(!numeros && navigator.onLine && BAIXA, FOTO, DIGITAR));
+    diz(r && r.segue || (numeros ? 'Não consegui ler. Chegue mais perto e evite reflexo.' : navigator.onLine ? 'Nenhum QR de cartão nesta foto. ' + PEDE_BAIXAR : SEM_SINAL), bts(!numeros && navigator.onLine && BAIXA, FOTO, DIGITAR));
   }
 
   cam.addEventListener('click', async e => {

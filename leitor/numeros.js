@@ -102,9 +102,10 @@ const num = s => s.replace(/[OoQ]/g, '0').replace(/[Il|]/g, '1').replace(/S/g, '
 // A linha da etiqueta da recarregadora: "Tipo: CO2 - 06 KG | Cil.: 13080". Devolve o que deu para entender dela.
 // firme = havia ponto ou dois-pontos entre "Cil" e o número; sem isso não dá para saber se um 1 é do número ou é a letra L.
 export function daFaixa(t) {
-  const u = t.toUpperCase().replace(/²/g, '2'), c = /C[I1L|!J]{1,2}([\s.:;,\-]*)([0-9OQISB]{1,7})(?![0-9A-Z])\W{0,2}$/.exec(u), a = c ? u.slice(0, c.index) : u, k = /(\d{1,2})[\s.]*(KG|LT?(?=[\s|I1!\/.,]*$))/.exec(a);
-  const tipo = /C[O0Q]\s?2/.test(a) ? 'CO²' : /[A4][B8][CG]/.test(a) ? 'Pó ABC' : /[B8][CG]/.test(a) ? 'Pó BC' : /[AÁ]GUA|\bAP\b/.test(a) ? 'Água' : /PQS|P[O0]\b/.test(a) ? 'Pó' : '';
-  return { onde: c ? c.index : -1, cii: c ? String(+num(c[2])) : '', firme: !!c && /[.:;,]/.test(c[1]), tipo, carga: k ? `${+k[1]} ${k[2] === 'KG' ? 'kg' : 'L'}` : '' };
+  const u = t.toUpperCase().replace(/²/g, '2'), c = /C[I1L|!J]{1,2}([\s.:;,\-]*)([0-9OQISB]{1,7})(?![0-9A-Z])\W{0,2}$/.exec(u), a = (c ? u.slice(0, c.index) : u).replace(/^\W*T?[I1L|]?P[O0Q]\s*[:.;]?\s*/, ''); // sem a palavra "Tipo"
+  const k = /(\d{1,2}(?:[.,]\d)?)[\s.]*(KG|L(?:TS?|ITROS?)?(?=[\s|I1!\/.,]*$))/.exec(a), kg = k ? parseFloat(k[1].replace(',', '.')) : 0;
+  const tipo = /C[O0Q]\s?2/.test(a) ? 'CO²' : /[A4][B8][CG]/.test(a) ? 'ABC' : /[B8][CG]/.test(a) ? 'BC' : /[AÁ]GUA|(?:^|[^A-Z])AP(?![A-Z])/.test(a) ? 'AP' : /PQS|P[OÓ]/.test(a) ? 'Pó' : '';
+  return { onde: c ? c.index : -1, cii: c ? String(+num(c[2])) : '', firme: !!c && /[.:;,]/.test(c[1]), tipo, carga: kg ? `${kg} ${k[2] === 'KG' ? 'kg' : 'L'}` : '' };
 }
 
 // Mês e ano: "ABR - 2027" ou "04/2027". Devolve 04/2027, ou vazio.
