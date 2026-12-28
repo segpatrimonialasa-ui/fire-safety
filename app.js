@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.24.0';
+const VERSAO = '1.25.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -31,7 +31,7 @@ const fCarga = l => l.carga != null ? String(l.carga).replace('.', ',') + ' ' + 
 const temConfig = () => CFG.url && CFG.chave && !/COLE_AQUI/.test(CFG.url + CFG.chave);
 const ERROS = {
   LOGIN_INVALIDO: 'E-mail ou PIN incorretos.',
-  BLOQUEADO: 'Muitas tentativas. Aguarde ou peça ao Admin para redefinir o PIN.',
+  BLOQUEADO: 'Muitas tentativas. Aguarde ou peça a um Admin para desbloquear.',
   PIN_INVALIDO: 'PIN recusado. Crie outro, diferente do atual.',
   SESSAO_INVALIDA: 'Sessão expirada. Entre novamente com seu PIN.',
   LE_NAO_EXISTE: 'Este LE não existe no banco.',
@@ -529,11 +529,11 @@ function pontos() { [...$('dots').children].forEach((x, i) => x.classList.toggle
 function montarTeclado() {
   $('pad').innerHTML = ['1','2','3','4','5','6','7','8','9','','0','⌫'].map(k => k ? `<button type="button" data-k="${k}" aria-label="${k === '⌫' ? 'Apagar' : k}">${k === '⌫' ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h11v14H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/></svg>' : k}</button>` : '<span></span>').join('');
 }
-function avisoLogin(t, neutro) { const e = $('lgErr'); e.textContent = t; e.classList.toggle('neutro', !!neutro); }
+function avisoLogin(t, neutro) { clearInterval(contarLogin.t); const e = $('lgErr'); e.textContent = t; e.classList.toggle('neutro', !!neutro); }
 // nada é salvo até repetir o PIN: a tela diz qual vale, para quem fechar o app no meio
 const PIN_VALE = 'O PIN atual vale até aparecer “PIN criado”.';
 function reiniciarNovoPin(m) { S.modoPin = 'novo1'; S.novoPin = null; $('pinLabel').textContent = 'Digite o PIN novo'; erroLogin(m); }
-function erroLogin(m) { avisoLogin(m); $('dots').classList.remove('shake'); void $('dots').offsetWidth; $('dots').classList.add('shake'); S.pin = ''; pontos(); }
+function erroLogin(m) { avisoLogin(m); $('lgErr').scrollIntoView({block: 'nearest'}); $('dots').classList.remove('shake'); void $('dots').offsetWidth; $('dots').classList.add('shake'); S.pin = ''; pontos(); }
 async function tecla(k) {
   if (S.pinOcupado) return;
   if (S.semConta) return avisoLogin('Toque no seu nome antes de digitar o PIN.');
@@ -567,6 +567,26 @@ async function chaveAparelho() {
   if (!k) { k = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join(''); await kv.set('aparelho', k); }
   return k;
 }
+/* Erros de PIN em etapas: 5 erros, 5 minutos; mais 5, 15 minutos; mais 5, só um Admin libera. Quem conta é o servidor (_pin_espera); sem sinal, o aparelho segue a mesma regra */
+const seErrar = (n, saida = 'só um Admin libera') => (n < 10 ? `Mais ${plural(5 - n % 5, 'erro bloqueia', 'erros bloqueiam')} por ${n < 5 ? 5 : 15} minutos.` : `Com mais ${plural(5 - n % 5, 'erro', 'erros')}, ${saida}.`);
+const avisoErros = (n, saida) => (n > 10 || n % 5 > 2 ? ' ' + seErrar(n, saida) : ''); // quando faltam 2 erros ou menos; na última etapa, sempre
+// Bloqueio com prazo: o tempo que falta vem em segundos, porque o relógio do aparelho pode estar errado. O leitor de tela ouve uma vez só, em minutos
+function contarLogin(seg, texto, resto, depois) {
+  const fim = Date.now() + seg * 1000, e = $('lgErr');
+  erroLogin('');
+  e.innerHTML = `<span aria-hidden="true">${texto} <b></b>${resto}</span><span class="vh">${texto} ${plural(Math.ceil(seg / 60), 'minuto', 'minutos')}${resto}</span>`;
+  const passo = () => {
+    const s = Math.ceil((fim - Date.now()) / 1000);
+    if (s > 0) e.querySelector('b').textContent = Math.floor(s / 60) + ':' + pad2(s % 60); else avisoLogin(depois, true);
+  };
+  contarLogin.t = setInterval(passo, 500); passo(); e.scrollIntoView({block: 'nearest'});
+}
+function contaBloqueada(r) { // espera = segundos que faltam; fixo = só um Admin libera
+  if (r.espera) contarLogin(r.espera, r.aparelho_novo ? 'Muitas tentativas em aparelhos novos. Entre por um aparelho que você já usa ou tente de novo em' : `${r.erros} erros de PIN. Tente de novo em`, '.', 'Pode tentar de novo. ' + seErrar(r.erros));
+  else erroLogin(!r.fixo ? (r.ate ? `Muitas tentativas. Tente de novo depois das ${fHora(r.ate)}.` : ERROS.BLOQUEADO) // banco de antes da 1.25
+    : r.aparelho_novo ? 'Conta bloqueada para aparelhos novos. Entre por um aparelho que você já usa ou peça a um Admin para desbloquear.'
+    : `${r.erros} erros de PIN. A conta está bloqueada neste aparelho. Peça a um Admin para desbloquear.`);
+}
 async function entrar(pin) {
   const email = $('loginEmail').value.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { erroLogin('Digite o e-mail cadastrado.'); return; }
@@ -576,9 +596,8 @@ async function entrar(pin) {
       .catch(e => { if (SEM_FN.test(e.message)) return rpc('login', d, 15000); throw e; }); // banco de antes da 1.23: entra do jeito antigo
     S.online = true;
     if (!r.ok) {
-      erroLogin(r.erro !== 'BLOQUEADO' || !r.ate ? msgErro(r.erro)
-        : r.aparelho_novo ? `Muitas tentativas em aparelhos novos. Entre por um aparelho que você já usa ou depois das ${fHora(r.ate)}.`
-        : `Muitas tentativas. Bloqueado até ${fHora(r.ate)}. O Admin pode redefinir o PIN.`);
+      if (r.erro === 'BLOQUEADO') contaBloqueada(r);
+      else erroLogin((r.erros && S.recentes.some(x => x.email === email) ? 'PIN incorreto.' : msgErro(r.erro)) + avisoErros(r.erros)); // erros só vem quando o servidor já conhece o aparelho ou depois do primeiro bloqueio
       return;
     }
     await kv.set('tok:' + email, r.token);
@@ -596,10 +615,15 @@ async function entrar(pin) {
     const fora = await siteNoAr(), sem = fora ? 'Sistema fora do ar ou em manutenção.' : 'Sem sinal.';
     const h = await kv.get('pin:' + email), u = await kv.get('usr:' + email), t = (await kv.get('erroPin:' + email)) || {n: 0, ate: 0};
     if (!h) { erroLogin(u && u.perfil === 'Admin' ? sem + (fora ? ' A conta de administrador só entra quando ele voltar.' : ' A conta de administrador entra só com internet.') : sem + (fora ? ' O primeiro acesso neste aparelho precisa dele. Tente mais tarde.' : ' O primeiro acesso de cada usuário neste tablet precisa de internet.')); return; }
-    if (t.ate > Date.now()) { erroLogin(`Muitas tentativas sem sinal. Tente depois de ${fHora(t.ate)} ou entre com internet.`); return; }
-    if (h !== await hashPin(email, pin)) { // mesma regra do servidor: 8 erros, 2 horas
-      await kv.set('erroPin:' + email, t.n >= 7 ? {n: 0, ate: Date.now() + 72e5} : {n: t.n + 1, ate: 0});
-      erroLogin('PIN incorreto.'); return;
+    const volta = fora ? 'quando o sistema voltar' : 'com internet';
+    const preso = ({n, ate}) => (n >= 15 ? erroLogin(`15 erros de PIN. Entre ${volta}.`)
+      : contarLogin(Math.ceil((ate - Date.now()) / 1000), 'Muitas tentativas. Tente de novo em', ` ou entre ${volta}.`, 'Pode tentar de novo. ' + seErrar(n, 'só ' + volta)));
+    if (t.n >= 15 || t.ate > Date.now()) { preso(t); return; }
+    if (h !== await hashPin(email, pin)) {
+      const n = t.n + 1, e = {n, ate: n % 5 ? 0 : Date.now() + (n < 10 ? 5 : 15) * 6e4};
+      await kv.set('erroPin:' + email, e);
+      if (n % 5) erroLogin('PIN incorreto.' + avisoErros(n, 'só ' + volta)); else preso(e);
+      return;
     }
     await kv.del('erroPin:' + email);
     S.user = u; S.token = (await kv.get('tok:' + email)) || ''; // sem chave guardada: os registros esperam na fila e o PIN é pedido quando o sinal voltar
@@ -963,8 +987,9 @@ function renderBusca(campo) {
   const ix = v.querySelector('.aidx'), nx = n.querySelector('.aidx'); if (ix && nx) ix.replaceWith(nx); // contagem de cada assunto acompanha a busca
   centrarFiltro(v);
 }
+const REQ_NOME = 'Solicitações via <span class="nq">QR Code - Áreas</span>'; // nome escolhido pelo Samuel (28/12). nq = não quebra no meio
 const abasInsp = () => abas('data-nav', onde(), [['les', 'Extintores'], ['hid', 'Hidrantes']]);
-const abasRes = () => abas('data-nav', onde(), [['res', 'Tudo'], ...(S.b112 ? [['req', 'Das áreas', reqGrupos().length]] : []), ['trat', 'Extintores', abertasLe().size], ['htrat', 'Hidrantes', hidsAbertos().length], ['cad', 'Cadastro', incons().size]]);
+const abasRes = () => abas('data-nav', onde(), [['res', 'Tudo'], ...(S.b112 ? [['req', REQ_NOME, reqGrupos().length]] : []), ['trat', 'Extintores', abertasLe().size], ['htrat', 'Hidrantes', hidsAbertos().length], ['cad', 'Cadastro', incons().size]]);
 function conteudo() {
   const k = onde(), topo = PORTA[k] === 'res' ? abasRes() : k === 'les' || k === 'hid' ? abasInsp() : '';
   if (k === 'mais') return vMais();
@@ -1486,7 +1511,7 @@ function vRes() {
   const G = S.b112 ? reqGrupos() : [], AB = abertasLe(), desde = desdeLe(), M = incons(), H = hidsAbertos().map(h => [h, hidE(h.codigo).irreg.map(i => i.feito_em).sort()[0]]).sort((a, b) => (a[1] < b[1] ? -1 : 1));
   const L = [...AB].map(([n, it]) => { const l = S.les.get(n); return [l, it, it.map(x => desde(l, x)).filter(Boolean).sort()[0] || '9']; }).sort((a, b) => (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : a[0].numero - b[0].numero));
   const bloco = (k, t, n, L) => n ? `<section class="rb"><div class="rb-t"><h3>${t}</h3>${n > RES_N ? `<button type="button" class="link" data-nav="${k}">Ver todos, ${nf(n)}</button>` : ''}</div><div class="list">${L.slice(0, RES_N).join('')}</div></section>` : '';
-  return bloco('req', 'Das áreas', G.length, G.slice(0, RES_N).map(linhaReq)) + bloco('trat', 'Extintores', L.length, L.slice(0, RES_N).map(([l, it, d]) => linhaTratLe(l, 'todas', it, d))) +
+  return bloco('req', REQ_NOME, G.length, G.slice(0, RES_N).map(linhaReq)) + bloco('trat', 'Extintores', L.length, L.slice(0, RES_N).map(([l, it, d]) => linhaTratLe(l, 'todas', it, d))) +
     bloco('htrat', 'Hidrantes', H.length, H.slice(0, RES_N).map(([h, d]) => linhaTratHid(h, 'todas', d))) +
     bloco('cad', 'Cadastro', M.size, [...M].slice(0, RES_N).map(([n, it]) => comAcao(linhaInc(S.les.get(n), it[0][1]), btAcao('conferirLe', 'Conferir', `data-n="${n}"`)))) ||
     '<div class="empty">Nada para resolver.</div>';
@@ -3385,14 +3410,18 @@ function vAud() {
   return h;
 }
 
+// conta bloqueada por erros de PIN: até quando, desde quando e em que aparelho
+const bloqueio = u => (u.ativo && u.bloq && (u.bloq.fixo || new Date(u.bloq.ate) > Date.now()) ? u.bloq : null);
+const bloqueioTx = b => `<small class="red">Conta bloqueada até ${b.fixo ? 'um Admin liberar' : fHora(b.ate)}</small><small>Desde ${fData(b.desde) === fData(Date.now()) ? '' : fData(b.desde).slice(0, 5) + ', '}${fHora(b.desde)}, em ${b.novo && b.usado ? 'aparelho novo e em um que a pessoa já usa' : b.novo ? 'aparelho novo' : 'aparelho que a pessoa já usa'}</small>`;
+const btDesbloquear = u => `<button class="tog" type="button" data-act="desbloquear" data-email="${esc(u.email)}">Desbloquear</button>`;
 function vAdmin() {
   if (!S.online) return '<div class="empty">A administração precisa de sinal.</div>';
-  const us = S.usuarios || [];
+  const us = S.usuarios || [], bloq = us.filter(bloqueio).sort((a, b) => b.bloq.fixo - a.bloq.fixo); // bloqueadas no alto, primeiro as que esperam um Admin
   const P = [];
-  let h = `<section><h3>Usuários</h3><p>O app sorteia um PIN provisório, e a pessoa cria o dela na primeira entrada.</p>` +
-    us.map(u => `<div class="it"><div>${esc(u.nome)}${u.ativo ? '' : ' <span class="tag">desativado</span>'}<small>${esc(u.email)} · ${esc(u.perfil)}${u.grupo ? ' · ' + esc(u.grupo) : ''}</small></div><div class="r"><button class="ib" type="button" data-act="editarUsuario" data-email="${esc(u.email)}" aria-label="Editar ${esc(u.nome)}">${LAPIS}</button></div></div>`).join('') +
+  let h = `<section><h3>Usuários</h3><p>O app sorteia um PIN provisório, e a pessoa cria o dela na primeira entrada.${bloq.length ? ' Desbloquear mantém o PIN. Para quem esqueceu, toque no lápis e em Redefinir PIN.' : ''}</p>` +
+    [...bloq, ...us.filter(u => !bloqueio(u))].map(u => `<div class="it${bloqueio(u) ? ' bloq' : ''}"><div>${esc(u.nome)}${u.ativo ? '' : ' <span class="tag">desativado</span>'}<small>${esc(u.email)} · ${esc(u.perfil)}${u.grupo ? ' · ' + esc(u.grupo) : ''}</small>${bloqueio(u) ? bloqueioTx(u.bloq) : ''}</div><div class="r">${bloqueio(u) ? btDesbloquear(u) : ''}<button class="ib" type="button" data-act="editarUsuario" data-email="${esc(u.email)}" aria-label="Editar ${esc(u.nome)}">${LAPIS}</button></div></div>`).join('') +
     `<button class="sec" type="button" data-act="novoUsuario" style="margin-top:12px">Novo usuário</button></section>`;
-  P.push(['usu', 'Usuários', us.length, h]);
+  P.push(['usu', 'Usuários', bloq.length ? plural(bloq.length, 'bloqueado', 'bloqueados') : us.length, h, bloq.length > 0]);
   const inativos = [...S.les.values()].filter(l => l.ativo === false).sort((a, b) => a.numero - b.numero);
   if (inativos.length) h = `<section><h3>LEs desativados</h3><p>Fora das listas e do painel.</p>` +
     inativos.map(l => `<div class="it"><div>LE ${l.numero}<small>${esc(l.area || '')} · ${esc(l.localizacao || '')}</small></div><div class="r"><button class="tog" type="button" data-act="reativar" data-n="${l.numero}">Reativar</button></div></div>`).join('') + '</section>', P.push(['des', 'LEs desativados', inativos.length, h]);
@@ -3402,14 +3431,14 @@ function vAdmin() {
   if (S.b112) P.push(['qr', 'QR code das áreas', '', secaoQr()]);
   for (const [k, t, L] of [['nc_tipos', 'Tipos de não conformidade', S.ncTipos], ['motivos', 'Motivos de aguardando inspeção', S.motivos], ['hid_tipos', 'Tipos de irregularidade de hidrante', S.hidTipos]]) P.push([k, t, L.length, listaEditavel(k, t, '', L)]);
   const ds = S.destinatarios || [];
-  h = `<section><h3>Destinatários de e-mail</h3><div class="etab" role="table" aria-label="O que cada opção envia"><div role="row" class="eh"><span role="columnheader">Opção</span><span role="columnheader">O que envia</span><span role="columnheader">Quando</span></div>${EMAILS.map(([o, q, w]) => `<div role="row"><b role="cell">${o}</b><span role="cell">${q}</span><span role="cell" class="ew">${w}</span></div>`).join('')}</div><p class="note">O envio de mangueiras para o teste não manda e-mail. Os relatos da página do QR code e os hidrantes não conformes vão para o Google Chat em até 1 minuto. Às 7h sai um lembrete dos relatos abertos. Conta bloqueada por erros de PIN também aparece no Google Chat; com 2 ou mais ao mesmo tempo, os Admin recebem e-mail.</p>` +
+  h = `<section><h3>Destinatários de e-mail</h3><div class="etab" role="table" aria-label="O que cada opção envia"><div role="row" class="eh"><span role="columnheader">Opção</span><span role="columnheader">O que envia</span><span role="columnheader">Quando</span></div>${EMAILS.map(([o, q, w]) => `<div role="row"><b role="cell">${o}</b><span role="cell">${q}</span><span role="cell" class="ew">${w}</span></div>`).join('')}</div><p class="note">O envio de mangueiras para o teste não manda e-mail. Os relatos da página do QR code e os hidrantes não conformes vão para o Google Chat em até 1 minuto. Às 7h sai um lembrete dos relatos abertos. Conta bloqueada por erros de PIN também aparece no Google Chat; com 2 ou mais em até 2 horas, os Admin recebem e-mail.</p>` +
     ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Semanal'], ['mensal', 'Mensal'], ['remessa', 'Remessa'], ['hidrante', 'Hidrante'], ['teste', 'TH']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}</div><button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover ${esc(d.email)}">×</button></div>`).join('') +
     `<form class="add" data-form="dest"><input class="in" id="novoDest" type="email" placeholder="email@aperam.com" aria-label="Novo destinatário"><button type="submit">Adicionar</button></form></section>`;
   P.push(['dest', 'Destinatários de e-mail', ds.length, h], ['prec', 'Tabela da remessa', S.rem ? S.rem.precos.length : '', secaoPrecos()]);
   if (S.bManut) P.push(['manut', 'Aviso de manutenção', S.manut ? 'Ligado' : '', `<section><h3>Aviso de manutenção</h3><p>Ligue antes de mexer no sistema. A equipe vê o aviso em até 1 minuto e continua inspecionando.</p>` +
     `<div class="it"><div>Aplicativo em manutenção<small>${S.manut ? 'Ligado às ' + fHora(S.manut) + '. ' : ''}Desliga sozinho depois de 12 horas</small></div><button class="tog${S.manut ? ' on' : ''}" type="button" data-act="manut" aria-pressed="${!!S.manut}">${S.manut ? 'Ligado' : 'Desligado'}</button></div></section>`]);
   const at = P.find(x => x[0] === S.asec) || (estreito() ? null : P[0]);
-  return `<div class="adm${at && S.asec ? ' dentro' : ''}"><nav class="aidx" aria-label="Seções">${P.map(([k, t, n]) => `<button type="button" data-asec="${k}"${at && at[0] === k ? ' class="on" aria-current="true"' : ''}><span>${t}</span>${n !== '' ? `<b>${typeof n === 'number' ? nf(n) : n}</b>` : ''}</button>`).join('')}</nav>` +
+  return `<div class="adm${at && S.asec ? ' dentro' : ''}"><nav class="aidx" aria-label="Seções">${P.map(([k, t, n, , red]) => `<button type="button" data-asec="${k}"${at && at[0] === k ? ' class="on" aria-current="true"' : ''}><span>${t}</span>${n !== '' ? `<b${red ? ' class="red"' : ''}>${typeof n === 'number' ? nf(n) : n}</b>` : ''}</button>`).join('')}</nav>` +
     (at ? `<div class="acon"><button class="link volta" type="button" data-asec="">Voltar</button>${at[3]}</div>` : '') + '</div>';
 }
 // "×" das listas do Admin: o primeiro toque pergunta, o segundo apaga; sem resposta em 4 s, volta ao normal
@@ -3439,6 +3468,7 @@ function formUsuario(u) {
   const novo = !u; u = u || {perfil: 'Operacional', ativo: true};
   const perfis = ['Admin', 'Líder', 'Operacional'];
   sheet(cab(novo ? 'Cadastro' : 'Editar usuário', novo ? 'Novo usuário' : u.nome) +
+    (bloqueio(u) ? `<div class="it bloq"><div>${bloqueioTx(u.bloq)}</div><div class="r">${btDesbloquear(u)}</div></div>` : '') +
     `<div class="fld"><label for="uNome">Nome</label><input class="in" id="uNome" value="${esc(u.nome || '')}"></div>` +
     `<div class="fld"><label for="uEmail">E-mail</label><input class="in" id="uEmail" type="email" autocapitalize="off" value="${esc(u.email || '')}"${novo ? '' : ' disabled'}></div>` +
     `<div class="grid2"><div class="fld"><label for="uPerfil">Perfil</label><select class="in" id="uPerfil">${perfis.map(p => `<option${u.perfil === p ? ' selected' : ''}>${p}</option>`).join('')}</select></div>` +
@@ -3477,6 +3507,17 @@ async function redefinirPin(email, btn) {
     if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
     mostrarPin(u, pin, false);
   } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal. Redefina outra vez quando a internet voltar.' : msgErro(e.message), 4000); }
+}
+// libera a conta em todos os aparelhos e zera a contagem; o PIN não muda
+async function desbloquear(email, btn) {
+  const u = (S.usuarios || []).find(x => x.email === email); if (!u) return;
+  ocupado(btn, true, 'Liberando…');
+  try {
+    const r = await rpc('desbloquear_usuario', {p_token: S.token, p_email: email});
+    if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
+    delete u.bloq;
+    fecharSheet(); render(); toast(nomeCurto(u.nome) + ' já pode entrar, com o mesmo PIN.', 4000);
+  } catch (e) { ocupado(btn, false); toast(e instanceof ErroRede ? 'Sem sinal. Tente de novo quando a internet voltar.' : msgErro(e.message), 4000); }
 }
 async function salvarUsuario(novo, btn) {
   const p = {nome: $('uNome').value.trim(), email: $('uEmail').value.trim().toLowerCase(), perfil: $('uPerfil').value, grupo: $('uGrupo').value};
@@ -4155,6 +4196,7 @@ document.addEventListener('click', async e => {
     case 'novoUsuario': return formUsuario(null);
     case 'editarUsuario': return formUsuario((S.usuarios || []).find(u => u.email === d.email));
     case 'redefinirPin': return redefinirPin(d.email, t);
+    case 'desbloquear': return desbloquear(d.email, t);
     case 'copiarPin': return copiarPin(t);
     case 'salvarUsuario': return salvarUsuario(d.novo === '1', t);
     case 'subirItem': { const L = listaDe(d.lista).slice(); const i = +d.i; [L[i - 1], L[i]] = [L[i], L[i - 1]]; return salvarLista(d.lista, L); }
