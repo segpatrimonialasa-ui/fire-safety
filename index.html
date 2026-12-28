@@ -901,14 +901,14 @@ body:has(#barra) #toast{bottom:calc(140px + env(safe-area-inset-bottom))}
 .mira.lendo i{animation:camV 1.1s ease-in-out infinite alternate}
 @keyframes camV{from{opacity:.85;transform:translateY(6px)}to{opacity:.85;transform:translateY(calc(var(--l)/1.24 - 8px))}}
 .cam-b{position:absolute;left:0;right:0;bottom:0;max-width:520px;margin:auto;padding:0 14px calc(16px + env(safe-area-inset-bottom,0px));display:grid;gap:12px}
-.cam-d{margin:0;text-align:center;font-size:16px;line-height:1.4;color:#eef0f2;text-shadow:0 1px 3px rgb(0 0 0/.7);text-wrap:balance}
+.cam-d{margin:0;justify-self:center;padding:8px 14px;border-radius:12px;background:rgb(12 12 14/.78);text-align:center;font-size:16px;line-height:1.4;color:#fff;text-wrap:balance}
 .cam-d.g{font:750 34px/1.1 Archivo,Inter,sans-serif;letter-spacing:-.02em}
 .cam-p{height:4px;border-radius:2px;background:rgb(255 255 255/.22);overflow:hidden;margin:0 34px 10px}
 .cam-p i{display:block;height:100%;background:#fff;transform-origin:left;transform:scaleX(0);transition:transform .15s linear}
 .cam-a{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .cam-a>button{margin:0;width:100%;min-height:50px;font-size:16px}
 .cam-a>.full{grid-column:1/-1;margin:0}
-.cam-b>.cam-a>.sec{background:rgb(12 12 14/.6);border-color:rgb(255 255 255/.36);color:#fff}
+.cam-b>.cam-a>.sec{background:rgb(12 12 14/.78);border-color:rgb(255 255 255/.36);color:#fff}
 .achado{background:var(--sf);color:var(--ink);border-radius:18px;padding:16px;animation:camC .22s var(--ease)}
 @keyframes camC{from{opacity:0;transform:translateY(18px)}}
 .achado p{margin:0}
