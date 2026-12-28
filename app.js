@@ -568,7 +568,7 @@ async function chaveAparelho() {
   return k;
 }
 /* Erros de PIN em etapas: 5 erros, 5 minutos; mais 5, 15 minutos; mais 5, só um Admin libera. Quem conta é o servidor (_pin_espera); sem sinal, o aparelho segue a mesma regra */
-const seErrar = (n, saida = 'só um Admin libera') => (n < 10 ? `Mais ${plural(5 - n % 5, 'erro bloqueia', 'erros bloqueiam')} por ${n < 5 ? 5 : 15} minutos.` : `Com mais ${plural(5 - n % 5, 'erro', 'erros')}, ${saida}.`);
+const seErrar = (n, saida = 'só um Admin libera') => (n < 10 ? `Mais ${plural(5 - n % 5, 'erro bloqueia', 'erros bloqueiam')} por ${n < 5 ? 5 : 15} minutos.` : `Com mais ${plural(5 - n % 5, 'erro', 'erros')},`.replace(/ /g, '\u00a0') + ` ${saida}.`); // a linha quebra na vírgula
 const avisoErros = (n, saida) => (n > 10 || n % 5 > 2 ? ' ' + seErrar(n, saida) : ''); // quando faltam 2 erros ou menos; na última etapa, sempre
 // Bloqueio com prazo: o tempo que falta vem em segundos, porque o relógio do aparelho pode estar errado. O leitor de tela ouve uma vez só, em minutos
 function contarLogin(seg, texto, resto, depois) {
