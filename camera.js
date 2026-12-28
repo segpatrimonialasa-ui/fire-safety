@@ -65,9 +65,9 @@ const IX = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6
 
 /* Abre a câmera. o:
    titulo, pede (o que apontar), numeros (true quando a leitura precisa dos números escritos),
-   ler({codigos: [{t, f}], n, ms, foto, numeros}) -> null para seguir procurando | {segue: texto} | {abre: função, grande} | cartão com o resultado:
+   ler({codigos: [{t, f}], n, ms, foto, numeros}) -> null para seguir procurando | {segue: texto} (o código lido não resolve: os números escritos entram na busca) | {abre: função, grande} | cartão com o resultado:
      {tom: 'ok' | 'aviso' | 'erro', sobre, grande, texto, lista: [[título, detalhe, função]], acoes: [[texto, função | 'denovo' | 'numeros' | null, classe]]}
-     n junta o que já foi lido escrito: {cii, le, tipo, carga, validade}, cada um {v, conf, vezes}; ms = tempo procurando; foto = é a última chance;
+     n junta o que já foi lido escrito: {ciis: cada CII lido, na ordem; le, tipo, carga, validade: {v, conf, vezes}}; ms = tempo procurando; foto = é a última chance;
      numeros = os números escritos também estão sendo lidos
    digitar: função do botão "Digitar o número", aoFechar */
 export function abrir(o) {
@@ -75,7 +75,8 @@ export function abrir(o) {
   cam.innerHTML = `<div class="vis"></div><div class="cam-s"></div><div class="mira"><i></i></div><div class="cam-t"><b>${esc(o.titulo)}</b><button type="button" data-c="luz" aria-label="Lanterna" aria-pressed="false" hidden>${LUZ}</button><button type="button" data-c="fecha" aria-label="Fechar a câmera">${IX}</button></div><div class="cam-b"></div><input type="file" accept="image/*" capture="environment" hidden>`;
   document.body.append(cam); cam.focus({preventScroll: true});
   const vis = cam.querySelector('.vis'), mira = cam.querySelector('.mira'), base = cam.querySelector('.cam-b'), arq = cam.querySelector('input'), luz = cam.querySelector('[data-c=luz]');
-  let vez = 0, trilha = null, video = null, vivo = true, foto = false, res = null, N = {}, numeros = false; // numeros = os 20 MB já estão no aparelho
+  const nada = () => ({ciis: []});
+  let vez = 0, trilha = null, video = null, vivo = true, foto = false, res = null, N = nada(), numeros = false; // numeros = os 20 MB já estão no aparelho
   let lidos = [], evita = 0; // códigos da última leitura e até quando não aceitar os mesmos
   clearTimeout(solta);
 
@@ -105,7 +106,8 @@ export function abrir(o) {
   };
 
   function junta(n) { // o mesmo número lido duas vezes vale mais que uma leitura só
-    for (const k of ['cii', 'le', 'tipo', 'carga', 'validade']) if (n && n[k]) { const a = N[k]; if (a && a.v === n[k].v) { a.vezes++; a.conf = Math.max(a.conf, n[k].conf); } else if (!a || a.vezes < 2) N[k] = {v: n[k].v, conf: n[k].conf, vezes: 1}; }
+    if (n && n.cii) N.ciis.push(n.cii.v);
+    for (const k of ['le', 'tipo', 'carga', 'validade']) if (n && n[k]) { const a = N[k]; if (a && a.v === n[k].v) { a.vezes++; a.conf = Math.max(a.conf, n[k].conf); } else if (!a || a.vezes < 2) N[k] = {v: n[k].v, conf: n[k].conf, vezes: 1}; }
     return N;
   }
   // resposta do app: true = parou de procurar
@@ -119,11 +121,11 @@ export function abrir(o) {
   function mostra(r) {
     res = r; comBotoes = null;
     base.innerHTML = `<div class="achado" role="status"><p class="q ${r.tom}">${esc(r.sobre)}</p><p class="g">${esc(r.grande)}</p>${r.texto ? `<p class="s">${esc(r.texto)}</p>` : ''}${r.lista ? `<div class="list">${r.lista.map(([t, s], i) => `<button type="button" class="row lm" data-l="${i}"><span><span class="t1">${esc(t)}</span><span class="sub">${esc(s)}</span></span><svg class="seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>`).join('')}</div>` : ''}` +
-      `<div class="cam-a">${r.acoes.map(([t, , c], i, L) => `<button type="button" class="${c}${L.length % 2 && i === L.length - 1 ? ' full' : ''}" data-r="${i}">${esc(t)}</button>`).join('')}</div></div>`;
+      `<div class="cam-a">${r.acoes.map(([t, , c], i, L) => `<button type="button" class="${c}${i === L.length - 1 && L.filter(a => !/full/.test(a[2])).length % 2 ? ' full' : ''}" data-r="${i}">${esc(t)}</button>`).join('')}</div></div>`;
   }
 
   async function viva() {
-    const v = ++vez; foto = false; res = null; N = {}; para(); estado(''); vis.replaceChildren(); diz('Abrindo a câmera…', bts(DIGITAR));
+    const v = ++vez; foto = false; res = null; N = nada(); para(); estado(''); vis.replaceChildren(); diz('Abrindo a câmera…', bts(DIGITAR));
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('sem câmera ao vivo');
       const s = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: 'environment', width: {ideal: 1920}, height: {ideal: 1080}}});
@@ -142,7 +144,7 @@ export function abrir(o) {
   const quadro = () => { const w = video.videoWidth, h = video.videoHeight, L = Math.min(w, h * 1.28), A = Math.min(h, L / 1.28); return recorte(video, (w - L) / 2, Math.max(0, (h - A) * .42), L, A, 1440); };
   async function procura(v, aviso) {
     const giros = [[0], [0, 8], [0, -8], [0, 16], [0, -16]], lados = [736, 960, 800], ini = performance.now(), nat = await doAparelho();
-    let k = 0, temLeitor = true, abriu = false, oferta = false;
+    let k = 0, temLeitor = true, abriu = false, oferta = false, inutil = false; // inutil = o código lido não diz qual é o extintor
     estado('lendo'); diz(aviso || o.pede, bts(aviso && ['nums', 'Tentar de novo'], DIGITAR)); if (aviso) oferta = true;
     while (v === vez && vivo && video) {
       if (!video.videoWidth) { await espera(100); continue; }
@@ -152,13 +154,14 @@ export function abrir(o) {
       if (v !== vez) return;
       if (performance.now() < evita) codigos = codigos.filter(c => !lidos.includes(c.t));
       if (!temLeitor && !nat && !numeros) { vez++; estado(''); return diz('A leitura ainda não foi baixada neste aparelho. Abra a câmera uma vez com sinal.', bts(['liga', 'Tentar de novo'], DIGITAR)); }
-      // com código legível, os números só importam quando a leitura precisa deles; sem código, eles se revezam com ele
+      // com um código que resolve, os números só importam quando a leitura precisa deles; sem ele, os dois se revezam
       let n = null;
-      if (numeros && (o.numeros || (!codigos.length && ms > 1800 && k % 3 === 0))) {
+      if (numeros && (o.numeros || ((!codigos.length || inutil) && ms > 1800 && k % 3 === 0))) {
         if (!abriu) { try { await abreNumeros(m => { if (m.parte < 1) baixando(m); }); abriu = true; } catch (_) { numeros = false; } if (v !== vez) return; }
         if (abriu) { try { n = await leNumeros(d || quadro(), {lado: lados[k % 3], ate: 1800}); } catch (_) {} if (v !== vez) return; }
       }
       const r = await o.ler({codigos, n: junta(n), ms, foto: false, numeros}); if (trata(r)) { lidos = codigos.map(c => c.t); return; }
+      inutil = !!(r && r.segue);
       if (!numeros && !oferta && navigator.onLine && ms > (o.numeros ? 0 : 3500)) { oferta = true; diz(r && r.segue || (o.numeros ? o.pede : 'Ainda sem código legível. O app também lê os números escritos.'), bts(['nums', 'Ler os números (baixa 20 MB, uma vez)'], DIGITAR)); }
       k++; await espera(50);
     }
@@ -169,14 +172,14 @@ export function abrir(o) {
       if (v !== vez) return; const t = 'Não foi possível baixar agora. Tente com um sinal melhor.';
       return video ? procura(v, t) : diz(t, bts(['nums', 'Tentar de novo'], FOTO, DIGITAR));
     }
-    if (v !== vez) return; N = {}; video ? procura(v) : ultima && leFoto(ultima);
+    if (v !== vez) return; N = nada(); video ? procura(v) : ultima && leFoto(ultima);
   }
 
   /* sem câmera ao vivo, a foto faz o mesmo papel */
   let ultima = null;
   arq.onchange = () => { const f = arq.files[0]; arq.value = ''; if (f) leFoto(f); };
   async function leFoto(f) {
-    const v = ++vez; foto = true; res = null; N = {}; para(); ultima = f; mira.classList.add('hide'); diz('Lendo a foto…', ' ');
+    const v = ++vez; foto = true; res = null; N = nada(); para(); ultima = f; mira.classList.add('hide'); diz('Lendo a foto…', ' ');
     let b; try { b = await createImageBitmap(f); } catch (_) { return diz('Não consegui abrir esta foto.', bts(FOTO, DIGITAR)); }
     if (v !== vez) return;
     const im = document.createElement('canvas'), e = Math.min(1, 1280 / Math.max(b.width, b.height)); im.width = b.width * e; im.height = b.height * e; im.getContext('2d').drawImage(b, 0, 0, im.width, im.height); vis.replaceChildren(im);
@@ -185,13 +188,18 @@ export function abrir(o) {
     if (!codigos.length) try { codigos = await leCodigos(d, [0, 7, -7, 14, -14, 21, -21]); } catch (_) {}
     if (v !== vez) return;
     numeros = pronto || await guardados(PESADOS);
-    if (numeros && (o.numeros || !codigos.length)) try {
-      await abreNumeros(m => { if (m.parte < 1) baixando(m); }); const n = await leNumeros(d, {lado: 960, ate: 6000}); junta(n);
-      if (!n.cii && v === vez) junta(await leNumeros(recorte(b, b.width * .12, b.height * .2, b.width * .76, b.height * .6, 1920), {lado: 960, ate: 6000}));
+    // primeiro o código sozinho; depois os números, até resolver: a foto inteira, mais de perto e em outro tamanho (o que sai cortado numa sai inteiro na outra)
+    const falta = r => !r || r.segue, ler = foto => o.ler({codigos, n: N, ms: foto ? Infinity : 0, foto, numeros}); let r = await ler(false);
+    if (numeros && falta(r)) try {
+      await abreNumeros(m => { if (m.parte < 1) baixando(m); });
+      for (const [img, lado] of [[() => d, 960], [() => recorte(b, b.width * .12, b.height * .2, b.width * .76, b.height * .6, 1920), 960], [() => d, 800]]) {
+        if (v !== vez) return; junta(await leNumeros(img(), {lado, ate: 5000})); if (!falta(r = await ler(false))) break;
+      }
     } catch (_) {}
     if (v !== vez) return;
-    if (trata(await o.ler({codigos, n: N, ms: Infinity, foto: true, numeros}))) return;
-    diz(numeros || !navigator.onLine ? 'Não consegui ler. Chegue mais perto e evite reflexo.' : 'Nenhum código legível nesta foto. O app também lê os números escritos.', bts(!numeros && navigator.onLine && ['nums', 'Ler os números (baixa 20 MB, uma vez)'], FOTO, DIGITAR));
+    if (falta(r)) r = await ler(true);
+    if (trata(r)) return;
+    diz(r && r.segue || (numeros || !navigator.onLine ? 'Não consegui ler. Chegue mais perto e evite reflexo.' : 'Nenhum código legível nesta foto. O app também lê os números escritos.'), bts(!numeros && navigator.onLine && ['nums', 'Ler os números (baixa 20 MB, uma vez)'], FOTO, DIGITAR));
   }
 
   cam.addEventListener('click', async e => {
@@ -200,7 +208,7 @@ export function abrir(o) {
     if (b.dataset.r) { const f = res.acoes[+b.dataset.r][1]; 
       if (f === 'numeros') return res = null, baixaNumeros();
       if (f === 'denovo') evita = performance.now() + 2500; // dá tempo de apontar para outra etiqueta antes de aceitar a mesma
-      return f === 'denovo' ? (foto ? arq.click() : video ? (res = null, N = {}, procura(++vez)) : viva()) : fechar(f);
+      return f === 'denovo' ? (foto ? arq.click() : video ? (res = null, N = nada(), procura(++vez)) : viva()) : fechar(f);
     }
     if (c === 'fecha') fechar();
     else if (c === 'digita') fechar(o.digitar);

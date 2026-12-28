@@ -1516,7 +1516,7 @@ const grupoRonda = () => (grupos().includes(S.user.grupo) ? S.user.grupo : grupo
 const andou = g => { const L = doGrupo(g), n = L.filter(l => status(l.numero) === 'ok').length; return [n, L.length, `<div class="fio-p"><i style="transform:scaleX(${L.length ? n / L.length : 0})"></i></div>`]; };
 function heroi() { // no alto da lista: quanto falta no mês e a entrada da ronda
   const g = S.rd ? S.rd.g : grupoRonda() || '', [n, de, fio] = andou(g);
-  return `<div class="heroi"><div class="kh"><b>${nf(n)}</b><span>de ${nf(de)} extintores${g ? ' do ' + nomeGrupo(g) : ''}<br>inspecionados em ${mesAtual()}</span></div>${fio}${n < de ? `<button type="button" class="pri" data-act="ronda">${S.rd ? 'Continuar ronda' : 'Começar ronda'}</button>` : ''}</div>`;
+  return `<div class="heroi"><div class="kh"><b>${nf(n)}</b><span>de ${nf(de)} extintores${g ? ' do ' + esc(nomeGrupo(g)) : ''}<br>inspecionados em ${mesAtual()}</span></div>${fio}${n < de ? `<button type="button" class="pri" data-act="ronda">${S.rd ? 'Continuar ronda' : 'Começar ronda'}</button>` : ''}</div>`;
 }
 function abrirRonda() { if (S.rd) return irPara('ronda'); const g = grupoRonda(); return g === undefined ? pedirGrupo() : comecarRonda(g); }
 function pedirGrupo() { janela({titulo: 'Ronda de qual grupo?', acoes: [...grupos(), ''].map(g => [nomeGrupo(g), () => { grupoSalvo(g); comecarRonda(g); }, 'sec'])}); }
@@ -1527,7 +1527,7 @@ function irLe(n) { // extintor escolhido pela sugestão, pelo número ou pela c�
 }
 function vRonda() {
   const r = S.rd, [n, de, fio] = andou(r.g), nova = r.tela !== r.le; r.tela = r.le;
-  return `<div class="rd-top"><button type="button" class="link" data-act="rdGrupo" aria-label="Trocar o grupo da ronda">${nomeGrupo(r.g)}</button><span class="num">${nf(n)} de ${nf(de)}</span><span id="rdFila"></span><button type="button" class="link" data-nav="les">Sair</button></div>${fio}` +
+  return `<div class="rd-top"><button type="button" class="link" data-act="rdGrupo" aria-label="Trocar o grupo da ronda">${esc(nomeGrupo(r.g))}</button><span class="num">${nf(n)} de ${nf(de)}</span><span id="rdFila"></span><button type="button" class="link" data-nav="les">Sair</button></div>${fio}` +
     `<div class="cartao${nova ? ' vem' : ''}">${r.le != null && S.les.has(r.le) ? cartaoLe(r.le) : cartaoProx()}</div>`;
 }
 function cartaoLe(n) {
@@ -1545,12 +1545,12 @@ function cartaoLe(n) {
 }
 function cartaoProx() {
   const r = S.rd, falta = doGrupo(r.g).filter(l => status(l.numero) !== 'ok');
-  if (!falta.length) return `<h3>Ronda terminada</h3><p class="note">Todos os extintores ${r.g ? 'do ' + nomeGrupo(r.g) : ''} foram inspecionados em ${mesAtual()}.</p><div class="fim"><button type="button" class="pri" data-nav="les">Voltar para a lista</button></div>`;
+  if (!falta.length) return `<h3>Ronda terminada</h3><p class="note">Todos os extintores${r.g ? ' do ' + esc(nomeGrupo(r.g)) : ''} foram inspecionados em ${mesAtual()}.</p><div class="fim"><button type="button" class="pri" data-nav="les">Voltar para a lista</button></div>`;
   const la = S.les.get(meusUltimos()[0]), daArea = la ? falta.filter(l => l.area === la.area).sort((a, b) => Math.abs(a.numero - la.numero) - Math.abs(b.numero - la.numero)) : [];
   return `<h3>${la ? 'Qual é o próximo?' : 'Por onde começar?'}</h3><div id="rdP" aria-live="polite"></div>` +
-    (daArea.length ? `<details class="ap rd-l"><summary><span>Faltam ${nf(daArea.length)} em ${esc(la.area)}</span></summary><div class="list">${daArea.slice(0, 40).map(linha).join('')}</div></details>` : '') +
+    (daArea.length ? `<details class="ap rd-l"><summary><span>${daArea.length === 1 ? 'Falta 1' : 'Faltam ' + nf(daArea.length)} em ${esc(la.area)}</span></summary><div class="list">${daArea.slice(0, 40).map(linha).join('')}</div></details>` : '') +
     `<div class="fim"><label class="lb" for="rdN">Número do LE</label><div class="rd-num"><input class="in" id="rdN" data-livre inputmode="numeric" autocomplete="off" maxlength="6" enterkeyhint="go"><button type="button" class="sec" data-act="rdAbrir">Abrir</button></div>` +
-    `<button type="button" class="pri" data-act="camera">Ler com a câmera</button><button type="button" class="link" data-act="rdLista">Ver a lista dos ${nf(falta.length)} que faltam</button></div>`;
+    `<button type="button" class="pri" data-act="camera">Ler com a câmera</button><button type="button" class="link" data-act="rdLista">${falta.length === 1 ? 'Ver o que falta na lista' : `Ver a lista dos ${nf(falta.length)} que faltam`}</button></div>`;
 }
 function abrirNumero() {
   const v = $('rdN').value.replace(/\D/g, ''); if (!v) { $('rdN').focus(); return toast('Digite o número do LE.'); }
@@ -1678,40 +1678,55 @@ async function abrirCamera(o) {
 const leDoCartao = t => { const m = /\/area\/\?le=(\d{1,5})(?:[&#]|$)/i.exec(t); return m ? +m[1] : 0; }, qrDaArea = t => /\/area\/?(?:[?#]|$)/i.test(t) && !leDoCartao(t);
 const ciisDoCodigo = c => (leDoCartao(c.t) || qrDaArea(c.t) ? [] : [...new Set([chaveCii(c.t), chaveCii(c.t.replace(/\D/g, ''))])].filter(Boolean)); // o código da etiqueta pode trazer zeros ou letras em volta
 const leTx = l => [l.area || 'Área não informada', l.localizacao, l.tipo ? l.tipo + ' ' + fCarga(l) : ''].filter(Boolean).join(' · ');
-const DE_NOVO = ['Ler de novo', 'denovo', 'sec'];
-// lido só uma vez, um número escrito pode ter saído errado: vale quando existe no cadastro ou se repete
-const escrito = (x, foto) => (x && (x.vezes > 1 || foto) ? x.v : '');
-function ciiEscrito(n) { // "CII 4471" às vezes é lido como 14471: vale o que existe no cadastro
-  const v = n.cii ? chaveCii(n.cii.v) : ''; return !v || lesComCii(v, 0).length || v.length < 5 || v[0] !== '1' || !lesComCii(v.slice(1), 0).length ? v : chaveCii(v.slice(1));
+const DE_NOVO = ['Ler de novo', 'denovo', 'sec'], outroCodigo = (foto, numeros) => (foto ? 'Tire outra foto.' : numeros ? 'Lendo os números escritos…' : 'Procurando outro…');
+const desiste = (foto, ms, numeros) => foto || ms > (numeros ? 12000 : 6000); // com os números sendo lidos, espera mais: um celular simples leva uns 3 segundos em cada leitura
+/* O número escrito às vezes sai cortado (131 de 13157) ou com um traço que vira 1 na frente (14471 de 4471). Entre as leituras, o que é pedaço de outra não conta, e a que está no cadastro vem antes.
+   duvida = lido uma vez só e pode ser um dos dois casos; certo = lido igual mais de uma vez ou, na foto, que é a última chance, sem essa dúvida.
+   novo = extintor que está entrando: fica o número como foi lido, porque ele pode ainda não estar no cadastro. */
+function ciiEscrito({ciis}, foto, novo) {
+  if (!ciis.length) return {v: '', certo: false, duvida: false};
+  const cad = new Set(lesAtivos().map(l => chaveCii(l.cii)).filter(Boolean)), sem1 = v => (v.length > 4 && v[0] === '1' ? chaveCii(v.slice(1)) : ''), q = new Map();
+  for (const x of ciis) { const v = chaveCii(x), c = novo || cad.has(v) || !cad.has(sem1(v)) ? v : sem1(v); q.set(c, (q.get(c) || 0) + 1); }
+  const [v, vezes] = [...q].filter(([a]) => ![...q.keys()].some(b => b !== a && b.includes(a) && (cad.has(b) || !cad.has(a)))).sort((a, b) => cad.has(b[0]) - cad.has(a[0]) || b[1] - a[1])[0];
+  const duvida = vezes < 2 && (cad.has(sem1(v)) || [...cad].some(c => c !== v && c.includes(v)));
+  return {v, certo: vezes > 1 || (!!foto && !duvida), duvida};
+}
+// o mesmo CII em vários LEs do cadastro: primeiro os do grupo da ronda e os da área onde a pessoa acabou de passar
+function provaveis(L) {
+  const g = S.rd ? S.rd.g : grupoRonda(), u = S.les.get(meusUltimos()[0]), longe = l => (g && l.grupo !== g ? 2 : 0) + (u && l.area !== u.area ? 1 : 0);
+  return L.sort((a, b) => longe(a) - longe(b) || a.numero - b.numero);
 }
 function lerExtintor() {
   const naRonda = S.view === 'ronda' && S.rd, ir = n => (naRonda && S.view === 'ronda' ? irLe(n) : abrirLe(n));
   const digitar = () => { if (naRonda) { S.rd.le = null; render(); $('rdN').focus(); } else { S.por = 'le'; irPara('les'); $('q').focus(); } };
-  abrirCamera({titulo: 'Ler extintor', pede: 'Aponte para o QR do cartão ou para a etiqueta do extintor.', digitar, ler: ({codigos, n, ms, foto}) => {
+  abrirCamera({titulo: 'Ler extintor', pede: 'Aponte para o QR do cartão ou para a etiqueta do extintor.', digitar, ler: ({codigos, n, ms, foto, numeros}) => {
     const q = codigos.map(c => leDoCartao(c.t)).find(Boolean), noCad = v => { const l = S.les.get(v); return l && l.ativo !== false ? l : null; };
     if (q) return noCad(q) ? {abre: () => ir(q), grande: 'LE ' + q} : {tom: 'erro', sobre: 'Lido no cartão', grande: 'LE ' + q, texto: 'Este LE não está ativo no cadastro.', acoes: [['Ler outro', 'denovo', 'pri']]};
     const achou = (cii, via) => {
       const L = lesComCii(cii, 0), tom = via ? 'aviso' : 'ok', de = `CII ${cii}, lido ${via || 'no código de barras'}`;
       return L.length === 1 ? {tom, sobre: de, grande: 'LE ' + L[0].numero, texto: `${leTx(L[0])}. Confira se você está neste local.`, acoes: [DE_NOVO, ['Abrir a ficha', () => ir(L[0].numero), 'pri']]}
-        : {tom: 'aviso', sobre: `${de}. Está em ${L.length} LEs do cadastro`, grande: 'Qual é o local?', lista: L.slice(0, 6).map(l => ['LE ' + l.numero, leTx(l), () => ir(l.numero)]), acoes: [DE_NOVO]};
+        : {tom: 'aviso', sobre: `${de}. Está em ${L.length} LEs do cadastro`, grande: 'Qual é o local?', lista: provaveis(L).map(l => ['LE ' + l.numero, leTx(l), () => ir(l.numero)]), acoes: [DE_NOVO]};
     };
     const c = codigos.flatMap(ciisDoCodigo).find(v => lesComCii(v, 0).length); if (c) return achou(c);
-    const e = ciiEscrito(n); if (e && lesComCii(e, 0).length) return achou(e, 'nos números escritos');
-    const le = +escrito(n.le, foto); if (le && noCad(le)) return {tom: 'aviso', sobre: 'Lido nos números escritos. Confere?', grande: 'LE ' + le, texto: leTx(noCad(le)), acoes: [DE_NOVO, ['Abrir a ficha', () => ir(le), 'pri']]};
-    const so = escrito(n.cii, foto) || (codigos.length && !codigos.some(x => qrDaArea(x.t)) && (foto || ms > 6000) ? codigos[0].t : '');
-    if (so) return {tom: 'aviso', sobre: 'Não está no cadastro', grande: /^\d{1,8}$/.test(so) ? 'CII ' + chaveCii(so) : corta(so, 20), texto: 'Este número não é o CII de nenhum LE. Leia o QR do cartão ou digite o número do LE.', acoes: [DE_NOVO, ['Digitar o LE', digitar, 'pri']]};
-    return codigos.length ? {segue: codigos.some(x => qrDaArea(x.t)) ? 'Este é o QR da área. Aponte para o cartão ou para a etiqueta do extintor.' : 'Este código não é de nenhum extintor. Procurando outro…'} : null;
+    const e = ciiEscrito(n, foto); if ((foto || !e.duvida) && lesComCii(e.v, 0).length) return achou(e.v, e.duvida ? 'uma vez só: confira com a etiqueta' : 'nos números escritos');
+    const le = n.le && n.le.vezes > 1 ? +n.le.v : 0; if (le && noCad(le)) return {tom: 'aviso', sobre: 'Lido nos números escritos. Confere?', grande: 'LE ' + le, texto: leTx(noCad(le)), acoes: [DE_NOVO, ['Abrir a ficha', () => ir(le), 'pri']]};
+    // o código de barras pode guardar outra coisa, como o número do selo: aí quem diz qual é o extintor são os números escritos
+    const so = e.certo ? e.v : '', cod = !so && codigos.length && !codigos.some(x => qrDaArea(x.t)) && desiste(foto, ms, numeros) ? codigos[0].t : '';
+    if (so || cod) return {tom: 'aviso', sobre: 'Não está no cadastro', grande: so ? 'CII ' + so : 'Código ' + corta(cod, 20), texto: `Este ${so ? 'número' : 'código'} não é o CII de nenhum LE. Leia o QR do cartão ou digite o número do LE.`,
+      acoes: [...(cod && !numeros && navigator.onLine ? [['Ler os números (baixa 20 MB, uma vez)', 'numeros', 'sec full']] : []), DE_NOVO, ['Digitar o LE', digitar, 'pri']]};
+    return codigos.length ? {segue: codigos.some(x => qrDaArea(x.t)) ? 'Este é o QR da área. Aponte para o cartão ou para a etiqueta do extintor.' : 'Este código não é de nenhum extintor. ' + outroCodigo(foto, numeros)} : null;
   }});
 }
 // O extintor que está no local é o do cadastro? O que o código de barras traz pode não ser o CII: sem o número escrito, o app avisa e a pessoa confere.
 function conferirEtiqueta(n) {
   const l = S.les.get(n), meu = chaveCii(l.cii), devia = meu ? `Aqui devia estar o CII ${meu}.` : `O LE ${n} está sem CII no cadastro.`;
-  abrirCamera({titulo: 'Conferir o LE ' + n, pede: 'Aponte para a etiqueta do extintor que está neste local.', ler: ({codigos, n: N, ms, foto}) => {
-    const L = codigos.flatMap(ciisDoCodigo), e = ciiEscrito(N), q = codigos.map(c => leDoCartao(c.t)).find(Boolean);
-    if (meu && (L.includes(meu) || e === meu)) return {tom: 'ok', sobre: 'Confere', grande: 'CII ' + meu, texto: `É o extintor cadastrado no LE ${n}.`, acoes: [['Continuar', null, 'pri']]};
+  abrirCamera({titulo: 'Conferir o LE ' + n, pede: 'Aponte para a etiqueta do extintor que está neste local.', ler: ({codigos, n: N, ms, foto, numeros}) => {
+    const L = codigos.flatMap(ciisDoCodigo), e = ciiEscrito(N, foto), q = codigos.map(c => leDoCartao(c.t)).find(Boolean);
+    if (meu && (L.includes(meu) || e.v === meu)) return {tom: 'ok', sobre: 'Confere', grande: 'CII ' + meu, texto: `É o extintor cadastrado no LE ${n}.`, acoes: [['Continuar', null, 'pri']]};
     if (q && q !== n && S.les.has(q)) return {tom: 'erro', sobre: 'Este cartão é de outro local', grande: 'LE ' + q, texto: leTx(S.les.get(q)), acoes: [DE_NOVO, ['Abrir o LE ' + q, () => (S.view === 'ronda' && S.rd ? (fecharSheet(), irLe(q)) : abrirLe(q)), 'pri']]};
-    const lido = e && (N.cii.vezes > 1 || foto) ? e : '', cii = lido || L.find(v => lesComCii(v, n).length) || (foto || ms > 6000 ? L.find(v => v.length < 7) : '');
-    if (!cii) return codigos.length ? {segue: q ? 'Este é o cartão da parede. Aponte para a etiqueta do extintor.' : 'Este código não é um CII. Procurando outro…'} : null;
+    const lido = e.certo && !meu.includes(e.v) ? e.v : ''; // um pedaço do CII que devia estar ali é leitura cortada, não outro extintor
+    const cii = lido || L.find(v => lesComCii(v, n).length) || (desiste(foto, ms, numeros) ? L.find(v => v.length < 7) : '');
+    if (!cii) return codigos.length ? {segue: q ? 'Este é o cartão da parede. Aponte para a etiqueta do extintor.' : 'Este código não é um CII. ' + outroCodigo(foto, numeros)} : null;
     const o = lesComCii(cii, n), x = o.length === 1 ? o[0] : null, certo = lido || o.length;
     return {tom: certo ? 'erro' : 'aviso', sobre: !meu ? 'Lido na etiqueta' : certo ? `Este não é o extintor do LE ${n}` : 'Lido no código de barras', grande: 'CII ' + cii,
       texto: `${o.length ? `No cadastro ele é do LE ${o[0].numero}${o[0].area ? ', ' + o[0].area : ''}. ` : 'Ele não está em nenhum LE do cadastro. '}${devia}${lido ? '' : ' Confira com o número escrito na etiqueta.'}`,
@@ -1729,8 +1744,8 @@ const TIPO_LIDO = {'CO²': 'CO²', 'Pó ABC': 'ABC', 'Pó BC': 'BC', 'Água': 'A
 function lerNovo() {
   const hoje = mesDe(Date.now());
   abrirCamera({titulo: 'Etiqueta do extintor novo', pede: 'Aponte para a etiqueta do extintor novo.', numeros: true, digitar: () => { if ($('trCii')) $('trCii').focus(); }, ler: ({codigos, n, ms, foto, numeros}) => {
-    const L = codigos.flatMap(ciisDoCodigo).filter(v => v.length < 7), e = n.cii ? chaveCii(n.cii.v) : '', cii = e && (L.includes(e) || escrito(n.cii, foto)) ? e : L[0] || '';
-    if (!cii) return codigos.length ? {segue: codigos.some(c => leDoCartao(c.t)) ? 'Este é o cartão da parede. Aponte para a etiqueta do extintor novo.' : 'Este código não é o CII. Procurando outro…'} : null;
+    const L = codigos.flatMap(ciisDoCodigo).filter(v => v.length < 7), {v: e, certo} = ciiEscrito(n, foto, true), cii = (e && L.find(v => v.includes(e) || e === '1' + v)) || (certo && e) || L[0] || ''; // o código de barras não sai cortado
+    if (!cii) return codigos.length ? {segue: codigos.some(c => leDoCartao(c.t)) ? 'Este é o cartão da parede. Aponte para a etiqueta do extintor novo.' : 'Este código não é o CII. ' + outroCodigo(foto, numeros)} : null;
     const v = (n.validade ? n.validade.v : '').split('/'), val = v[1] && `${v[1]}-${v[0]}` >= hoje && `${v[1]}-${v[0]}` <= mesMais(hoje, 120) ? `${v[1]}-${v[0]}` : '', tipo = n.tipo ? TIPO_LIDO[n.tipo.v] || '' : '', c = /^([\d,.]+) (kg|L)$/.exec(n.carga ? n.carga.v : '');
     if (numeros && !(val && tipo && c) && ms < 7000 && !foto) return {segue: `CII ${cii}. Lendo tipo, carga e validade…`};
     const lido = [tipo && [tipo, c && n.carga.v].filter(Boolean).join(' '), val && 'validade ' + fValidade(val)].filter(Boolean).join(', '), falta = [!tipo && 'tipo', !c && 'carga', !val && 'validade'].filter(Boolean);
@@ -2587,7 +2602,7 @@ function recolherHid(c) {
     `<div class="fim-f"><p class="note" id="rcTx" aria-live="polite"></p><button class="pri" type="button" data-act="salvarRecolh" id="rcSalvar">Registrar teste</button></div>`); // o que está sendo registrado fica sempre à vista, junto do botão
   desenhoTeste(h); rcAtualizar();
 }
-const rcCheio = () => S.hid.get(S.rc.cod).mangueiras - S.rc.antes; // quantas ainda cabem neste ciclo
+const rcCheio = () => Math.max(S.hid.get(S.rc.cod).mangueiras - S.rc.antes, 0); // quantas ainda cabem neste ciclo
 const rcSoma = () => Object.values(S.rc.q).reduce((a, n) => a + n, 0);
 function rcTodas() { // um toque: todas recolhidas na medida escolhida
   const r = S.rc; vibrar(12); r.q = {rec_15: 0, rec_25: 0, rep_15: 0, rep_25: 0}; r.q['rec_' + r.med] = rcCheio(); r.dig = false; S.sujo = true; rcAtualizar();
@@ -2645,7 +2660,8 @@ const rcFalta = () => Math.max(rcCheio() - rcSoma(), 0);
 const rcProblemas = () => PECAS.filter(([k]) => S.rc.falta.has(k)); // peças marcadas com falta ou dano
 function rcAtualizar() {
   const r = S.rc; if (!r || !$('rcMang')) return;
-  const h = S.hid.get(r.cod), cabe = rcCheio(), rec = r.q.rec_15 + r.q.rec_25, rep = r.q.rep_15 + r.q.rep_25, falta = rcFalta(), dito = rec + rep > 0 || r.dig || !cabe, pr = rcProblemas(), bt = $('rcSalvar');
+  const h = S.hid.get(r.cod), cabe = rcCheio(), rec = r.q.rec_15 + r.q.rec_25, rep = r.q.rep_15 + r.q.rep_25, falta = rcFalta(), pr = rcProblemas(), bt = $('rcSalvar');
+  const mat = MAT_HID.filter(([k]) => r.m[k]).map(([k, , u, v]) => r.m[k] + ' ' + (r.m[k] === 1 ? u : v)), dito = rec + rep > 0 || r.dig || (!cabe && (mat.length > 0 || pr.length > 0));
   const med = MED.filter(([k]) => r.q['rec_' + k] || r.q['rep_' + k]).map(m => m[1]).join(' e ');
   $('rcMang').innerHTML = !cabe ? `<p class="feita"><span class="st ok"><i>${CK}</i></span>${h.mangueiras ? 'Mangueiras deste ciclo já registradas' : 'Sem mangueiras no cadastro'}</p>`
     : (r.dig ? '' : `<div class="rc-m"><div class="seg sg2" role="group" aria-label="Medida da mangueira">${MED.map(([k, t]) => `<button type="button" data-act="rcMed" data-m="${k}" class="${r.med === k ? 'on' : ''}" aria-pressed="${r.med === k}">${t}</button>`).join('')}</div>` +
@@ -2655,7 +2671,6 @@ function rcAtualizar() {
   for (const k of Object.keys(r.q)) { const i = document.querySelector(`[data-rq="${k}"]`); if (i && document.activeElement !== i) i.value = r.q[k] || ''; }
   $('rcFalta').classList.toggle('hide', !falta || !(rec + rep || r.cobra));
   if (falta) $('rcFaltaTx').textContent = `${falta === 1 ? 'Falta' : 'Faltam'} ${qtdM(falta)}. Justificativa (obrigatória)`;
-  const mat = MAT_HID.filter(([k]) => r.m[k]).map(([k, , u, v]) => r.m[k] + ' ' + (r.m[k] === 1 ? u : v));
   bt.classList.toggle('hide', !dito); bt.parentElement.classList.toggle('fixa', dito); bt.classList.toggle('verde', !falta && !pr.length);
   bt.textContent = falta ? 'Registrar teste incompleto' : pr.length ? `Registrar teste e ${plural(pr.length, 'problema', 'problemas')}` : 'Tudo em ordem: registrar teste';
   $('rcTx').textContent = !dito ? (mat.length || pr.length ? 'Falta dizer as mangueiras recolhidas.' : 'Repôs ou falta alguma peça? Toque nela.') : [rec + rep ? [rec ? plural(rec, 'recolhida', 'recolhidas') : '', rep ? plural(rep, 'reposta', 'repostas') : ''].filter(Boolean).join(' e ') + (med ? ' de ' + med : '') : '', mat.length ? 'Reposto: ' + mat.join(', ') : '',
