@@ -1499,7 +1499,7 @@ async function resolverJa(alvo) {
   if (q === 'irr') return resolverIrrJa(id);
   const n = +id, e = estadoLe(n), x = corrigir(e.venc, e.nc);
   if (e.inc || x.troca || e.rel.length || x.itens.length !== 1) return abrirLe(n); // mudou desde que a lista apareceu
-  const obs = [e.valOk ? 'Validade conferida: ' + fValidade(S.les.get(n).validade) : '', 'Corrigido: ' + x.itens[0]].filter(Boolean).join(' · ');
+  const obs = [e.valOk ? 'Validade conferida: ' + fValidade(S.les.get(n).validade) : '', 'Corrigido: ' + nomesNc(x.itens, S.les.get(n))].filter(Boolean).join(' · ');
   let g; try { g = await gravarInsp({le: n, status: 'ok', obs, mais: Object.assign({corrigidos: x.itens, corrige: e.nc.id}, e.valOk ? {validade_conferida: true} : {})}); }
   catch (er) { return toast('Não foi possível salvar no aparelho: ' + er.message); }
   registrado(g, `LE ${n} resolvido e conforme`);
