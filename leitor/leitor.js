@@ -1,7 +1,8 @@
-// Leitor do extintor: código do cartão (QR), código de barras da etiqueta e números escritos.
+// Leitor do extintor: o QR do cartão da parede e o que está escrito na etiqueta da recarregadora.
 // Roda separado da tela, para os botões não travarem enquanto lê.
 import { readBarcodes, prepareZXingModule } from './zxing/reader/index.js';
-import { prepara, caixas, recorta, texto, entende } from './numeros.js';
+import { prepara, caixas, recorta, texto, daFaixa, validade } from './numeros.js';
+import { barras } from './etiqueta.js';
 
 const aqui = p => new URL(p, import.meta.url).href;
 let codigos = null, numeros = null;
@@ -36,55 +37,58 @@ function abreNumeros() {
   })().catch(e => { numeros = null; throw e; });
 }
 
-const FORMATOS = ['QRCode', 'Code128', 'Code39', 'ITF', 'Codabar', 'DataMatrix', 'EAN13'];
-const OPC = { formats: FORMATOS, tryHarder: true, tryRotate: true, tryInvert: false, tryDownscale: true, maxNumberOfSymbols: 4 };
-
-// Gira a foto em tons de cinza. O código da etiqueta é uma faixa baixa e comprida: torto mais de 6 graus,
-// nenhuma linha reta passa por todas as barras. Por isso o leitor tenta também alguns ângulos.
-function gira(img, graus) {
-  const t = graus * Math.PI / 180, co = Math.cos(t), se = Math.sin(t), w = img.width, h = img.height, d = img.data, o = new Uint8ClampedArray(w * h * 4), cx = w / 2, cy = h / 2;
-  for (let y = 0, k = 0; y < h; y++) for (let x = 0; x < w; x++, k += 4) {
-    const X = (x - cx) * co - (y - cy) * se + cx, Y = (x - cx) * se + (y - cy) * co + cy, x0 = X | 0, y0 = Y | 0; o[k + 3] = 255;
-    if (X < 0 || Y < 0 || x0 >= w - 1 || y0 >= h - 1) { o[k] = o[k + 1] = o[k + 2] = 128; continue; }
-    const i = (y0 * w + x0) * 4, j = i + w * 4, fx = X - x0, fy = Y - y0, g = q => (d[q] * 77 + d[q + 1] * 150 + d[q + 2] * 29) >> 8;
-    o[k] = o[k + 1] = o[k + 2] = (g(i) * (1 - fx) + g(i + 4) * fx) * (1 - fy) + (g(j) * (1 - fx) + g(j + 4) * fx) * fy;
-  }
-  return { data: o, width: w, height: h };
-}
-async function leCodigos(img, giros) {
+async function leCodigos(img) {
   await abreCodigos();
-  for (const g of giros || [0]) {
-    const q = g ? gira(img, g) : img, r = await readBarcodes(new ImageData(q.data, q.width, q.height), OPC), l = r.filter(z => z.isValid && z.text);
-    if (l.length) return l.map(z => ({ t: z.text, f: String(z.format), p: g ? null : z.position }));
-  }
-  return [];
+  const r = await readBarcodes(new ImageData(img.data, img.width, img.height), { formats: ['QRCode'], tryHarder: true, tryRotate: true, tryInvert: false, tryDownscale: true, maxNumberOfSymbols: 4 });
+  return r.filter(z => z.isValid && z.text).map(z => z.text);
 }
 
-async function linha(N, img, c, giro) {
-  const p = recorta(img, c, giro), s = await N.rec.run({ [N.rec.inputNames[0]]: new N.ort.Tensor('float32', p.dados, [1, 3, p.A, p.W]) }), o = s[N.rec.outputNames[0]];
+async function linha(N, img, c, giro, max, larga) {
+  const p = recorta(img, c, giro, max, larga), s = await N.rec.run({ [N.rec.inputNames[0]]: new N.ort.Tensor('float32', p.dados, [1, 3, p.A, p.W]) }), o = s[N.rec.outputNames[0]];
   return texto(o.data, o.dims[1], o.dims[2], N.letras);
 }
-async function leNumeros(img, { lado = 736, ate = 2500, tudo = false } = {}) {
-  const N = await abreNumeros(), t0 = performance.now(), p = prepara(img, lado), s = await N.det.run({ [N.det.inputNames[0]]: new N.ort.Tensor('float32', p.dados, [1, 3, p.H, p.W]) });
-  const cx = caixas(s[N.det.outputNames[0]].data, p), t1 = performance.now(), l = []; let e = entende(l);
-  // Frases compridas ficam por último; entre as outras, primeiro as de letra maior e as que estão em pé (a faixa do CII)
-  const peso = c => (c.w / c.h > 22 ? 0 : 1) * c.h * (Math.abs(c.t) > .8 ? 1.6 : 1); cx.sort((a, b) => peso(b) - peso(a));
-  for (const c of cx) {
-    if (!tudo && l.length && ((e.cii && e.validade) || performance.now() - t1 > ate)) break;
-    let m = await linha(N, img, c, 0);
-    // texto em pé ou de cabeça para baixo: tenta o outro sentido e fica com o melhor
-    if (Math.abs(c.t) > .8 ? m.conf < .93 : m.conf < .6) { const v = await linha(N, img, c, Math.PI); if (v.conf * Math.min(v.t.length, 6) > m.conf * Math.min(m.t.length, 6)) m = v; }
-    if (m.t && m.conf > .5) { l.push({ ...m, cx: c.cx, cy: c.cy, w: c.w, h: c.h, a: c.t }); e = entende(l); }
+// A linha encostada no código de barras: a etiqueta diz ali o tipo, a carga e o CII. Endireitada e lida de perto, sai inteira.
+// O número é lido mais duas vezes, sozinho e em recortes diferentes: só vale quando as duas dizem o mesmo e quando sobra papel depois dele.
+// Se a imagem acaba logo depois do número, ele pode continuar fora dela: cortado.
+async function leEtiqueta(N, img) {
+  const r = { cii: '', tipo: '', carga: '', cortado: false };
+  for (const b of barras(img)) {
+    const cima = Math.sin(b.t) > 0 ? Math.PI : 0;   // quase sempre a linha se lê de baixo para cima
+    for (const giro of [cima, cima + Math.PI]) {
+      const t = b.t + giro, tb = b.b + giro, onde = (u, v) => ({ cx: b.cx + u * b.w * Math.cos(t) - v * b.h * Math.sin(tb), cy: b.cy + u * b.w * Math.sin(t) + v * b.h * Math.cos(tb) });
+      // de u0 a u1, em comprimentos do código a partir do meio dele; alto e sobe, em alturas das barras
+      const le = async (u0, u1, alto, sobe, larga) => {
+        const m = await linha(N, img, { ...onde((u0 + u1) / 2, sobe - (1 + alto) / 2), t, b: tb, w: (u1 - u0) * b.w, h: alto * b.h }, 0, 1280, larga);
+        return { ...m, ...daFaixa(m.t), em: k => u0 + m.pos[k] * (u1 - u0) };
+      };
+      const a = await le(-1, .8, 1.25, 0, 1); if (a.onde < 0 && !(a.tipo && a.carga)) continue;
+      r.tipo = a.tipo; r.carga = a.carga; if (a.onde < 0) return r;
+      const u0 = a.em(a.onde) - .05, u1 = Math.max(u0 + .67, a.em(a.t.length - 1) + .2), x = await le(u0, u1, 1.4, .04, 1), y = x.firme ? await le(u0, u1, 1.2, -.06, 1.3) : x;
+      if (!y.firme || x.cii !== y.cii) return r;
+      const { cx, cy } = onde(y.em(y.t.length - 1) + .055, -.6); if (cx < 2 || cy < 2 || cx > img.width - 3 || cy > img.height - 3) r.cortado = true; else r.cii = y.cii;
+      return r;
+    }
   }
-  return { linhas: l, ...e, ms: { acha: Math.round(t1 - t0), le: Math.round(performance.now() - t1), caixas: cx.length } };
+  return r;
+}
+// A validade vem em letra grande no meio da etiqueta: "ABR - 2027". Procura o texto na imagem inteira e lê do maior para o menor.
+async function leValidade(N, img, lado) {
+  const p = prepara(img, lado), s = await N.det.run({ [N.det.inputNames[0]]: new N.ort.Tensor('float32', p.dados, [1, 3, p.H, p.W]) }), t0 = performance.now();
+  const cx = caixas(s[N.det.outputNames[0]].data, p).filter(c => c.w < 14 * c.h).sort((a, b) => b.h - a.h);
+  for (const c of cx) {
+    const m = await linha(N, img, c), v = validade(m.t); if (v && m.conf > .7) return v;
+    if (performance.now() - t0 > 1500) break;
+  }
+  return '';
 }
 
 onmessage = async ({ data: m }) => {
   try {
     let r = null;
     if (m.op === 'abre') await (m.parte === 'numeros' ? abreNumeros() : abreCodigos());
-    else if (m.op === 'codigos') r = await leCodigos(m.img, m.giros);
-    else if (m.op === 'numeros') r = await leNumeros(m.img, m.op2);
+    else if (m.op === 'codigos') r = await leCodigos(m.img);
+    else if (m.op === 'etiqueta') r = await leEtiqueta(await abreNumeros(), m.img);
+    else if (m.op === 'validade') r = await leValidade(await abreNumeros(), m.img, m.lado);
     postMessage({ op: 'pronto', id: m.id, r });
   } catch (e) { postMessage({ op: 'erro', id: m.id, erro: String(e && e.message || e) }); }
 };
