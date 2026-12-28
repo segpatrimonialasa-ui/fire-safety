@@ -1,11 +1,11 @@
 /* Fire Safety 2.0 — service worker: guarda o app no tablet para abrir sem internet.
    Ao publicar uma nova versão do app, aumente o número abaixo. */
 const VERSAO = 'fs2-v1.25.0';
-// Os arquivos de terceiros do leitor da câmera (pasta leitor/) pesam 22 MB e quase nunca mudam: ficam guardados à parte, na primeira
-// vez que são usados, e continuam no aparelho quando o app muda de versão. Se algum deles mudar, aumente este número.
-// Os três feitos para este app (leitor.js, numeros.js e etiqueta.js) acompanham a versão, na lista abaixo.
+// O leitor de QR da câmera (pasta leitor/zxing, de terceiros) pesa 1 MB e quase nunca muda: fica guardado à parte, na primeira
+// vez que é usado, e continua no aparelho quando o app muda de versão. Se ele mudar, aumente este número.
+// leitor/leitor.js, feito para este app, acompanha a versão, na lista abaixo.
 const LEITOR = 'fsleitor-1';
-const ARQUIVOS = ['./', 'index.html', 'app.js', 'proximo.js', 'desenhos.js', 'camera.js', 'leitor/leitor.js', 'leitor/numeros.js', 'leitor/etiqueta.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'emblema.webp', 'logo.webp', 'sp.webp', 'fontes/inter.woff2', 'fontes/archivo.woff2'];
+const ARQUIVOS = ['./', 'index.html', 'app.js', 'proximo.js', 'desenhos.js', 'camera.js', 'leitor/leitor.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'emblema.webp', 'logo.webp', 'sp.webp', 'fontes/inter.woff2', 'fontes/archivo.woff2'];
 
 self.addEventListener('install', e => {
   // sempre da internet, sem passar pela cópia do navegador: senão a versão nova poderia nascer com um arquivo antigo
@@ -13,7 +13,10 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => (k.startsWith('fs2-') && k !== VERSAO) || (k.startsWith('fsleitor-') && k !== LEITOR)).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => (k.startsWith('fs2-') && k !== VERSAO) || (k.startsWith('fsleitor-') && k !== LEITOR)).map(k => caches.delete(k))))
+    // a leitura da etiqueta saiu do app em 28/12: devolve ao aparelho os 21 MB que ela ocupava
+    .then(() => caches.open(LEITOR)).then(c => c.keys().then(L => Promise.all(L.filter(r => !r.url.includes('/zxing/')).map(r => c.delete(r)))))
+    .then(() => self.clients.claim()));
 });
 
 self.addEventListener('message', e => { if (e.data === 'ativar') self.skipWaiting(); });
