@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.25.0';
+const VERSAO = '1.26.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -1112,7 +1112,7 @@ function vLes() {
 function textoReinc(n) {
   const r = reincDe(n);
   if (!Object.keys(r).length) return 'Sem ocorrências nos últimos 12 meses';
-  return Object.entries(r).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)} <b>${v}x</b>`).join(' · ');
+  return Object.entries(r).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(nomeNc(k, ehAlta(S.les.get(+n))))} <b>${v}x</b>`).join(' · ');
 }
 // Não conforme só vira conforme com a correção registrada (regra do Samuel, 22/12; vale também no banco 1.10).
 // Vencido ou usado: só com a troca do extintor (pedido dele, 23/12). Outros motivos: marcar o que foi corrigido.
@@ -1143,9 +1143,15 @@ function abertasLe() {
 }
 // nome curto de cada item da lista de não conformidades; item novo aparece com o próprio nome
 const ASSUNTOS = [[/^LE - Local/i, 'LE não existe'], [/^extintor vencido/i, 'Vencidos', 'Vencido'], [/^extintor usado/i, 'Usados', 'Usado'], [/fora do local/i, 'Fora do local'], [/^falta extintor|não está no local/i, 'Não está no local'], [/obstru/i, 'Local obstruído'],
-  [/placa/i, 'Falta placa'], [/suporte.*ch[aã]o/i, 'Falta suporte de chão'], [/suporte/i, 'Falta suporte de parede'], [/falta.*pintura/i, 'Falta pintura no piso'], [/pintura/i, 'Pintura do piso apagada'], [/lacre/i, 'Lacre'], [/manômetro/i, 'Manômetro'], [/mangueira|bico/i, 'Mangueira ou bico'], [/rótulo/i, 'Rótulo']];
+  [/placa/i, 'Falta placa'], [/suporte.*ch[aã]o/i, 'Falta suporte de chão'], [/suporte/i, 'Falta suporte de parede'], [/falta.*pintura/i, 'Falta pintura no piso'], [/pintura/i, 'Pintura do piso apagada'], [/lacre/i, 'Lacre'], [/manômetro/i, 'Manômetro'], [/mangueira|bico/i, 'Mangueira, bico ou difusor', 'Mangueira ou bico'], [/rótulo/i, 'Rótulo']];
 const assunto = (x, um) => { const a = ASSUNTOS.find(([r]) => r.test(x)); return a ? (um && a[2]) || a[1] : x; };
 const VENC_NC = x => /^extintor vencido/i.test(x);
+/* Baixa pressão = pó (ABC e BC) e água; alta pressão = CO² (pedido do Samuel, 28/12). Cada uma tem o seu desenho, a sua lista e o seu
+   gráfico, só com os itens que existem naquele extintor. Quem decide é o nome do item, para valer também no que o Admin criar depois. */
+const ehAlta = l => /^co/i.test(String((l && l.tipo) || '').trim());
+const valeNc = (t, alta) => !(alta ? /man[oô]metro/i : /difusor|\bco[2²]|\bpes(o|agem)\b/i).test(t);
+const nomeNc = (t, alta) => alta ? String(t).replace(/\bbico\b/i, 'difusor') : t; // o nome gravado é um só; no CO² a ponta da mangueira é o difusor
+const nomesNc = (L, l) => (L || []).map(t => nomeNc(t, ehAlta(l))).join(', ');
 const mesmoNc = (x, y) => x === y || assunto(x) === assunto(y);
 const reincAb = (n, it) => reincNc(n).filter(([k, v]) => v >= 2 && it.includes(k));
 const diasTx = d => d < 1 ? 'hoje' : d === 1 ? 'há 1 dia' : d < 60 ? `há ${d} dias` : d < 730 ? `há ${Math.floor(d / 30.44)} meses` : `há ${Math.floor(d / 365.25)} anos`;
@@ -1184,7 +1190,7 @@ function vTratLe() {
 function linhaTratLe(l, at, it, d) {
   const re = reincAb(l.numero, it), vz = x => { const r = re.find(([k]) => k === x); return r ? ` ${r[1]}x` : ''; }, pt = relTro(l.numero).length;
   const fila = S.fila.some(f => (f.tipo === 'insp' || f.tipo === 'troca') && f.dados.le === l.numero), b = S.q ? buscaLe(S.q)(l) : 0, pCii = b === 2 || b === 3 || (S.por === 'cii' && l.cii) ? `<b>CII ${esc(l.cii)}</b> · ` : '';
-  const tx = at === 'av' ? '' : [...new Set(it.slice().sort((x, y) => mesmoNc(y, at) - mesmoNc(x, at)).map(x => assunto(x, true) + (at === 'rc' ? vz(x) : '') + (!VENC_NC(x) ? '' : vencido(l) ? ' desde ' + fValidade(mesMais(mesValidade(l.validade), 1)) : l.validade ? ` na inspeção (validade ${fValidade(l.validade)} no cadastro)` : '')))].join(' · ');
+  const tx = at === 'av' ? '' : [...new Set(it.slice().sort((x, y) => mesmoNc(y, at) - mesmoNc(x, at)).map(x => nomeNc(assunto(x, true), ehAlta(l)) + (at === 'rc' ? vz(x) : '') + (!VENC_NC(x) ? '' : vencido(l) ? ' desde ' + fValidade(mesMais(mesValidade(l.validade), 1)) : l.validade ? ` na inspeção (validade ${fValidade(l.validade)} no cadastro)` : '')))].join(' · ');
   const quando = at === 'av' ? (mesValidade(l.validade) === mesDe(Date.now()) ? 'este mês' : 'mês que vem') : d === '9' || (vencido(l) && at !== 'rc') ? '' : diasTx(difDias(d, hojeIso()));
   return comAcao(`<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${pCii}${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${tx ? `<span class="sub red">${esc(tx)}</span>` : ''}</span>` +
     `<span class="r">${quando ? `<span class="ha">${quando}</span>` : ''}${re.length && at !== 'rc' ? '<span class="q">reincidente</span>' : ''}${pt ? '<span class="q">troca pedida</span>' : ''}${fila ? '<span class="q">na fila</span>' : ''}</span></button>`, at === 'av' ? '' : acaoLe(l.numero));
@@ -1212,10 +1218,10 @@ function abrirLe(n, v) { // v = resultado já escolhido
   const l = S.les.get(n); if (!l) return;
   const e = indice().porLe.get(n);
   let sit = '';
-  if (e && e.ultima) sit = `${fDataHora(e.ultima.feito_em)}${e.ultima.tipos && e.ultima.tipos.length ? ' · ' + esc(e.ultima.tipos.join(', ')) : ''}${e.n > 1 ? ` · ${e.n - 1} reinspeç${e.n > 2 ? 'ões' : 'ão'}` : ''}`;
+  if (e && e.ultima) sit = `${fDataHora(e.ultima.feito_em)}${e.ultima.tipos && e.ultima.tipos.length ? ' · ' + esc(nomesNc(e.ultima.tipos, l)) : ''}${e.n > 1 ? ` · ${e.n - 1} reinspeç${e.n > 2 ? 'ões' : 'ão'}` : ''}`;
   else if (e && e.ag) sit = `Desde ${fData(e.ag.feito_em)}${e.ag.motivo ? ' · ' + esc(e.ag.motivo) : ''}`;
   const est = situar(n), ult = ultimoRegistro(n), reinsp = !!(e && e.ultima), um = !reinsp && !impede(est);
-  if (ult && !reinsp) sit = (sit ? sit + '<br>' : '') + `Último registro: ${nomeSit(ult.status)} em ${fData(ult.feito_em)}${ult.tipos && ult.tipos.length ? ' · ' + esc(ult.tipos.join(', ')) : ''}`;
+  if (ult && !reinsp) sit = (sit ? sit + '<br>' : '') + `Último registro: ${nomeSit(ult.status)} em ${fData(ult.feito_em)}${ult.tipos && ult.tipos.length ? ' · ' + esc(nomesNc(ult.tipos, l)) : ''}`;
   const hoje = mesDe(Date.now()), rl = S.selRel, pt = relTro(n);
   if (rl.length) sit = 'Relato da área, ainda sem atendimento' + (sit ? '<br>' + (reinsp ? nomeSit(e.ultima.status) + ' em ' : '') + sit : '');
   const sel = stLe(n), selTx = sel === 'ok' ? 'Conforme' : sel === 'pe' ? 'Pendente em ' + nomeMes(hoje).split(' ')[0] : stTx[sel];
@@ -1247,7 +1253,7 @@ const exigeCorrecao = () => corrigir(S.selVenc, S.prevNc);
 function detalhe(v) {
   S.sel = v;
   document.querySelectorAll('.opt').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-checked', b.dataset.v === v); });
-  const n = $('salvarInsp').dataset.n, x = v === 'ok' ? exigeCorrecao() : {itens: []}, bt = $('salvarInsp');
+  const n = $('salvarInsp').dataset.n, l = S.les.get(+n), alta = ehAlta(l), x = v === 'ok' ? exigeCorrecao() : {itens: []}, bt = $('salvarInsp');
   const reg = document.querySelector('.sheet:not(.sai) .reg'); reg.classList.remove('um');
   S.dz = null; bt.textContent = 'Salvar inspeção'; bt.classList.remove('verde');
   $('salvarInsp').classList.toggle('hide', !!x.troca);
@@ -1256,30 +1262,32 @@ function detalhe(v) {
       (S.selVenc ? `<button class="sec full" type="button" data-act="corrigirVal" data-n="${n}">Validade errada no cadastro</button>` : '');
     return;
   }
-  let h = '';
+  let h = '', tipos = x.itens;
   if (v === 'ok') {
     if (S.selRel.length) h += `<span class="lb">Relato da área: ${esc(problemasDe(S.selRel).join(', '))}</span><div class="checks dois"><label class="ck"><input type="radio" name="relRes" value="corrigido">Problema corrigido</label><label class="ck"><input type="radio" name="relRes" value="nao_encontrado">Problema não encontrado</label></div>`;
-    if (x.itens.length) h += `<span class="lb">O que foi corrigido</span>${abasNc()}<div class="checks nomes">${x.itens.map(t => `<label class="ck"><input type="checkbox" name="corr" value="${esc(t)}">${FORA_LOCAL(t) ? 'Extintor voltou ao local' : esc(t)}</label>`).join('')}</div>`;
+    if (x.itens.length) h += `<span class="lb">O que foi corrigido</span>${abasNc()}<div class="checks nomes">${x.itens.map(t => `<label class="ck"><input type="checkbox" name="corr" value="${esc(t)}">${FORA_LOCAL(t) ? 'Extintor voltou ao local' : esc(nomeNc(t, alta))}</label>`).join('')}</div>`;
   }
   if (v === 'nc') {
     const tv = S.selVenc ? TIPO_VENCIDO() : null, ab = S.prevNc ? S.prevNc.tipos : [];
-    const marcados = new Set(ab.concat(problemasDe(S.selRel).map(p => REL_NC[p] || p).filter(t => tv || !VENC_NC(t)))); // com a validade em dia, "vencido" passa pela trava
+    const rel = problemasDe(S.selRel).map(p => REL_NC[p] || p), marcados = new Set(ab.concat(rel.filter(t => tv || !VENC_NC(t)))); // com a validade em dia, "vencido" passa pela trava
+    tipos = tiposNc(l, ab, rel);
     if (S.selRel.length) h += `<p class="note">Ao salvar, o relato da área fica confirmado.</p>`;
     if (tv) marcados.add(tv);
-    h += `<span class="lb">Qual é o problema?</span>${ab.length ? '<p class="note" style="margin:-4px 0 10px">O que está em aberto já vem marcado. Desmarque só o que foi corrigido.</p>' : ''}${abasNc()}<div class="checks nomes">${tiposNc(S.les.get(+n), ab).map(t => { const a = ab.includes(t); return `<label class="ck"><input type="checkbox" value="${esc(t)}"${marcados.has(t) ? ' checked' : ''}${a || t === tv ? ' data-ab="1"' : ''}><span>${esc(t)}${a ? `<small>Em aberto desde ${fData(S.prevNc.feito_em).slice(0, 5)}</small>` : ''}</span></label>${FORA_LOCAL(t) ? `<div class="loc${marcados.has(t) ? '' : ' hide'}"><label>Local encontrado${a ? ' (opcional)' : ''}<input class="in" data-loc="${a ? '' : '1'}" maxlength="120" autocomplete="off"></label>${FALTA_LOCAL(t) ? '<label class="ck"><input type="checkbox" class="nao">Não foi encontrado</label>' : ''}</div>` : ''}`; }).join('')}</div>`;
+    h += `<span class="lb">Qual é o problema?</span>${ab.length ? '<p class="note" style="margin:-4px 0 10px">O que está em aberto já vem marcado. Desmarque só o que foi corrigido.</p>' : ''}${abasNc()}<div class="checks nomes">${tipos.map(t => { const a = ab.includes(t); return `<label class="ck"><input type="checkbox" value="${esc(t)}"${marcados.has(t) ? ' checked' : ''}${a || t === tv ? ' data-ab="1"' : ''}><span>${esc(nomeNc(t, alta))}${a ? `<small>Em aberto desde ${fData(S.prevNc.feito_em).slice(0, 5)}</small>` : ''}</span></label>${FORA_LOCAL(t) ? `<div class="loc${marcados.has(t) ? '' : ' hide'}"><label>Local encontrado${a ? ' (opcional)' : ''}<input class="in" data-loc="${a ? '' : '1'}" maxlength="120" autocomplete="off"></label>${FALTA_LOCAL(t) ? '<label class="ck"><input type="checkbox" class="nao">Não foi encontrado</label>' : ''}</div>` : ''}`; }).join('')}</div>`;
     h += `<span class="lb">Foto (opcional)</span><div class="photo"><label class="sec" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Tirar ou escolher foto<input id="foto" type="file" accept="image/*" capture="environment" class="hide"></label><span id="fotoPrev"></span></div>`;
   }
   if (v === 'ag') h += `<span class="lb">Motivo</span><div class="checks">${S.motivos.map(t => `<label class="ck"><input type="radio" name="mot" value="${esc(t)}">${esc(t)}</label>`).join('')}</div>`;
   h += `<div class="fld"><label for="obs">Observação (opcional)</label><textarea class="in" id="obs" rows="2" maxlength="500"></textarea></div>`;
   $('det').innerHTML = h;
   bt.disabled = false;
-  if (v === 'nc' || x.itens.length) desenhoNc(S.les.get(+n), v === 'nc' ? tiposNc(S.les.get(+n), S.prevNc ? S.prevNc.tipos : []) : x.itens);
+  if (v === 'nc' || x.itens.length) desenhoNc(l, tipos);
   if (reg.offsetHeight) reg.scrollIntoView({block: 'start', behavior: semMovimento() ? 'auto' : 'smooth'}); // o desenho e o botão cabem na mesma tela
 }
 /* ------------------------------------------------------------------ problema pelo desenho ou pelo nome (pedido do Samuel, 25/12)
    O desenho e a lista mexem nas mesmas caixas: as regras e a gravação são as mesmas de sempre. A escolha entre os dois fica no aparelho. */
 const PINTURA = t => /pintura/i.test(t);
-const tiposNc = (l, ab) => [...new Set(S.ncTipos.concat(ab))].filter(t => ab.includes(t) || !(PINTURA(t) && l.piso === false)); // local que não exige pintura no piso
+// só o que existe neste extintor e neste local. O que já está em aberto ou veio no relato da área aparece sempre
+const tiposNc = (l, ab, rel) => [...new Set(S.ncTipos.concat(ab))].filter(t => ab.includes(t) || rel.includes(t) || ((!l.tipo || valeNc(t, ehAlta(l))) && !(PINTURA(t) && l.piso === false)));
 const NORMA_PISO = 'A IT 15 dos Bombeiros pede a pintura em garagem, fabricação, depósito, movimentação de mercadorias e grande varejo.';
 const ncPorNome = () => { try { return localStorage.getItem('fs-nc') === 'nome'; } catch (_) { return false; } };
 const NC_VER = [['', 'No desenho'], ['nome', 'Pelo nome']];
@@ -1292,7 +1300,7 @@ function verNc(modo) {
 }
 function mostrarNc() { const nome = ncPorNome(); $('dz').classList.toggle('hide', nome); document.querySelector('#det .nomes').classList.toggle('so', !nome); if (S.dz) S.dz.pinta(); }
 function desenhoNc(l, tipos) {
-  const bt = $('salvarInsp'), ok = S.sel === 'ok', desde = S.prevNc ? 'desde ' + fData(S.prevNc.feito_em).slice(0, 5) : '';
+  const bt = $('salvarInsp'), ok = S.sel === 'ok', alta = ehAlta(l), desde = S.prevNc ? 'desde ' + fData(S.prevNc.feito_em).slice(0, 5) : '';
   const marcas = () => tipos.map(caixaNc).filter(i => i && i.checked);
   const rodape = () => { // o botão diz o que vai acontecer
     if (ok) return;
@@ -1303,14 +1311,15 @@ function desenhoNc(l, tipos) {
   const fora = () => !ok && tipos.some(t => FALTA_LOCAL(t) && caixaNc(t).checked), noExt = ['mangueira', 'validade', 'rotulo', 'lacre', 'manometro'];
   const semPiso = async () => { await gravarLe(l.numero, {piso: false}); toast(`Anotado: o LE ${l.numero} não exige pintura no piso.`, 4000); sincronizar(); if (S.sel === 'nc' && $('dz')) { const m = marcas().map(i => i.value); detalhe('nc'); document.querySelectorAll('#det .nomes>.ck>input').forEach(c => { if (c.checked !== m.includes(c.value)) c.click(); }); } };
   const Q = DZ.quadro($('dz'), {
-    def: DZ.defExt(l.tipo), svg: DZ.extintor({tipo: l.tipo || '', validade: l.validade ? fValidade(l.validade) : ''}), itens: tipos.map(t => [t, DZ.parteExt(t), assunto(t, true)]),
+    def: DZ.defExt(l.tipo), svg: DZ.extintor({tipo: l.tipo || '', validade: l.validade ? fValidade(l.validade) : ''}), leg: l.tipo ? [alta ? 'Alta pressão' : 'Baixa pressão', `${DZ.agente(l.tipo)} ${fCarga(l)}`.trim()] : null,
+    itens: tipos.map(t => [t, DZ.parteExt(t), nomeNc(assunto(t, true), alta)]),
     ler: t => { const c = caixaNc(t), ab = ok || c.dataset.ab; return ok ? (c.checked ? {e: 'certo', s: 'corrigido'} : {e: 'ruim', s: desde}) : c.checked ? {e: 'ruim', s: ab && t !== TIPO_VENCIDO() ? desde : ''} : c.dataset.ab ? {e: 'certo', s: 'corrigido'} : {e: '', s: ''}; },
     tocar: t => { vibrar(12); caixaNc(t).click(); },
     trava: k => fora() && noExt.includes(k),
     mais: ehGestor() && S.b124 && !ok && l.piso == null ? {piso: {nota: NORMA_PISO, acoes: [['Este local não exige', semPiso]]}} : {},
     classe: () => ({sem: fora(), obst: !ok && tipos.some(t => /obstru/i.test(t) && caixaNc(t).checked)}),
   });
-  S.dz = {pinta: () => { Q.pinta(); rodape(); const m = $('ncSel'); if (m) m.textContent = ok ? '' : marcas().map(i => i.value).join('. ') + (marcas().length ? '.' : 'Toque na parte com problema, no desenho ou no nome.'); }};
+  S.dz = {pinta: () => { Q.pinta(); rodape(); const m = $('ncSel'); if (m) m.textContent = ok ? '' : marcas().map(i => nomeNc(i.value, alta)).join('. ') + (marcas().length ? '.' : 'Toque na parte com problema, no desenho ou no nome.'); }};
   if (!ok) $('dz').insertAdjacentHTML('beforeend', '<p class="note" id="ncSel" aria-live="polite"></p>');
   mostrarNc();
 }
@@ -1557,7 +1566,7 @@ function vRonda() {
 }
 function cartaoLe(n) {
   const l = S.les.get(n), e = estadoLe(n), imp = impede(e), u = ultimaDoMes(n), ult = ultimoRegistro(n), pt = relTro(n).length > 0, feita = u && !e.rel.length;
-  const reg = ult && `${nomeSit(ult.status)} em ${fData(ult.feito_em)}${(ult.tipos || []).length ? ': ' + ult.tipos.join(', ') : ''}`, dado = `data-n="${n}"`;
+  const reg = ult && `${nomeSit(ult.status)} em ${fData(ult.feito_em)}${(ult.tipos || []).length ? ': ' + nomesNc(ult.tipos, l) : ''}`, dado = `data-n="${n}"`;
   const itens = [...(feita || imp ? [] : [['Conforme com observação', 'registrarOk']]), ...(temCamera() ? [['Conferir a etiqueta', 'conferirEtq']] : []), ...(S.b112 ? [['Trocar extintor', 'trocarLe']] : []), ['Editar dados', 'editarLe'], ...(veHist() ? [['Histórico', 'historico']] : []), ['Ver a ficha', 'abrirFicha']];
   return `<div class="rd-n"><div><span class="rot">LE</span><span class="gr">${n}</span><p class="on">${esc(l.area || 'Área não informada')}<br>${esc(l.localizacao || 'Localização não informada')}</p></div>${DZ ? DZ.extintor({tipo: l.tipo || '', validade: l.validade ? fValidade(l.validade) : ''}) : ''}</div>` +
     `<dl class="rd-d"><dt>Extintor</dt><dd>${l.tipo ? esc(l.tipo) + ' ' + esc(fCarga(l)) : 'Não informado'}${l.cii ? ' · CII ' + esc(l.cii) : ''}</dd><dt>Validade</dt><dd>${txValidade(l, e.valOk)}</dd>` +
@@ -1656,14 +1665,14 @@ async function salvarInspecao(n, btn) {
     if (S.selRel.length && !rr) { toast('Informe se o problema relatado pela área foi corrigido ou não foi encontrado.'); return; }
     if (S.selRel.length) relRes = rr.value;
     corrigidos = [...document.querySelectorAll('#det input[name=corr]:checked')].map(i => i.value);
-    const falta = x.itens.filter(t => !corrigidos.includes(t));
-    if (falta.length) { toast('Marque cada item corrigido ou registre como não conforme. Falta: ' + falta.join(', ') + '.', 5000); return; }
-    auto = [corrigidos.length ? 'Corrigido: ' + corrigidos.join(', ') : '', relRes ? `Relato da área (${problemasDe(S.selRel).join(', ')}): ${relRes === 'corrigido' ? 'corrigido' : 'não encontrado'}` : ''].filter(Boolean).join(' · ');
+    const falta = x.itens.filter(t => !corrigidos.includes(t)), l = S.les.get(n);
+    if (falta.length) { toast('Marque cada item corrigido ou registre como não conforme. Falta: ' + nomesNc(falta, l) + '.', 5000); return; }
+    auto = [corrigidos.length ? 'Corrigido: ' + nomesNc(corrigidos, l) : '', relRes ? `Relato da área (${problemasDe(S.selRel).join(', ')}): ${relRes === 'corrigido' ? 'corrigido' : 'não encontrado'}` : ''].filter(Boolean).join(' · ');
   }
   if (S.sel === 'nc') {
     tipos = [...document.querySelectorAll('#det input[type=checkbox]:checked:not(.nao)')].map(i => i.value); if (!tipos.length) { toast(S.prevNc ? 'Se tudo foi corrigido, registre como conforme.' : 'Marque ao menos um tipo de não conformidade.', 4000); return; }
     corrigidos = (S.prevNc ? S.prevNc.tipos : []).filter(t => !tipos.includes(t));
-    if (corrigidos.length) auto = 'Corrigido: ' + corrigidos.join(', ');
+    if (corrigidos.length) auto = 'Corrigido: ' + nomesNc(corrigidos, S.les.get(n));
     const locs = []; // por onde o extintor andou
     for (const b of document.querySelectorAll('#det .loc:not(.hide)')) {
       const c = b.querySelector('[data-loc]'), onde = c.value.trim().replace(/\s+/g, ' '), nao = c.disabled;
@@ -1891,7 +1900,7 @@ async function historico(n) {
     const nomeSt = {ok: 'Conforme', nc: 'Não conforme', ag: 'Aguardando inspeção'};
     d.firstChild.innerHTML = cab('Histórico', 'LE ' + n) +
       `<div class="rec"><b>Reincidência (12 meses)</b><br>${textoReinc(n)}</div>` +
-      `<h3 style="font-size:18px;margin-bottom:6px">Inspeções</h3><ul class="tl">${(r.inspecoes || []).map(i => `<li${local.size ? ' class="gp"' : ''}><b>${nomeSt[i.status]}</b>${i.tipos && i.tipos.length ? ' · ' + esc(i.tipos.join(', ')) : ''}${i.motivo ? ' · ' + esc(i.motivo) : ''}${i.obs ? '<br>' + esc(i.obs) : ''}<small>${fDataHora(i.feito_em)} · ${esc(nomeDe(i.inspetor))}${atraso(i)}</small>${localInsp(local.get(i.feito_em))}</li>`).join('') || '<li>Nenhuma inspeção registrada.</li>'}</ul>` +
+      `<h3 style="font-size:18px;margin-bottom:6px">Inspeções</h3><ul class="tl">${(r.inspecoes || []).map(i => `<li${local.size ? ' class="gp"' : ''}><b>${nomeSt[i.status]}</b>${i.tipos && i.tipos.length ? ' · ' + esc(nomesNc(i.tipos, S.les.get(+n))) : ''}${i.motivo ? ' · ' + esc(i.motivo) : ''}${i.obs ? '<br>' + esc(i.obs) : ''}<small>${fDataHora(i.feito_em)} · ${esc(nomeDe(i.inspetor))}${atraso(i)}</small>${localInsp(local.get(i.feito_em))}</li>`).join('') || '<li>Nenhuma inspeção registrada.</li>'}</ul>` +
       (r.trocas ? `<h3 style="font-size:18px;margin-bottom:6px">Trocas de extintor</h3><ul class="tl">${r.trocas.map(t => `<li><b>${MOT_TROCA[t.motivo] || 'Troca'}</b>${t.solicitante ? ' · ' + QUEM_TROCA[t.solicitante] + (t.sigla ? ' (' + esc(t.sigla) + ')' : '') : ''}<br>CII ${esc((t.antes && t.antes.cii) || 'não informado')} → ${esc(t.cii)} · ${esc(t.tipo || '')} ${esc(fCarga(t))} · validade ${fValidade(t.validade)}${t.obs ? '<br>' + esc(t.obs) : ''}<small>${fDataHora(t.feito_em)} · ${esc(nomeDe(t.inspetor))}${atraso(t)}</small></li>`).join('') || '<li>Nenhuma troca registrada.</li>'}</ul>` : '') +
       histRelatos(r.relatos) +
       `<h3 style="font-size:18px;margin-bottom:6px">Alterações de cadastro</h3><ul class="tl">${(r.alteracoes || []).map(a => `<li><b>${esc(a.campo === 'piso' ? 'pintura no piso' : a.campo)}</b>: ${esc(valorAnt(a, 'antes'))} → ${esc(valorAnt(a, 'depois'))}<small>${fDataHora(a.em)} · ${esc(nomeDe(a.por))}</small></li>`).join('') || '<li>Nenhuma alteração registrada.</li>'}</ul>`;
@@ -2254,6 +2263,23 @@ function mesesPainel(ano) {
   return [...s].sort().reverse();
 }
 const mesPainel = () => { const ms = mesesPainel(anoPainel()); return ms.includes(S.pmes) ? S.pmes : ms[0]; };
+/* Não conformidade por motivo em dois gráficos, baixa e alta pressão, na mesma escala (pedido do Samuel, 28/12).
+   C[0] = baixa, C[1] = alta: LEs inspecionados, LEs não conformes e LEs por motivo. O mesmo LE conta uma vez em cada motivo */
+const PRESSAO = [['Não conformidade em baixa pressão', 'Pó e água'], ['Não conformidade em alta pressão', 'CO²']];
+const contaPressao = () => PRESSAO.map(() => ({insp: 0, nc: 0, mot: {}}));
+function somaPressao(C, l, nc, tipos) {
+  const alta = ehAlta(l), c = C[+alta]; c.insp++; if (!nc) return;
+  c.nc++; new Set([...tipos].map(t => nomeNc(assunto(t, true), alta))).forEach(k => { c.mot[k] = (c.mot[k] || 0) + 1; });
+}
+function graficosPressao(C) {
+  const mx = Math.max(1, ...C.flatMap(c => Object.values(c.mot)));
+  return PRESSAO.map(([tit, ag], i) => {
+    const {insp, nc, mot} = C[i], L = Object.entries(mot).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR'));
+    const zero = [...new Set(S.ncTipos.filter(t => valeNc(t, !!i)).map(t => nomeNc(assunto(t, true), !!i)))].filter(k => !mot[k]);
+    return secao(tit, gLista(L.map(([k, n]) => [k, nf(n), n / mx * 100, `${k}: ${plural(n, 'LE', 'LEs')}, ${pctTxt(n, insp)} dos inspecionados`]), 'Nenhuma neste mês.') + (L.length && zero.length ? `<p class="note zero">Sem registro no mês: ${esc(zero.join(', '))}.</p>` : ''),
+      `${ag}${insp ? ` · ${plural(nc, 'LE', 'LEs')}, ${pctInt(nc, insp)}% dos inspecionados${nc ? ', inclusive os corrigidos' : ''}` : ''}`);
+  }).join('');
+}
 function vPainelExt(seg) {
   const L = lesAtivos(), hoje = new Date(), atual = mesDe(hoje), tot = L.length, anoAt = +atual.slice(0, 4), ano = anoPainel();
   carregarPainelAno('ext', ano);
@@ -2269,7 +2295,7 @@ function vPainelExt(seg) {
   // corrigido = conforme no mês que era não conforme no próprio mês ou no anterior
   const ixAnt = listaAnt ? indiceDe(listaAnt, mesAnt).porLe : new Map(), eraNc = le => { const a = ixAnt.get(le); return !!(a && a.ultima && a.ultima.status === 'nc'); };
   let insp = 0, ok = 0, nc = 0, corr = 0, ab = 0, ag = 0, reinsp = 0, relN = 0; // relN = LEs com relato da área em aberto
-  const byT = {}, byA = {}, byG = {}, ncA = {}, val = {}, valA = {};
+  const byP = contaPressao(), byA = {}, byG = {}, ncA = {}, val = {}, valA = {};
   const vk = l => { const v = mesValidade(l.validade); return !v ? 'sd' : v < atual ? 'v' : v <= mesMais(atual, 2) ? 'p' : 'ok'; };
   for (const l of L) {
     const e = ix.porLe.get(l.numero), g = l.grupo || 'Sem grupo', a = l.area || 'Área não informada';
@@ -2277,7 +2303,8 @@ function vPainelExt(seg) {
     byG[g] = byG[g] || [0, 0, 0]; byG[g][1]++;
     if (e && e.ultima) {
       insp++; byG[g][0]++; reinsp += e.n - 1;
-      if (e.nc || rl.length) { nc++; byG[g][2]++; ncA[a] = (ncA[a] || 0) + 1; new Set([...e.tnc, ...problemasDe(rl).map(p => REL_NC[p] || p)]).forEach(t => { byT[t] = (byT[t] || 0) + 1; }); }
+      const temNc = !!(e.nc || rl.length); somaPressao(byP, l, temNc, temNc ? motivosLe(e, rl) : NADA);
+      if (temNc) { nc++; byG[g][2]++; ncA[a] = (ncA[a] || 0) + 1; }
       if (e.ultima.status === 'nc' || rl.length) ab++; else if (e.nc || eraNc(l.numero)) corr++; else ok++;
     } else {
       if (e && e.ag) ag++;
@@ -2305,8 +2332,6 @@ function vPainelExt(seg) {
   const sSit = secao('Situação do mês', gPilha([['Conforme', ok, 's-ok'], ['Corrigido', corr, 's-ok2'], ['Não conforme', ab, 's-nc'], ['Aguardando inspeção', ag, 's-ag'], ['Sem inspeção', pe - ag, 's-pe']], 'Situação dos LEs no mês'), `${nf(tot)} LEs ativos · corrigido = era não conforme neste mês ou no anterior e voltou a conforme`);
   const gE = Object.entries(byG).sort();
   const sGrupo = secao('Realizado por grupo', `<div class="gbs">${gE.map(([g, [f, t, n]]) => `<span>${esc(g)}</span><div><span class="tr"><i style="width:${t ? f / t * 100 : 0}%"></i></span><small>${nf(f)} de ${nf(t)}${n ? ` · ${plural(n, 'não conforme', 'não conformes')}` : ''}</small></div><b>${pctInt(f, t)}%</b>`).join('')}</div>`);
-  const tE = Object.entries(byT).sort((a, b) => b[1] - a[1]), mT = Math.max(1, ...tE.map(e => e[1]));
-  const sTipo = secao('Não conformidade por motivo', gLista(tE.map(([k, n]) => [k, nf(n), n / mT * 100, k]), 'Nenhuma neste mês.'), tE.length ? 'LEs com o motivo no mês, inclusive os corrigidos' : '');
   const aN = Object.entries(ncA).sort((a, b) => b[1] - a[1]).slice(0, 10), mA = Math.max(1, ...aN.map(e => e[1]));
   const sNcA = secao('Não conformidade por área', gLista(aN.map(([k, n]) => [k, nf(n), n / mA * 100, k]), 'Nenhuma neste mês.'), aN.length ? '10 áreas com mais LEs não conformes' : '');
   const sRitNc = secao('Ritmo das não conformidades', gLinhas('ritnc', {n: nLin, series: ser(RA.nc, RB.nc), hoje: eAtual ? dHoje : null, rot: 'Não conformidades registradas, acumulado'}),
@@ -2314,9 +2339,9 @@ function vPainelExt(seg) {
   const aE = Object.entries(byA).sort((a, b) => b[1] - a[1]).slice(0, 6);
   const sArea = secao(eAtual ? 'Áreas com mais pendentes' : 'Áreas com mais não inspecionados', aE.length ? aE.map(([a, n]) => eAtual ? `<button type="button" class="prow" data-irarea="${esc(a)}"><span>${esc(a)}</span><b>${nf(n)}</b></button>` : `<div class="prow"><span>${esc(a)}</span><b>${nf(n)}</b></div>`).join('') : '<p class="note">Nenhuma pendência.</p>');
   const reinc = Object.entries(S.reinc).map(([le, c]) => [le, Object.values(c).reduce((a, b) => a + b, 0), c]).filter(r => S.les.has(+r[0])).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  const sReinc = ano !== anoAt ? '' : secao('Maior reincidência · 12 meses', reinc.length ? reinc.map(([le, t, c]) => { const it = Object.entries(c).sort((a, b) => b[1] - a[1]); const tx = it.slice(0, 2).map(([k, v]) => `${esc(k)} ${v}x`).join(' · ') + (it.length > 2 ? ` · +${it.length - 2}` : ''); return `<button type="button" class="rc" data-le="${le}" title="${esc(it.map(([k, v]) => k + ' ' + v + 'x').join(' · '))}"><span class="le"><small>LE</small>${le}</span><span class="sub">${tx}</span><b>${t}</b></button>`; }).join('') : '<p class="note">Calculada na próxima sincronização.</p>');
+  const sReinc = ano !== anoAt ? '' : secao('Maior reincidência · 12 meses', reinc.length ? reinc.map(([le, t, c]) => { const it = Object.entries(c).map(([k, v]) => [nomeNc(k, ehAlta(S.les.get(+le))), v]).sort((a, b) => b[1] - a[1]); const tx = it.slice(0, 2).map(([k, v]) => `${esc(k)} ${v}x`).join(' · ') + (it.length > 2 ? ` · +${it.length - 2}` : ''); return `<button type="button" class="rc" data-le="${le}" title="${esc(it.map(([k, v]) => k + ' ' + v + 'x').join(' · '))}"><span class="le"><small>LE</small>${le}</span><span class="sub">${tx}</span><b>${t}</b></button>`; }).join('') : '<p class="note">Calculada na próxima sincronização.</p>');
   h += bloco('ins', 'Inspeção do mês', `${nf(insp)} de ${nf(tot)}`, `<div class="pgrid tres">${sRit}${sSit}${sGrupo}${sArea}</div>`) +
-    bloco('nc', 'Não conformidades', nf(nc), `<div class="pgrid">${sTipo}${sNcA}${sRitNc}${sReinc}</div>`);
+    bloco('nc', 'Não conformidades', nf(nc), `<div class="pgrid">${graficosPressao(byP)}${sNcA}<div class="pjunto">${sRitNc}${sReinc}</div></div>`);
   // evolução no ano (banco)
   const dAno = panoD('ext' + ano);
   let evo, evoR = '';
@@ -3420,7 +3445,7 @@ function vAdmin() {
   if (hInat.length) P.push(['hdes', 'Hidrantes desativados', hInat.length, `<section><h3>Hidrantes desativados</h3><p>Fora das listas e do painel. O histórico continua guardado.</p>` +
     hInat.map(x => `<div class="it"><div>${esc(x.codigo)}<small>${esc(x.area || '')} · ${esc(x.localizacao || '')}</small></div><div class="r"><button class="tog" type="button" data-act="reativarHid" data-cod="${esc(x.codigo)}">Reativar</button></div></div>`).join('') + '</section>']);
   if (S.b112) P.push(['qr', 'QR code das áreas', '', secaoQr()]);
-  for (const [k, t, L] of [['nc_tipos', 'Tipos de não conformidade', S.ncTipos], ['motivos', 'Motivos de aguardando inspeção', S.motivos], ['hid_tipos', 'Tipos de irregularidade de hidrante', S.hidTipos]]) P.push([k, t, L.length, listaEditavel(k, t, '', L)]);
+  for (const [k, t, L] of [['nc_tipos', 'Tipos de não conformidade', S.ncTipos], ['motivos', 'Motivos de aguardando inspeção', S.motivos], ['hid_tipos', 'Tipos de irregularidade de hidrante', S.hidTipos]]) P.push([k, t, L.length, listaEditavel(k, t, k === 'nc_tipos' ? 'O nome decide onde o item aparece. Com “manômetro”, só em baixa pressão (pó e água). Com “difusor”, “CO²” ou “peso”, só em alta pressão (CO²). Os outros valem para os dois.' : '', L)]);
   const ds = S.destinatarios || [];
   h = `<section><h3>Destinatários de e-mail</h3><div class="etab" role="table" aria-label="O que cada opção envia"><div role="row" class="eh"><span role="columnheader">Opção</span><span role="columnheader">O que envia</span><span role="columnheader">Quando</span></div>${EMAILS.map(([o, q, w]) => `<div role="row"><b role="cell">${o}</b><span role="cell">${q}</span><span role="cell" class="ew">${w}</span></div>`).join('')}</div><p class="note">O envio de mangueiras para o teste não manda e-mail. Os relatos da página do QR code e os hidrantes não conformes vão para o Google Chat em até 1 minuto. Às 7h sai um lembrete dos relatos abertos. Conta bloqueada por erros de PIN também aparece no Google Chat; com 2 ou mais em até 2 horas, os Admin recebem e-mail.</p>` +
     ds.map((d, i) => `<div class="it dest"><div>${esc(d.email)}</div><div class="r">${[['diario', 'Semanal'], ['mensal', 'Mensal'], ['remessa', 'Remessa'], ['hidrante', 'Hidrante'], ['teste', 'TH']].map(([c, t]) => `<button class="tog${d[c] ? ' on' : ''}" type="button" data-act="togDest" data-i="${i}" data-campo="${c}" aria-pressed="${!!d[c]}">${t}</button>`).join('')}</div><button class="ib" type="button" data-act="delDest" data-i="${i}" aria-label="Remover ${esc(d.email)}">×</button></div>`).join('') +
@@ -3540,6 +3565,7 @@ const REL_FIM = {corrigido: 'Problema corrigido', nao_encontrado: 'Problema não
 const MOT_TROCA = {vencimento: 'Troca operacional', uso: 'Troca por uso'};
 const QUEM_TROCA = {area: 'pedida pela área', sp: 'pela Segurança Patrimonial'};
 const problemasDe = rel => [...new Set(rel.flatMap(x => x.problemas || []))];
+const motivosLe = (e, rl) => [...e.tnc, ...problemasDe(rl).map(p => REL_NC[p] || p)]; // o que se registrou no mês mais o relato da área em aberto
 const tipoRelHid = p => { const t = {'Vazamento': 'Vazamento no hidrante', 'Caixa aberta ou lacre rompido': tipoCaixa()}[p] || p; return S.hidTipos.includes(t) ? t : tipoOutro(); };
 const idsRel = f => f.dados.relatos || (f.tipo === 'relato_ok' ? f.dados.ids : []);
 /* S.relatos = o que está aberto no servidor. O que já foi atendido neste aparelho e ainda está na fila fica escondido;
@@ -3687,7 +3713,7 @@ function trocarLe(n) {
     `<div class="grid3"><div class="fld"><label for="trTipo">Tipo</label><select class="in" id="trTipo"><option value="">Escolha</option>${tipos.map(t => `<option${l.tipo === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>` +
     `<div class="fld"><label for="trCarga">Carga</label><input class="in" id="trCarga" inputmode="decimal" maxlength="7" value="${l.carga != null ? esc(String(l.carga).replace('.', ',')) : ''}"></div>` +
     `<div class="fld"><label for="trUnid">Unidade</label><select class="in" id="trUnid">${['KG', 'LT'].map(u => `<option${(l.unidade || 'KG') === u ? ' selected' : ''}>${u}</option>`).join('')}</select></div></div>` +
-    (itens.length ? `<span class="lb">Também foi corrigido no local</span><div class="checks">${itens.map(t => `<label class="ck"><input type="checkbox" name="trCorr" value="${esc(t)}">${esc(t)}</label>`).join('')}</div><p class="note" style="margin-top:-8px">O que não for marcado deixa o LE não conforme.</p>` : '') +
+    (itens.length ? `<span class="lb">Também foi corrigido no local</span><div class="checks">${itens.map(t => `<label class="ck"><input type="checkbox" name="trCorr" value="${esc(t)}">${esc(nomeNc(t, ehAlta(l)))}</label>`).join('')}</div><p class="note" style="margin-top:-8px">O que não for marcado deixa o LE não conforme.</p>` : '') +
     `<div class="fld"><label for="trObs">Observação (opcional)</label><textarea class="in" id="trObs" rows="2" maxlength="300"></textarea></div>` +
     `<button class="pri" type="button" data-act="salvarTroca" data-n="${n}">Registrar troca</button>`);
 }
@@ -3717,7 +3743,7 @@ async function salvarTroca(n, btn) {
   } catch (x) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + x.message); return; }
   invalidar(); if (gera && S.view === 'ronda') S.rd.le = null;
   fecharSheet(); render();
-  toast((resta.length ? `Troca registrada. O LE ${n} continua não conforme: ${resta.join(', ')}. ` : 'Troca registrada. ') + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'), resta.length ? 5000 : 2800);
+  toast((resta.length ? `Troca registrada. O LE ${n} continua não conforme: ${nomesNc(resta, l)}. ` : 'Troca registrada. ') + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'), resta.length ? 5000 : 2800);
   sincronizar();
 }
 
@@ -3862,15 +3888,15 @@ const MEDIDAS = {
         serie: MESES.map((_, i) => (M.find(m => +m.mes.slice(5) === i + 1) || {les: 0}).les), tit: 'LEs inspecionados', un: 'LEs', listas: []};
     }
     const I = inspDoMes(p); if (!I) return null;
-    const ix = indiceDe(I, p).porLe, hoje = p === mesDe(Date.now()), G = {}, mot = {}; let insp = 0, nc = 0, re = 0;
+    const ix = indiceDe(I, p).porLe, hoje = p === mesDe(Date.now()), G = {}, C = contaPressao(); let insp = 0, nc = 0, re = 0;
     for (const l of ativos) {
       const e = ix.get(l.numero), rl = hoje ? relLe(l.numero) : [], g = G[l.grupo || 'Sem grupo'] = G[l.grupo || 'Sem grupo'] || [0, 0]; g[1]++;
       if (!e || !e.ultima) continue;
       insp++; g[0]++; re += e.n - 1;
-      if (e.nc || rl.length) { nc++; new Set([...e.tnc, ...problemasDe(rl).map(x => REL_NC[x] || x)]).forEach(t => { mot[t] = (mot[t] || 0) + 1; }); }
+      const temNc = !!(e.nc || rl.length); if (temNc) nc++; somaPressao(C, l, temNc, temNc ? motivosLe(e, rl) : NADA);
     }
     return {vazio: !ix.size, lin: [['LEs inspecionados', insp], ['Cobertura', pctInt(insp, ativos.length), '%'], ['Não conformes', nc], ['Não conformes entre os inspecionados', pctInt(nc, insp), '%'], ['Reinspeções', re]],
-      serie: ritmo(I, p, diasDoMes(p), new Set(ativos.map(l => l.numero))).les, tit: 'LEs inspecionados', listas: [['Realizado por grupo', Object.fromEntries(Object.entries(G).map(([g, [f, t]]) => [g, pctInt(f, t)])), '%'], ['Não conformidade por motivo', mot]]};
+      serie: ritmo(I, p, diasDoMes(p), new Set(ativos.map(l => l.numero))).les, tit: 'LEs inspecionados', listas: [['Realizado por grupo', Object.fromEntries(Object.entries(G).map(([g, [f, t]]) => [g, pctInt(f, t)])), '%'], ...PRESSAO.map(([t], i) => [t, C[i].mot, '', 'pressao'])]};
   },
   hid(p) {
     const a = p.slice(0, 4); carregarPainelAno('hid', +a); carregarPainel('res' + a, 'painel_resolucao', {p_ano: +a});
@@ -3900,10 +3926,10 @@ const MEDIDAS = {
   },
 };
 // lista com duas barras por linha: a = cor do tema, b = cinza
-function gListaDois(A, B, nA, nB, un) {
-  const L = [...new Set([...Object.keys(A), ...Object.keys(B)])].map(k => [k, A[k] || 0, B[k] || 0]).filter(x => x[1] || x[2]), pc = un === '%', mx = pc ? 100 : Math.max(1, ...L.map(x => Math.max(x[1], x[2]))), f = v => nf(v) + (pc ? '%' : '');
+function gListaDois(A, B, nA, nB, un, teto) { // teto = escala comum com o gráfico irmão, que mostra todos os itens
+  const L = [...new Set([...Object.keys(A), ...Object.keys(B)])].map(k => [k, A[k] || 0, B[k] || 0]).filter(x => x[1] || x[2]), pc = un === '%', mx = pc ? 100 : teto || Math.max(1, ...L.map(x => Math.max(x[1], x[2]))), f = v => nf(v) + (pc ? '%' : '');
   L.sort((x, y) => (pc ? x[0].localeCompare(y[0], 'pt-BR') : Math.max(y[1], y[2]) - Math.max(x[1], x[2]))); if (!L.length) return '';
-  return `<div class="lleg par"><span><i class="s-a"></i>${nA}</span><span><i class="s-b"></i>${nB}</span></div>` + L.slice(0, 10).map(([r, a, b]) => `<div class="tt dois"><span>${esc(r)}</span><b>${f(a)}</b><b>${f(b)}</b>${[[a, 's-a'], [b, 's-b']].map(([v, c]) => `<span class="tr">${v ? `<i class="${c}" style="width:${v / mx * 100}%"></i>` : ''}</span>`).join('')}</div>`).join('');
+  return `<div class="lleg par"><span><i class="s-a"></i>${nA}</span><span><i class="s-b"></i>${nB}</span></div>` + L.slice(0, teto ? 30 : 10).map(([r, a, b]) => `<div class="tt dois"><span>${esc(r)}</span><b>${f(a)}</b><b>${f(b)}</b>${[[a, 's-a'], [b, 's-b']].map(([v, c]) => `<span class="tr">${v ? `<i class="${c}" style="width:${v / mx * 100}%"></i>` : ''}</span>`).join('')}</div>`).join('');
 }
 function corpoCmp() {
   const {a, b} = S.cmp, hj = hojeIso();
@@ -3916,7 +3942,8 @@ function corpoCmp() {
   let h = secao(`${perTx(a)} × ${nomePer(b)}`, `<table class="cmp dif"><thead><tr><th scope="col"><span class="vh">Indicador</span></th><th scope="col">${nA}</th><th scope="col">${nB}</th><th scope="col">Diferença</th></tr></thead><tbody>${lin.map(([r, x, y, u]) => `<tr><th scope="row">${r}</th><td>${v(x, u)}</td><td>${v(y, u)}</td><td>${dif(x, y, u)}</td></tr>`).join('')}</tbody></table>`, andam ? `${perTx(andam)} ainda em andamento` : '');
   if (A.serie) h += mes ? secao(A.tit + ' por dia, acumulado', gLinhas('cmp', {n: Math.max(A.serie.length, B.serie.length) - 1, series: [[a, A, nA, 's-a'], [b, B, nB, 's-b']].map(([p, M, nome, c]) => ({nome, c, v: M.serie, ate: hj.startsWith(p) ? +hj.slice(8) : M.serie.length - 1})), rot: `${A.tit} por dia, acumulado: ${nA} e ${nB}`}))
     : secao(A.tit + ' por mês', gPares(A.serie, B.serie, nA, nB, A.un));
-  A.listas.forEach(([t, x, u], i) => { const g = gListaDois(x, B.listas[i][1], nA, nB, u); if (g) h += secao(t, g); });
+  const teto = k => k && Math.max(1, ...[A, B].flatMap(M => M.listas.filter(z => z[3] === k).flatMap(z => Object.values(z[1]))));
+  A.listas.forEach(([t, x, u, k], i) => { const g = gListaDois(x, B.listas[i][1], nA, nB, u, teto(k)); if (g) h += secao(t, g); });
   return `<div class="pgrid">${h}</div>`;
 }
 const nomePer = p => (p.length > 4 ? nomeMes(p) : p);

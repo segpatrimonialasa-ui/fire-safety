@@ -1,6 +1,6 @@
 /* Fire Safety 2.0 — service worker: guarda o app no tablet para abrir sem internet.
    Ao publicar uma nova versão do app, aumente o número abaixo. */
-const VERSAO = 'fs2-v1.25.0';
+const VERSAO = 'fs2-v1.26.0';
 // Os arquivos de terceiros do leitor da câmera (pasta leitor/) pesam 22 MB e quase nunca mudam: ficam guardados à parte, na primeira
 // vez que são usados, e continuam no aparelho quando o app muda de versão. Se algum deles mudar, aumente este número.
 // Os três feitos para este app (leitor.js, numeros.js e etiqueta.js) acompanham a versão, na lista abaixo.
