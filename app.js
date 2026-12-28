@@ -114,7 +114,7 @@ const S = {
   les: new Map(), insp: new Map(), fila: [],
   reinc: {}, ncTipos: [], motivos: [], usuarios: null, destinatarios: null,
   ultimaSync: null,
-  view: 'les', q: '', por: 'le', area: '', grupo: '', st: '', limite: PAGINA, lview: '', trat: '',
+  view: 'les', q: '', area: '', grupo: '', st: '', limite: PAGINA, lview: '', trat: '',
   pin: '', pinOcupado: false, loginEmail: '', modoPin: 'entrar', novoPin: null,
   ultimoToque: Date.now(),
   idx: null, ult: null, abertas: null, inc: null, conf: new Map(), inv: null, pronto: '',
@@ -171,8 +171,8 @@ const isAdmin = () => S.user && S.user.perfil === 'Admin';
 const banco17 = () => S.bancoV >= '1.7';
 // envio das mangueiras para teste: só Admin e Líder, e só com o banco 1.7
 const podeMang = () => banco17() && ehGestor();
-// Operacional não altera validade e CII no cadastro nem o acompanhamento da remessa (vale também no banco 1.11)
-const podeCarga = () => ehGestor() || S.b117, podeAcompanhar = ehGestor, veHist = ehGestor, vePainel = ehGestor, podeCadastrar = ehGestor; // validade e CII à mão: todos (banco 1.17), com registro na Auditoria; histórico, Painel e cadastro novo: só Líder e Admin
+// Operacional não altera validade no cadastro nem o acompanhamento da remessa (vale também no banco 1.11)
+const podeCarga = () => ehGestor() || S.b117, podeAcompanhar = ehGestor, veHist = ehGestor, vePainel = ehGestor, podeCadastrar = ehGestor; // validade à mão: todos (banco 1.17), com registro na Auditoria; histórico, Painel e cadastro novo: só Líder e Admin
 
 /* ------------------------------------------------------------------ interface básica */
 /* relógio do aparelho diferente do servidor: avisa uma vez por sessão (o servidor corrige o horário dos registros) */
@@ -709,7 +709,7 @@ function iniciarSessao() {
   S.vAnim = null; S.asec = ''; S.rqf = ''; S.rsel = null; S.filtros = {}; S.rd = S.cad = null;
   carregarFotos([S.user.email]).then(desenharEu); desenharEu();
   aparenciaDaConta().catch(() => {});
-  S.view = 'les'; S.q = ''; S.por = 'le'; S.area = ''; S.grupo = ''; S.st = ''; S.limite = PAGINA; S.pview = 'ext'; S.lview = S.trat = '';
+  S.view = 'les'; S.q = ''; S.area = ''; S.grupo = ''; S.st = ''; S.limite = PAGINA; S.pview = 'ext'; S.lview = S.trat = '';
   S.hq = ''; S.harea = ''; S.hgrupo = ''; S.hst = ''; S.hview = ''; S.pAno = S.pmes = S.cmp = null; S.rmes = 0; S.rfr = '';
   mostrar('app'); marcarUso(true);
   render();
@@ -914,11 +914,11 @@ const outras = () => [['painel', 'Painel', 'Extintores, hidrantes, trocas e trat
   ['aud', 'Auditoria', 'Quem fez o quê, quando e onde', isAdmin() && S.aud], ['admin', 'Administração', 'Usuários, listas, e-mails e cópias', isAdmin()]].filter(x => x[3]);
 const daMais = () => estreito() && !PORTA[onde()] && S.view !== 'mais'; // tela aberta pela lista de Mais
 // cada porta guarda a própria busca e os próprios filtros
-const FILTROS = ['q', 'por', 'area', 'grupo', 'st', 'hq', 'harea', 'hgrupo', 'hst'];
+const FILTROS = ['q', 'area', 'grupo', 'st', 'hq', 'harea', 'hgrupo', 'hst'];
 function trocarFiltros(de, para) {
   if (de === para) return;
   S.filtros[de] = FILTROS.map(k => S[k]);
-  FILTROS.forEach((k, i) => { S[k] = S.filtros[para] ? S.filtros[para][i] : k === 'por' ? 'le' : ''; });
+  FILTROS.forEach((k, i) => { S[k] = S.filtros[para] ? S.filtros[para][i] : ''; });
 }
 function irPara(k) {
   const de = porta(), aba = ondeAba($('view')), [v, sub] = DESTINO[k] || [k, ''];
@@ -977,7 +977,6 @@ const digitando = id => { const a = document.activeElement; return !!a && a.id =
 // digitando na busca: troca só o que vem depois do campo, para o teclado não piscar nem o acento se perder
 function renderBusca(campo) {
   const n = document.createElement('div'), v = $('view'), bar = campo.closest('.bar'); n.innerHTML = conteudo();
-  if (campo.parentElement !== bar) campo = campo.parentElement; // o campo do extintor vem junto do seletor LE | CII
   const nova = n.querySelector('.bar'); if (!nova) return render();
   v.classList.remove('entra');
   while (campo.nextSibling) campo.nextSibling.remove();
@@ -1030,35 +1029,32 @@ const reincDe = n => { // meses fechados (banco) mais o mês atual (aparelho)
 };
 const reincNc = n => Object.entries(reincDe(n)).filter(([k]) => !FALHA_NI.has(k)).sort((a, b) => b[1] - a[1]);
 const filtroSit = k => (SITUACOES.find(x => x[0] === k) || SITUACOES[0])[2];
-/* Busca da lista (pedido do Samuel, 23/12): só números procura no que estiver marcado ao lado do campo, LE ou CII, sem misturar os dois,
-   porque eles usam a mesma faixa de números. Com letras, procura em área e localização. */
+/* Busca da lista (pedido do Samuel, 23/12): só números procura no número do LE; com letras, procura em área e localização. */
 // "LB04", "lb-04" e "LB 4" viram a mesma coisa; acento, hífen e zero à esquerda não contam
 const normBusca = s => String(s || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9]+/g, ' ')
   .replace(/[A-Z](?=[0-9])|[0-9](?=[A-Z])/g, '$& ').replace(/\b0+(?=[0-9])/g, '').trim();
 const soLetraNum = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const chavesBusca = new WeakMap(); // texto já preparado de cada LE; refaz quando o cadastro muda
 function chavesDe(l) {
-  const s = [l.area, l.localizacao, l.cii].join('|'); let k = chavesBusca.get(l);
-  if (!k || k.s !== s) chavesBusca.set(l, k = {s, t: ` ${normBusca((l.area || '') + ' ' + (l.localizacao || ''))} `, c: soLetraNum(l.cii), n: String(l.cii || '').replace(/[^0-9]/g, '').replace(/^0+/, '')});
+  const s = [l.area, l.localizacao].join('|'); let k = chavesBusca.get(l);
+  if (!k || k.s !== s) chavesBusca.set(l, k = {s, t: ` ${normBusca((l.area || '') + ' ' + (l.localizacao || ''))} `});
   return k;
 }
-// devolve como o LE foi achado: 0 não achou, 1 número do LE, 2 CII igual, 3 começo do CII, 4 área ou localização
-let ultBusca = {q: null, por: null, f: null};
-function buscaLe(q, por = S.por) {
-  if (ultBusca.q === q && ultBusca.por === por) return ultBusca.f;
-  const cru = soLetraNum(q), m = /^(LE|CII)?0*([0-9]+)$/.exec(cru), tipo = m && (m[1] || por.toUpperCase()), num = m && m[2];
-  const porCii = (c, x) => c && c === x ? 2 : c && c.startsWith(x) ? 3 : 0;
+// devolve como o LE foi achado: 0 não achou, 1 número do LE, 2 área ou localização
+let ultBusca = {q: null, f: null};
+function buscaLe(q) {
+  if (ultBusca.q === q) return ultBusca.f;
+  const cru = soLetraNum(q), m = /^(LE)?0*([0-9]+)$/.exec(cru), num = m && m[2];
   const partes = q.split(/\s+/).map(p => normBusca(p).replace(/(^| )0$/, '')).filter(Boolean).map(p => ' ' + p + (/[0-9]$/.test(p) ? ' ' : ''));
   const f = !cru ? () => 1
-    : tipo === 'CII' ? l => porCii(chavesDe(l).n, num)
     : num && !m[1] ? l => String(l.numero).startsWith(num) ? 1 : 0
-    : l => { const k = chavesDe(l); return tipo && String(l.numero) === num ? 1 : (por === 'cii' && /[0-9]/.test(cru) && porCii(k.c, cru)) || (partes.length && partes.every(p => k.t.includes(p)) ? 4 : 0); };
-  ultBusca = {q, por, f};
+    : l => String(l.numero) === num ? 1 : partes.length && partes.every(p => chavesDe(l).t.includes(p)) ? 2 : 0;
+  ultBusca = {q, f};
   return f;
 }
 function filtrar(opts) {
-  const o = Object.assign({q: S.q, por: S.por, area: S.area, grupo: S.grupo, st: S.st}, opts);
-  const acha = buscaLe(o.q || '', o.por);
+  const o = Object.assign({q: S.q, area: S.area, grupo: S.grupo, st: S.st}, opts);
+  const acha = buscaLe(o.q || '');
   const f = filtroSit(o.st);
   return lesAtivos().filter(l => (!o.q || acha(l)) && (!o.area || l.area === o.area) && (!o.grupo || (o.grupo === 'Sem grupo' ? !l.grupo : l.grupo === o.grupo)) && f(l));
 }
@@ -1069,27 +1065,21 @@ const feito = k => { const f = S.feito, t = f && f.k === k ? Date.now() - f.t : 
 function linha(l) {
   const s = stH(stLe(l.numero)), rl = relLe(l.numero), pt = relTro(l.numero);
   const pendFila = S.fila.some(f => (f.tipo === 'insp' || f.tipo === 'troca') && f.dados.le === l.numero);
-  const av = [], b = S.q ? buscaLe(S.q)(l) : 0, pCii = b === 2 || b === 3 || (S.por === 'cii' && l.cii) ? `<b>CII ${esc(l.cii)}</b> · ` : '';
+  const av = [];
   if (vencido(l) && S.st !== '') av.push('Validade ' + fValidade(l.validade));
   if (rl.length) av.push('Relato da área: ' + problemasDe(rl).join(', '));
-  return `<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${pCii}${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${av.length ? `<span class="sub red">${esc(av.join(' · '))}</span>` : ''}</span><span class="r">${s}${pt.length ? '<span class="q">troca pedida</span>' : ''}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
+  return `<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${av.length ? `<span class="sub red">${esc(av.join(' · '))}</span>` : ''}</span><span class="r">${s}${pt.length ? '<span class="q">troca pedida</span>' : ''}${pendFila ? '<span class="q">na fila</span>' : ''}</span></button>`;
 }
-const EX_BUSCA = {le: 'Nº do LE, área ou local', cii: 'Nº do CII, área ou local'};
 // busca, grupo e área; conta(g) = quantos LEs do grupo com os demais filtros
 function barraLes(conta) {
   const gs = grupos(); if (lesAtivos().some(l => !l.grupo)) gs.push('Sem grupo');
-  return `<div class="bar"><div class="busca"><div class="por" role="group" aria-label="Procurar o número em">${[['le', 'LE'], ['cii', 'CII']].map(([k, x]) => `<button type="button" data-por="${k}" aria-pressed="${S.por === k}">${x}</button>`).join('')}</div>` +
-    `<input class="in" id="q" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="60" placeholder="${EX_BUSCA[S.por]}" value="${esc(S.q)}" aria-label="Buscar pelo número marcado, área ou localização"></div>` +
+  return `<div class="bar"><input class="in" id="q" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="60" placeholder="Nº do LE, área ou local" value="${esc(S.q)}" aria-label="Buscar pelo número do LE, área ou localização">` +
     `<select class="in" id="fGrupo" aria-label="Grupo"><option value="">Todos os grupos</option>${gs.map(g => `<option value="${esc(g)}"${S.grupo === g ? ' selected' : ''}>${esc(g)} · ${nf(conta(g))}</option>`).join('')}</select>` +
     `<select class="in" id="fArea" aria-label="Área"><option value="">Todas as áreas</option>${areas().map(a => `<option${S.area === a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
 }
-// quem bate igual vem antes de quem só começa com o número
-function ordBusca() { const como = buscaLe(S.q), nCii = l => +chavesDe(l).n; return (a, b) => (S.q && (como(a) - como(b) || (como(a) === 3 && nCii(a) - nCii(b)))) || 0; }
-// número digitado com o outro marcado: oferece trocar; outros(por) = quantos aparecem com ele
-function semLes(outros) {
-  const ou = S.por === 'le' ? 'cii' : 'le', n = /[0-9]/.test(S.q) ? outros(ou) : 0;
-  return n ? `<div class="empty">Nenhum ${S.por.toUpperCase()} com este número. <button type="button" class="link" data-por="${ou}">Procurar no ${ou.toUpperCase()} (${nf(n)})</button></div>` : '<div class="empty">Nenhum LE com estes filtros.</div>';
-}
+// quem tem o número procurado vem antes de quem só o tem no nome do local
+function ordBusca() { const como = buscaLe(S.q); return (a, b) => como(a) - como(b); }
+const SEM_LES = '<div class="empty">Nenhum LE com estes filtros.</div>';
 function vLes() {
   const ob = ordBusca(), L = filtrar().sort((a, b) => ob(a, b) || a.numero - b.numero);
   // contagens de cada situação respeitam busca, área e grupo; as de grupo respeitam busca, área e situação
@@ -1102,7 +1092,7 @@ function vLes() {
     const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 8);
     if (top.length > 1) h += `<div class="chips atalho" style="margin-bottom:16px" aria-label="Atalho por área">${top.map(([a, n]) => `<button type="button" class="chip" data-parea="${esc(a)}">${esc(a)} · ${n}</button>`).join('')}</div>`;
   }
-  if (!L.length) h += semLes(por => filtrar({por}).length);
+  if (!L.length) h += SEM_LES;
   h += `<div class="list">${L.slice(0, S.limite).map(linha).join('')}</div>`;
   if (L.length > S.limite) h += `<button class="ghost more" type="button" data-act="mais">Mostrar mais ${Math.min(PAGINA, L.length - S.limite)}</button>`;
   return h;
@@ -1176,17 +1166,17 @@ function vTratLe() {
   const nota = at === 'todas' ? `${plural(L.length, 'LE', 'LEs')} com ${plural(pend, 'pendência', 'pendências')}, do mais antigo ao mais novo` : at === 'rc' ? `${plural(L.length, 'LE', 'LEs')} com a mesma falha em 2 meses ou mais, nos últimos 12 meses`
     : at === 'av' ? `${plural(L.length, 'LE vence', 'LEs vencem')} até ${nomeMes(prox)}` : `${plural(L.length, 'LE', 'LEs')}, do mais antigo ao mais novo`;
   let h = barraLes(g => base({grupo: g}).filter(no(at)).length) + `<p class="count">${nota}</p>`;
-  if (!L.length) h += S.q || S.area || S.grupo ? semLes(por => base({por}).filter(no(at)).length) : '<div class="empty">Nada para tratar aqui.</div>';
+  if (!L.length) h += S.q || S.area || S.grupo ? SEM_LES : '<div class="empty">Nada para tratar aqui.</div>';
   h += `<div class="list">${L.slice(0, S.limite).map(([l, d]) => linhaTratLe(l, at, it(l), d)).join('')}</div>`;
   if (L.length > S.limite) h += `<button class="ghost more" type="button" data-act="mais">Mostrar mais ${Math.min(PAGINA, L.length - S.limite)}</button>`;
   return vTrat(A, at, h);
 }
 function linhaTratLe(l, at, it, d) {
   const re = reincAb(l.numero, it), vz = x => { const r = re.find(([k]) => k === x); return r ? ` ${r[1]}x` : ''; }, pt = relTro(l.numero).length;
-  const fila = S.fila.some(f => (f.tipo === 'insp' || f.tipo === 'troca') && f.dados.le === l.numero), b = S.q ? buscaLe(S.q)(l) : 0, pCii = b === 2 || b === 3 || (S.por === 'cii' && l.cii) ? `<b>CII ${esc(l.cii)}</b> · ` : '';
+  const fila = S.fila.some(f => (f.tipo === 'insp' || f.tipo === 'troca') && f.dados.le === l.numero);
   const tx = at === 'av' ? '' : [...new Set(it.slice().sort((x, y) => mesmoNc(y, at) - mesmoNc(x, at)).map(x => assunto(x, true) + (at === 'rc' ? vz(x) : '') + (!VENC_NC(x) ? '' : vencido(l) ? ' desde ' + fValidade(mesMais(mesValidade(l.validade), 1)) : l.validade ? ` na inspeção (validade ${fValidade(l.validade)} no cadastro)` : '')))].join(' · ');
   const quando = at === 'av' ? (mesValidade(l.validade) === mesDe(Date.now()) ? 'este mês' : 'mês que vem') : d === '9' || (vencido(l) && at !== 'rc') ? '' : diasTx(difDias(d, hojeIso()));
-  return comAcao(`<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${pCii}${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${tx ? `<span class="sub red">${esc(tx)}</span>` : ''}</span>` +
+  return comAcao(`<button type="button" class="row"${feito(l.numero)} data-le="${l.numero}"><span class="le"><small>LE</small>${l.numero}</span><span><span class="t1">${esc(l.localizacao || 'Localização não informada')}</span><span class="sub">${[l.area || 'Área não informada', l.grupo, l.tipo && (l.tipo + ' ' + fCarga(l)).replace(/ /g, '\u00a0')].filter(Boolean).map(esc).join(' · ')}</span>${tx ? `<span class="sub red">${esc(tx)}</span>` : ''}</span>` +
     `<span class="r">${quando ? `<span class="ha">${quando}</span>` : ''}${re.length && at !== 'rc' ? '<span class="q">reincidente</span>' : ''}${pt ? '<span class="q">troca pedida</span>' : ''}${fila ? '<span class="q">na fila</span>' : ''}</span></button>`, at === 'av' ? '' : acaoLe(l.numero));
 }
 // o que vale para o LE na hora de registrar: validade, relato da área, conferência do dia e o que está em aberto
@@ -1223,7 +1213,7 @@ function abrirLe(n, v) { // v = resultado já escolhido
     `<p class="onde">${esc(l.localizacao || 'Localização não informada')}</p>` +
     `<div class="sit"><span class="st ${sel}"><i>${sel === 'ok' ? CK : sel === 'nc' ? '!' : ''}</i>${selTx}</span>${sit ? `<span class="note">${sit}</span>` : ''}</div>` +
     `<dl class="kv">` +
-    `<dt>Extintor</dt><dd>${l.tipo ? esc(l.tipo) + ' ' + esc(fCarga(l)) : 'Não informado'}${l.cii ? ' · CII ' + esc(l.cii) : ''}</dd>` +
+    `<dt>Extintor</dt><dd>${l.tipo ? esc(l.tipo) + ' ' + esc(fCarga(l)) : 'Não informado'}</dd>` +
     `<dt>Validade</dt><dd id="leVal">${txValidade(l, S.valOk)}</dd></dl>` +
     caixaRel('rle', n, rl.concat(pt)) +
     (pt.length && S.b112 ? `<button class="sec full" type="button" data-act="trocarLe" data-n="${n}">Registrar a troca pedida</button>` : '') +
@@ -1231,7 +1221,7 @@ function abrirLe(n, v) { // v = resultado já escolhido
     `<div class="reg${um ? ' um' : ''}">${um ? btConforme(n) : ''}<div class="opts" role="radiogroup" aria-label="Resultado">${[['ok', 'Conforme'], ['nc', 'Não conforme'], ['ag', 'Aguardando inspeção']].map(([v, t]) => `<button type="button" class="opt" data-v="${v}" role="radio" aria-checked="false">${t}${ult && ult.status === v ? '<small>último registro</small>' : ''}</button>`).join('')}</div>${um ? '<button type="button" class="link" data-act="registrarOk">Conforme com observação</button>' : ''}</div>` +
     `<div id="det"></div><button class="pri fixo" id="salvarInsp" type="button" disabled data-n="${n}">Salvar inspeção</button>` +
     `<dl class="kv pe"><dt>Reincidência</dt><dd>${textoReinc(n)}</dd></dl>` +
-    `<div class="mais">${S.b112 ? `<button class="sec" type="button" data-act="trocarLe" data-n="${n}">Trocar extintor</button>` : ''}${veHist() || temCamera() ? menuBt([...(temCamera() ? [['Conferir a etiqueta', 'conferirEtq']] : []), ['Editar dados', 'editarLe'], ...(veHist() ? [['Histórico', 'historico']] : [])], `data-n="${n}"`) : `<button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button>`}</div>`);
+    `<div class="mais">${S.b112 ? `<button class="sec" type="button" data-act="trocarLe" data-n="${n}">Trocar extintor</button>` : ''}${veHist() ? menuBt([['Editar dados', 'editarLe'], ['Histórico', 'historico']], `data-n="${n}"`) : `<button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button>`}</div>`);
   mostrarContatos(); gpsLiga();
   if (est.inc) return conferirLe(n, est.inc, () => abrirLe(n, v));
   if (v) { d.firstElementChild.classList.add('foco'); detalhe(v); } // veio da ronda ou do Resolver: direto ao que interessa
@@ -1316,46 +1306,35 @@ function desenhoNc(l, tipos) {
 }
 
 /* ------------------------------------------------------------------ inconsistências do extintor (pedido do Samuel, 23/12)
-   Vistas com o que já está no aparelho: marcado vencido com a validade em dia, registrado conforme com a validade já vencida e
-   CII igual ao de outro LE. Avisa ao entrar em Extintores, uma vez por dia por pessoa, e ao abrir a ficha, até alguém resolver. */
-const INCONS = [['venc', 'Vencidos'], ['conf', 'Conformes'], ['cii', 'CII igual']];
+   Vistas com o que já está no aparelho: marcado vencido com a validade em dia e registrado conforme com a validade já vencida.
+   Avisa ao entrar em Extintores, uma vez por dia por pessoa, e ao abrir a ficha, até alguém resolver. */
+const INCONS = [['venc', 'Vencidos'], ['conf', 'Conformes']];
 function incons() { // LE -> [[motivo, texto], …]
   if (S.inc) return S.inc;
-  const M = new Map(), porCii = new Map(), L = lesAtivos(), hoje = mesDe(Date.now());
-  for (const l of L) { const c = chaveCii(l.cii), g = c && porCii.get(c); if (g) g.push(l.numero); else if (c) porCii.set(c, [l.numero]); }
-  for (const l of L) {
-    const u = ultimoRegistro(l.numero), v = mesValidade(l.validade) || '', c = chaveCii(l.cii), g = (porCii.get(c) || NADA).filter(x => x !== l.numero), it = [];
+  const M = new Map(), hoje = mesDe(Date.now());
+  for (const l of lesAtivos()) {
+    const u = ultimoRegistro(l.numero), v = mesValidade(l.validade) || '', it = [];
     if (u && u.status === 'nc' && (u.tipos || []).some(VENC_NC) && v >= hoje) it.push(['venc', `Marcado como vencido em ${fData(u.feito_em)}, mas a validade é ${fValidade(l.validade)}.`]);
     if (u && u.status === 'ok' && v && v < mesDe(u.feito_em)) it.push(['conf', `Registrado conforme em ${fData(u.feito_em)}, mas a validade venceu em ${fValidade(l.validade)}.`]);
-    if (g.length) it.push(['cii', `CII ${c} idêntico ao do${g.length > 1 ? 's' : ''} LE${g.length > 1 ? 's' : ''} ${g.slice(0, 5).join(', ')}${g.length > 5 ? '…' : ''}.`]);
     if (it.length) M.set(l.numero, it);
   }
   return (S.inc = M);
 }
 const valeMes = v => /^20\d\d-\d\d$/.test(v) && v <= mesMais(mesDe(Date.now()), 120);
 const campoVal = v => `<div class="fld"><label for="cfVal">Validade no extintor</label><input class="in" id="cfVal" type="month" value="${v || ''}" max="${mesMais(mesDe(Date.now()), 120)}"></div>`;
-// a conferência vale para o LE do jeito que está: mudou a validade, o CII ou o registro, avisa de novo
-const chaveConf = n => { const l = S.les.get(n), u = ultimoRegistro(n); return [hojeIso(), S.user.email, l.validade, chaveCii(l.cii), u && u.id].join('|'); };
+// a conferência vale para o LE do jeito que está: mudou a validade ou o registro, avisa de novo
+const chaveConf = n => { const l = S.les.get(n), u = ultimoRegistro(n); return [hojeIso(), S.user.email, l.validade, u && u.id].join('|'); };
 // ao abrir a ficha: confirma ou corrige antes de inspecionar. Fechar sem confirmar volta para a lista
 function conferirLe(n, inc, volta) { // volta = para onde ir depois de confirmar
-  const l = S.les.get(n), v = inc.find(([k]) => k !== 'cii'), c = inc.find(([k]) => k === 'cii'), G = c ? lesComCii(l.cii, n) : NADA;
-  const d = janela({titulo: 'Confira o LE ' + n, tipo: 'le', corpo: (v ? `<p>${esc(v[1])}</p>${campoVal(mesValidade(l.validade))}` : '') +
-    (c ? `<p>${esc(G.length === 1 ? c[1].slice(0, -1) + ', ' + [G[0].area, G[0].localizacao].filter(Boolean).join(', ') + '.' : c[1])} Gentileza conferir.</p><div class="fld"><label for="cfCii">CII no extintor</label><input class="in" id="cfCii" data-cii autocomplete="off" maxlength="60" value="${esc(chaveCii(l.cii))}"></div>` : ''),
+  const d = janela({titulo: 'Confira o LE ' + n, tipo: 'le', corpo: `<p>${esc(inc[0][1])}</p>${campoVal(mesValidade(S.les.get(n).validade))}`,
     acoes: [['Confirmar e continuar', b => { confirmarLe(n, d, b, volta); return false; }, 'pri']]});
   d.sair = d.fechar; d.fechar = () => { d.sair(); fecharSheet(); };
 }
 async function confirmarLe(n, d, btn, volta) {
-  const l = S.les.get(n), cv = $('cfVal'), cc = $('cfCii'), mud = {};
-  if (cv) { if (!valeMes(cv.value)) return toast('Confira a validade.'); if (cv.value !== mesValidade(l.validade)) mud.validade = ultimoDia(cv.value); }
-  if (cc) {
-    const c = chaveCii(cc.value), rep = c === chaveCii(l.cii) ? NADA : lesComCii(c, n);
-    if (!c) return toast('Informe o CII do extintor.');
-    if (rep.length) return toast(`O CII ${c} já está no LE ${rep[0].numero}. Confira o número.`, 4000);
-    if (c !== chaveCii(l.cii)) mud.cii = c;
-  }
-  const mudou = Object.keys(mud).length > 0;
+  const val = $('cfVal').value; if (!valeMes(val)) return toast('Confira a validade.');
+  const mudou = val !== mesValidade(S.les.get(n).validade);
   ocupado(btn, true, 'Salvando…');
-  try { if (mudou) await gravarLe(n, mud); } catch (e) { ocupado(btn, false); return toast('Não foi possível salvar no aparelho: ' + e.message); }
+  try { if (mudou) await gravarLe(n, {validade: ultimoDia(val)}); } catch (e) { ocupado(btn, false); return toast('Não foi possível salvar no aparelho: ' + e.message); }
   S.conf.set(n, chaveConf(n)); d.sair(); volta();
   if (mudou) { toast('Cadastro corrigido. ' + (S.online ? 'Enviando…' : 'Será enviado quando o sinal voltar.')); sincronizar(); }
 }
@@ -1402,8 +1381,8 @@ function listaIncons(I) {
   if (!porArea[I.area]) I.area = '';
   const L = todos.filter(l => !I.area || nome(l) === I.area), G = INCONS.map(([k, t]) => [k, t, L.filter(l => de(l, k))]).filter(([k, , x]) => x.length || k === I.m);
   if (!G.some(([k, , x]) => k === I.m && x.length)) I.m = G.find(([, , x]) => x.length)[0];
-  const nCii = l => chaveCii(l.cii).padStart(20, '0'), X = G.find(([k]) => k === I.m)[2];
-  X.sort((a, b) => (I.m === 'cii' && (nCii(a) < nCii(b) ? -1 : nCii(a) > nCii(b) ? 1 : 0)) || nome(a).localeCompare(nome(b), 'pt-BR') || a.numero - b.numero);
+  const X = G.find(([k]) => k === I.m)[2];
+  X.sort((a, b) => nome(a).localeCompare(nome(b), 'pt-BR') || a.numero - b.numero);
   return `<div class="incf"><select class="in" id="incArea" data-livre aria-label="Área"><option value="">Todas as áreas</option>${Object.keys(porArea).sort((a, b) => a.localeCompare(b, 'pt-BR')).map(a => `<option value="${esc(a)}"${I.area === a ? ' selected' : ''}>${esc(a)} · ${porArea[a]}</option>`).join('')}</select>` +
     `<div class="seg" role="group" aria-label="Motivo">${G.map(([k, t, x]) => `<button type="button" data-inc="${k}" class="${I.m === k ? 'on' : ''}" aria-pressed="${I.m === k}">${t}<span class="n">${nf(x.length)}</span></button>`).join('')}</div></div>` +
     `<div class="incl">${X.slice(0, I.lim).map(l => linhaInc(l, de(l, I.m)[1])).join('')}` +
@@ -1558,9 +1537,9 @@ function vRonda() {
 function cartaoLe(n) {
   const l = S.les.get(n), e = estadoLe(n), imp = impede(e), u = ultimaDoMes(n), ult = ultimoRegistro(n), pt = relTro(n).length > 0, feita = u && !e.rel.length;
   const reg = ult && `${nomeSit(ult.status)} em ${fData(ult.feito_em)}${(ult.tipos || []).length ? ': ' + ult.tipos.join(', ') : ''}`, dado = `data-n="${n}"`;
-  const itens = [...(feita || imp ? [] : [['Conforme com observação', 'registrarOk']]), ...(temCamera() ? [['Conferir a etiqueta', 'conferirEtq']] : []), ...(S.b112 ? [['Trocar extintor', 'trocarLe']] : []), ['Editar dados', 'editarLe'], ...(veHist() ? [['Histórico', 'historico']] : []), ['Ver a ficha', 'abrirFicha']];
+  const itens = [...(feita || imp ? [] : [['Conforme com observação', 'registrarOk']]), ...(S.b112 ? [['Trocar extintor', 'trocarLe']] : []), ['Editar dados', 'editarLe'], ...(veHist() ? [['Histórico', 'historico']] : []), ['Ver a ficha', 'abrirFicha']];
   return `<div class="rd-n"><div><span class="rot">LE</span><span class="gr">${n}</span><p class="on">${esc(l.area || 'Área não informada')}<br>${esc(l.localizacao || 'Localização não informada')}</p></div>${DZ ? DZ.extintor({tipo: l.tipo || '', validade: l.validade ? fValidade(l.validade) : ''}) : ''}</div>` +
-    `<dl class="rd-d"><dt>Extintor</dt><dd>${l.tipo ? esc(l.tipo) + ' ' + esc(fCarga(l)) : 'Não informado'}${l.cii ? ' · CII ' + esc(l.cii) : ''}</dd><dt>Validade</dt><dd>${txValidade(l, e.valOk)}</dd>` +
+    `<dl class="rd-d"><dt>Extintor</dt><dd>${l.tipo ? esc(l.tipo) + ' ' + esc(fCarga(l)) : 'Não informado'}</dd><dt>Validade</dt><dd>${txValidade(l, e.valOk)}</dd>` +
     (reg ? `<dt>Último registro</dt><dd${ult.status === 'nc' ? ' class="red"' : ''}>${esc(reg)}</dd>` : '') + (e.rel.length ? `<dt>Relato da área</dt><dd class="red">${esc(problemasDe(e.rel).join(', '))}</dd>` : '') +
     (S.rd.g && l.grupo !== S.rd.g ? `<dt>Grupo</dt><dd class="warn">${esc(l.grupo ? nomeGrupo(l.grupo) : 'Sem grupo')}, fora desta ronda</dd>` : '') + `</dl><div class="rd-ac">${menuBt(itens, dado)}${feita ? '' : '<button type="button" class="link" data-act="rdProx">Outro extintor</button>'}</div><div class="fim">` +
     (feita ? `<p class="feita"><span class="st ok"><i>${CK}</i></span>Já inspecionado em ${mesAtual()}.</p><button type="button" class="pri" data-act="rdProx">Escolher o próximo</button><button type="button" class="sec" data-act="abrirFicha" ${dado}>Registrar de novo</button>`
@@ -1690,8 +1669,8 @@ async function salvarInspecao(n, btn) {
 
 /* Edição dos dados do LE (o número nunca muda) */
 /* ------------------------------------------------------------------ câmera (aprovada pelo Samuel em 25/12)
-   camera.js lê o QR do cartão de parede, o código de barras e os números da etiqueta; aqui se decide o que cada leitura quer dizer.
-   O QR do cartão abre direto. O que vem da etiqueta a pessoa confere antes: ela diz qual é o extintor, não onde ele está. */
+   camera.js lê o QR do cartão da parede, que diz o LE; aqui se decide o que cada leitura quer dizer.
+   A etiqueta do extintor deixou de ser lida em 28/12: quem a ligava a um LE era o CII, que não é mais controlado. */
 let CAM = null;
 const temCamera = () => matchMedia('(pointer:coarse)').matches; // celular e tablet
 async function abrirCamera(o) {
@@ -1701,74 +1680,14 @@ async function abrirCamera(o) {
   CAM = m.abrir(Object.assign({aoFechar: () => { CAM = null; agendarHist(); }}, o)); agendarHist();
 }
 const leDoCartao = t => { const m = /\/area\/\?le=(\d{1,5})(?:[&#]|$)/i.exec(t); return m ? +m[1] : 0; }, qrDaArea = t => /\/area\/?(?:[?#]|$)/i.test(t) && !leDoCartao(t);
-const leTx = l => [l.area || 'Área não informada', l.localizacao, l.tipo ? l.tipo + ' ' + fCarga(l) : ''].filter(Boolean).join(' · ');
-const DE_NOVO = ['Ler de novo', 'denovo', 'sec'];
-/* O que há numa etiqueta: o QR colado em cima é o selo do INMETRO e o código de barras é o número da própria etiqueta. Nenhum dos dois diz qual é o extintor.
-   Quem diz é a linha escrita ao lado do código de barras: "Tipo: CO2 - 06 KG | Cil.: 13080". */
-const seguro = (n, foto) => !!n.cii && (n.vezes > 1 || !!foto); // o mesmo número em duas imagens; na foto, que é uma só, o leitor já leu duas vezes
-const lidoTx = n => [n.tipo, n.carga].filter(Boolean).join(' ');
-// O tipo e a carga da etiqueta batem com os do cadastro? Só compara o que foi lido e o que o cadastro tem. Entre BC e ABC não decide: a letra A pode se perder na leitura.
-const familia = t => (/BC|Pó/.test(t) ? 'Pó' : t), bate = (l, n) => (!n.tipo || !l.tipo || familia(n.tipo) === familia(l.tipo)) && (!n.carga || l.carga == null || parseFloat(n.carga) === +l.carga);
-// o que dizer enquanto a etiqueta não foi lida; dica = o que apontar
-function semLeitura({codigos, n, ms, foto, numeros}, dica) {
-  if (codigos.some(t => /IN\.C-ID\.IO|INMETRO/i.test(t))) return {segue: 'Este é o selo do INMETRO, que não diz qual é o extintor. Aponte para a etiqueta branca, na linha “Cil.”.', etiqueta: true};
-  if (codigos.some(qrDaArea)) return {segue: 'Este é o QR da área. ' + dica};
-  if (codigos.length) return {segue: 'Este QR não é do cartão do extintor. ' + dica};
-  if (n.cortado) return {segue: 'O número está saindo da imagem. Afaste um pouco o celular.'};
-  return numeros && !foto && ms > 7000 ? {segue: 'Ainda não li. Deixe a linha “Cil.” da etiqueta inteira na tela, a um palmo de distância.'} : null;
-}
-// o mesmo CII em vários LEs do cadastro: primeiro os do grupo da ronda e os da área onde a pessoa acabou de passar
-function provaveis(L) {
-  const g = S.rd ? S.rd.g : grupoRonda(), u = S.les.get(meusUltimos()[0]), longe = l => (g && l.grupo !== g ? 2 : 0) + (u && l.area !== u.area ? 1 : 0);
-  return L.sort((a, b) => longe(a) - longe(b) || a.numero - b.numero);
-}
 function lerExtintor() {
-  const naRonda = S.view === 'ronda' && S.rd, ir = n => (naRonda && S.view === 'ronda' ? irLe(n) : abrirLe(n));
-  const digitar = () => { if (naRonda) { S.rd.le = null; render(); $('rdN').focus(); } else { S.por = 'le'; irPara('les'); $('q').focus(); } };
-  abrirCamera({titulo: 'Ler extintor', pede: 'Aponte para o QR do cartão ou para a etiqueta do extintor.', digitar, ler: x => {
-    const {codigos, n, foto} = x, q = codigos.map(leDoCartao).find(Boolean), noCad = v => { const l = S.les.get(v); return l && l.ativo !== false ? l : null; };
-    if (q) return noCad(q) ? {abre: () => ir(q), grande: 'LE ' + q} : {tom: 'erro', sobre: 'Lido no cartão', grande: 'LE ' + q, texto: 'Este LE não está ativo no cadastro.', acoes: [['Ler outro', 'denovo', 'pri']]};
-    if (!seguro(n, foto)) return semLeitura(x, 'Aponte para o cartão da parede ou para a etiqueta do extintor.');
-    // um algarismo trocado pode cair no CII de outro extintor: só aponta um LE quando o tipo e a carga da etiqueta batem com o cadastro
-    const T = lesComCii(n.cii, 0), L = T.filter(l => bate(l, n)), de = `CII ${n.cii}${lidoTx(n) ? ', ' + lidoTx(n) : ''}, lido na etiqueta`;
-    if (L.length === 1) return {tom: 'ok', sobre: de, grande: 'LE ' + L[0].numero, texto: `${leTx(L[0])}. Confira se você está neste local.`, acoes: [DE_NOVO, ['Abrir a ficha', () => ir(L[0].numero), 'pri']]};
-    if (L.length) return {tom: 'aviso', sobre: `${de}. Está em ${L.length} LEs do cadastro`, grande: 'Qual é o local?', lista: provaveis(L).map(l => ['LE ' + l.numero, leTx(l), () => ir(l.numero)]), acoes: [DE_NOVO]};
-    if (T.length) return {tom: 'aviso', sobre: 'A etiqueta não bate com o cadastro', grande: 'CII ' + n.cii, texto: `A etiqueta diz ${lidoTx(n)}. No cadastro, este CII é do LE ${T[0].numero}, ${[T[0].tipo, fCarga(T[0])].filter(Boolean).join(' ')}. Confira o número escrito.`, acoes: [DE_NOVO, [`Abrir o LE ${T[0].numero}`, () => ir(T[0].numero), 'pri']]};
-    return {tom: 'aviso', sobre: 'Não está no cadastro', grande: 'CII ' + n.cii, texto: 'Este número não é o CII de nenhum LE. Leia o QR do cartão ou digite o número do LE.', acoes: [DE_NOVO, ['Digitar o LE', digitar, 'pri']]};
-  }});
-}
-// O extintor que está no local é o do cadastro?
-function conferirEtiqueta(n) {
-  const l = S.les.get(n), meu = chaveCii(l.cii), devia = meu ? `Aqui devia estar o CII ${meu}.` : `O LE ${n} está sem CII no cadastro.`;
-  abrirCamera({titulo: 'Conferir o LE ' + n, pede: 'Aponte para a etiqueta do extintor que está neste local.', etiqueta: true, ler: r => {
-    const q = r.codigos.map(leDoCartao).find(Boolean), cii = r.n.cii;
-    if (meu && cii === meu) return {tom: 'ok', sobre: 'Confere', grande: 'CII ' + meu, texto: `É o extintor cadastrado no LE ${n}.`, acoes: [['Continuar', null, 'pri']]};
-    if (q && q !== n && S.les.has(q)) return {tom: 'erro', sobre: 'Este cartão é de outro local', grande: 'LE ' + q, texto: leTx(S.les.get(q)), acoes: [DE_NOVO, ['Abrir o LE ' + q, () => (S.view === 'ronda' && S.rd ? (fecharSheet(), irLe(q)) : abrirLe(q)), 'pri']]};
-    if (!seguro(r.n, r.foto) || meu.includes(cii)) return q ? {segue: 'Este é o cartão da parede. Aponte para a etiqueta do extintor.'} : semLeitura(r, 'Aponte para a etiqueta do extintor.'); // um pedaço do CII que devia estar ali é leitura cortada, não outro extintor
-    const o = lesComCii(cii, n), x = o.length === 1 ? o[0] : null;
-    return {tom: 'erro', sobre: meu ? `Este não é o extintor do LE ${n}` : 'Lido na etiqueta', grande: 'CII ' + cii,
-      texto: `${o.length ? `No cadastro ele é do LE ${o[0].numero}${o[0].area ? ', ' + o[0].area : ''}. ` : 'Ele não está em nenhum LE do cadastro. '}${devia}`,
-      acoes: [DE_NOVO, ['Corrigir o cadastro', () => { editarLe(n); porExtintor('e', cii, x); }, 'sec'], ...(S.b112 ? [['Registrar a troca', () => { trocarLe(n); porExtintor('tr', cii, x); }, 'pri']] : [])]};
-  }});
-}
-// preenche a ficha com o extintor que está ali (x = os dados dele no outro LE); quem confere e salva é a pessoa
-function porExtintor(f, cii, x) {
-  const por = (id, v) => { const c = $(f + id); if (c && !c.disabled && v != null && v !== '') c.value = v; };
-  por('Cii', cii); if (x) { por('Tipo', x.tipo); por('Carga', x.carga == null ? '' : String(x.carga).replace('.', ',')); por('Unid', x.unidade); por('Val', mesValidade(x.validade)); }
-  S.sujo = true; toast(x ? `Preenchido com os dados do LE ${x.numero}. Confira antes de salvar.` : 'Confira o tipo, a carga e a validade antes de salvar.', 4500);
-}
-// etiqueta do extintor que está entrando: preenche a troca, e a pessoa confere antes de registrar
-function lerNovo() {
-  const hoje = mesDe(Date.now());
-  abrirCamera({titulo: 'Etiqueta do extintor novo', pede: 'Aponte para a etiqueta do extintor novo.', etiqueta: true, validade: true, digitar: () => { if ($('trCii')) $('trCii').focus(); }, ler: x => {
-    const {n, foto} = x; if (!seguro(n, foto)) return x.codigos.some(leDoCartao) ? {segue: 'Este é o cartão da parede. Aponte para a etiqueta do extintor novo.'} : semLeitura(x, 'Aponte para a etiqueta do extintor novo.');
-    const v = n.validade.split('/'), val = v[1] && `${v[1]}-${v[0]}` >= hoje && `${v[1]}-${v[0]}` <= mesMais(hoje, 120) ? `${v[1]}-${v[0]}` : '', tipo = TIPOS_EXT.includes(n.tipo) ? n.tipo : '', c = /^([\d,.]+) (kg|L)$/.exec(n.carga);
-    if (!(val && tipo && c) && x.ms < 9000 && !foto) return {segue: `CII ${n.cii}. Lendo o resto da etiqueta…`};
-    const lido = [lidoTx(n), val && 'validade ' + fValidade(val)].filter(Boolean).join(', '), falta = [!tipo && 'tipo', !c && 'carga', !val && 'validade'].filter(Boolean);
-    return {tom: 'ok', sobre: 'Lido na etiqueta do novo', grande: 'CII ' + n.cii, texto: `${lido ? lido + '. ' : ''}${falta.length ? `Preencha ${falta.join(', ').replace(/, ([^,]*)$/, ' e $1')} na ficha.` : 'Confira antes de registrar.'}`, acoes: [DE_NOVO, ['Usar na troca', () => {
-      const por = (id, x) => { if (x && $(id)) $(id).value = x; };
-      por('trCii', n.cii); por('trTipo', tipo); por('trVal', val); if (c) { por('trCarga', c[1].replace('.', ',')); por('trUnid', c[2] === 'L' ? 'LT' : 'KG'); } S.sujo = true;
-    }, 'pri']]};
+  const naRonda = S.view === 'ronda' && S.rd, ir = n => (naRonda && S.view === 'ronda' ? irLe(n) : abrirLe(n)), aponte = 'Aponte para o QR do cartão da parede.';
+  const digitar = () => { if (naRonda) { S.rd.le = null; render(); $('rdN').focus(); } else { irPara('les'); $('q').focus(); } };
+  abrirCamera({titulo: 'Ler o cartão', pede: aponte, digitar, ler: codigos => {
+    const q = codigos.map(leDoCartao).find(Boolean), l = S.les.get(q);
+    if (q) return l && l.ativo !== false ? {abre: () => ir(q), grande: 'LE ' + q} : {tom: 'erro', sobre: 'Lido no cartão', grande: 'LE ' + q, texto: 'Este LE não está ativo no cadastro.', acoes: [['Ler outro', 'denovo', 'pri']]};
+    // o QR colado na etiqueta do extintor é o selo do INMETRO
+    return codigos.length ? {segue: (codigos.some(t => /IN\.C-ID\.IO|INMETRO/i.test(t)) ? 'Este é o selo do INMETRO, que não diz qual é o extintor. ' : codigos.some(qrDaArea) ? 'Este é o QR da área. ' : 'Este QR não é do cartão do extintor. ') + aponte} : null;
   }});
 }
 
@@ -1781,11 +1700,10 @@ function formLe(l) {
   return `<div class="fld"><label for="eGrupo">Grupo</label><select class="in" id="eGrupo"><option value="">Sem grupo</option>${['G1', 'G2', 'G3', 'G4'].map(g => `<option${l.grupo === g ? ' selected' : ''}>${g}</option>`).join('')}</select></div>` +
     `<div class="fld"><label for="eArea">Área</label><input class="in" id="eArea" list="dlAreas" value="${esc(l.area || '')}"><datalist id="dlAreas">${areas().map(a => `<option value="${esc(a)}">`).join('')}</datalist></div>` +
     `<div class="fld"><label for="eLoc">Localização</label><input class="in" id="eLoc" value="${esc(l.localizacao || '')}"></div>` +
-    `<div class="grid2"><div class="fld"><label for="eTipo">Tipo</label><select class="in" id="eTipo"><option value="">Não informado</option>${tipos.map(t => `<option${l.tipo === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>` +
-    `<div class="fld"><label for="eCii">CII</label><input class="in" id="eCii" data-cii autocomplete="off" maxlength="60" value="${esc(l.cii || '')}"${trava}></div></div>` +
+    `<div class="fld"><label for="eTipo">Tipo</label><select class="in" id="eTipo"><option value="">Não informado</option>${tipos.map(t => `<option${l.tipo === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>` +
     `<div class="grid2"><div class="fld"><label for="eCarga">Carga</label><input class="in" id="eCarga" inputmode="decimal" value="${l.carga != null ? esc(String(l.carga).replace('.', ',')) : ''}"></div>` +
     `<div class="fld"><label for="eUnid">Unidade</label><select class="in" id="eUnid">${['KG', 'LT'].map(u => `<option${(l.unidade || 'KG') === u ? ' selected' : ''}>${u}</option>`).join('')}</select></div></div>` +
-    `<div class="fld"><label for="eVal">Validade da carga (mês e ano)</label><input class="in" id="eVal" type="month" value="${vm}"${trava}>${trava ? '<p class="note">Validade e CII mudam ao registrar a troca.</p>' : l.numero ? '<p class="note">Validade e CII: só para corrigir erro de digitação. Se o extintor é outro, registre a troca.</p>' : ''}</div>` +
+    `<div class="fld"><label for="eVal">Validade da carga (mês e ano)</label><input class="in" id="eVal" type="month" value="${vm}"${trava}>${trava ? '<p class="note">A validade muda ao registrar a troca.</p>' : l.numero ? '<p class="note">Só para corrigir erro de digitação. Se o extintor é outro, registre a troca.</p>' : ''}</div>` +
     (ehGestor() && S.b124 ? `<div class="fld"><label for="ePiso">Pintura no piso</label><select class="in" id="ePiso">${[['', 'Não informado'], ['true', 'Exigida neste local'], ['false', 'Não exigida neste local']].map(([k, x]) => `<option value="${k}"${String(l.piso == null ? '' : l.piso) === k ? ' selected' : ''}>${x}</option>`).join('')}</select><p class="note">${NORMA_PISO}</p></div>` : '') +
     (l.numero && ehGestor() ? `<label class="ck" style="margin-bottom:16px"><input type="checkbox" id="eAtivo"${l.ativo !== false ? ' checked' : ''}>LE ativo (desmarque se o local deixou de existir)</label>` : '');
 }
@@ -1794,7 +1712,7 @@ function lerFormLe() {
   if (carga && !/^\d+(\.\d+)?$/.test(carga)) { toast('Carga inválida. Use só números, ex.: 6 ou 2,5.'); return null; }
   return Object.assign($('ePiso') ? {piso: {true: true, false: false}[$('ePiso').value] ?? ''} : {}, {
     grupo: $('eGrupo').value || '', area: $('eArea').value.trim().replace(/\s+/g, ' ').toUpperCase(),
-    localizacao: $('eLoc').value.trim().replace(/\s+/g, ' '), tipo: $('eTipo').value, cii: chaveCii($('eCii').value),
+    localizacao: $('eLoc').value.trim().replace(/\s+/g, ' '), tipo: $('eTipo').value,
     carga: carga ? Number(carga) : '', unidade: $('eUnid').value, validade: $('eVal').value ? ultimoDia($('eVal').value) : '',
   });
 }
@@ -1820,13 +1738,12 @@ async function gravarLe(n, mud) {
 async function salvarLe(n, btn) {
   const l = S.les.get(n); const f = lerFormLe(); if (!f) return;
   const mud = {};
-  if (!podeCarga()) { delete f.validade; delete f.cii; }
+  if (!podeCarga()) delete f.validade;
   if (f.validade && mesValidade(f.validade) === mesValidade(l.validade)) delete f.validade; // o cadastro guarda mês e ano
   for (const [k, v] of Object.entries(f)) {
     const atual = l[k] == null ? '' : String(l[k]);
     if (atual !== String(v)) mud[k] = v;
   }
-  const rep = lesComCii(mud.cii, n); if (rep.length && !await tirarCii(mud.cii, rep, $('eCii'))) return;
   const at = lerAtivo();
   if (at !== undefined && at !== (l.ativo !== false)) {
     if (!at && !confirmarDesativar(n)) return;
@@ -1835,7 +1752,7 @@ async function salvarLe(n, btn) {
   if (!Object.keys(mud).length) { fecharSheet(); return; }
   ocupado(btn, true, 'Salvando…');
   const novo = await gravarLe(n, mud);
-  if (mud.validade || mud.cii) S.conf.set(n, chaveConf(n)); // acabou de conferir
+  if (mud.validade) S.conf.set(n, chaveConf(n)); // acabou de conferir
   fecharSheet(); render();
   if (novo.ativo !== false) voltarLe(n);
   toast((mud.ativo === false ? 'LE ' + n + ' desativado. ' : mud.ativo === true ? 'LE ' + n + ' reativado. ' : 'Alteração salva. ') + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'));
@@ -1849,10 +1766,8 @@ function novoLe() {
 async function criarLe(btn) {
   const f = lerFormLe(); if (!f) return;
   if (!f.area || !f.localizacao) { toast('Preencha área e localização.'); return; }
-  const rep = lesComCii(f.cii, 0); if (rep.length && !await tirarCii(f.cii, rep, $('eCii'))) return;
   ocupado(btn, true, 'Criando…');
   try {
-    if (rep.length) await sincronizar(); // o servidor precisa saber antes que o CII saiu do outro LE
     const r = await rpc('criar_le', {p_token: S.token, p: f});
     if (!r.ok) { ocupado(btn, false); toast(r.erro); return; }
     S.les.set(r.le.numero, r.le); invalidar(); await DB.put('les', r.le);
@@ -1892,7 +1807,7 @@ async function historico(n) {
     d.firstChild.innerHTML = cab('Histórico', 'LE ' + n) +
       `<div class="rec"><b>Reincidência (12 meses)</b><br>${textoReinc(n)}</div>` +
       `<h3 style="font-size:18px;margin-bottom:6px">Inspeções</h3><ul class="tl">${(r.inspecoes || []).map(i => `<li${local.size ? ' class="gp"' : ''}><b>${nomeSt[i.status]}</b>${i.tipos && i.tipos.length ? ' · ' + esc(i.tipos.join(', ')) : ''}${i.motivo ? ' · ' + esc(i.motivo) : ''}${i.obs ? '<br>' + esc(i.obs) : ''}<small>${fDataHora(i.feito_em)} · ${esc(nomeDe(i.inspetor))}${atraso(i)}</small>${localInsp(local.get(i.feito_em))}</li>`).join('') || '<li>Nenhuma inspeção registrada.</li>'}</ul>` +
-      (r.trocas ? `<h3 style="font-size:18px;margin-bottom:6px">Trocas de extintor</h3><ul class="tl">${r.trocas.map(t => `<li><b>${MOT_TROCA[t.motivo] || 'Troca'}</b>${t.solicitante ? ' · ' + QUEM_TROCA[t.solicitante] + (t.sigla ? ' (' + esc(t.sigla) + ')' : '') : ''}<br>CII ${esc((t.antes && t.antes.cii) || 'não informado')} → ${esc(t.cii)} · ${esc(t.tipo || '')} ${esc(fCarga(t))} · validade ${fValidade(t.validade)}${t.obs ? '<br>' + esc(t.obs) : ''}<small>${fDataHora(t.feito_em)} · ${esc(nomeDe(t.inspetor))}${atraso(t)}</small></li>`).join('') || '<li>Nenhuma troca registrada.</li>'}</ul>` : '') +
+      (r.trocas ? `<h3 style="font-size:18px;margin-bottom:6px">Trocas de extintor</h3><ul class="tl">${r.trocas.map(t => `<li><b>${MOT_TROCA[t.motivo] || 'Troca'}</b>${t.solicitante ? ' · ' + QUEM_TROCA[t.solicitante] + (t.sigla ? ' (' + esc(t.sigla) + ')' : '') : ''}<br>${esc(t.tipo || '')} ${esc(fCarga(t))} · validade ${fValidade(t.validade)}${t.obs ? '<br>' + esc(t.obs) : ''}<small>${fDataHora(t.feito_em)} · ${esc(nomeDe(t.inspetor))}${atraso(t)}</small></li>`).join('') || '<li>Nenhuma troca registrada.</li>'}</ul>` : '') +
       histRelatos(r.relatos) +
       `<h3 style="font-size:18px;margin-bottom:6px">Alterações de cadastro</h3><ul class="tl">${(r.alteracoes || []).map(a => `<li><b>${esc(a.campo === 'piso' ? 'pintura no piso' : a.campo)}</b>: ${esc(valorAnt(a, 'antes'))} → ${esc(valorAnt(a, 'depois'))}<small>${fDataHora(a.em)} · ${esc(nomeDe(a.por))}</small></li>`).join('') || '<li>Nenhuma alteração registrada.</li>'}</ul>`;
   } catch (e) {
@@ -3383,18 +3298,12 @@ function vAud() {
     secao('Longe do ponto habitual', G.longe.length ? G.longe.map(l => `<div class="alo"><button type="button" class="lk" data-le="${l.le}"><span><b>LE ${l.le}</b><small>${esc(l.nome)} · ${fData(l.em).slice(0, 5)}, ${fHora(l.em)}</small></span><span class="r"><b class="red">${fDist(l.dist)}</b><small>margem ${fDist(l.prec)}${l.ref < 3 ? ' · poucas\u00a0leituras' : ''}</small></span></button><a class="ib" href="${mapa(l.lat, l.lng)}" target="_blank" rel="noopener" aria-label="Ver no mapa a leitura do LE ${l.le}" title="Ver no mapa">${PINO}</a></div>`).join('') + (G.longe_n > G.longe.length ? `<p class="note">As ${G.longe.length} mais recentes de ${nf(G.longe_n)}.</p>` : '') : '<p class="note">Nenhuma no mês.</p>', 'Mais de 100 m, além da margem do GPS, das outras leituras do mesmo LE. É um indício, não uma prova.') +
     '<div class="acol">' + secao('Leitura por pessoa', gp.length ? gp.map(p => `<div class="prow"><span>${esc(p.nome)}${p.negada ? `<small>${plural(p.negada, 'sem permissão', 'sem permissão')} no aparelho</small>` : ''}</span><b>${pctTxt(p.ok, p.n)}</b></div>`).join('') : '<p class="note">Aparece depois da primeira inspeção com o aviso aceito.</p>', 'Inspeções com leitura confiável, até 100 m de margem') +
     secao('Ciência do aviso', `<p class="psub" style="margin:0 0 12px">${nf(c.sim)} de ${plural(tot, 'pessoa', 'pessoas')}</p>` + (c.falta.length ? `<details class="ap"${abre('ap-ciencia')}><summary><span>Falta dar ciência</span><span class="pr">${nf(c.falta.length)}</span></summary><p class="note">${c.falta.map(esc).join(', ')}</p></details>` : '')) + '</div></div>');
-  // validade e CII corrigidos à mão (banco 1.17)
+  // validade corrigida à mão (banco 1.17)
   if (d.cadastro) {
-    const C = d.cadastro, val = (c, v) => (v == null || v === '' ? 'vazio' : c === 'validade' ? fValidade(v) : esc(v));
-    h += bloco('acad', 'Validade e CII corrigidos', nf(C.n), `<section><p class="psub" style="margin-top:0">Mudanças feitas à mão, fora das trocas.${C.venc ? ` Em ${plural(C.venc, 'caso', 'casos')} a validade estava vencida.` : ''}</p>` +
-      (C.itens.length ? C.itens.map(x => `<div class="alo"><button type="button" class="lk" data-le="${x.le}"><span><b>LE ${x.le}</b><small>${esc(x.nome)} · ${fData(x.em).slice(0, 5)}, ${fHora(x.em)}</small></span><span class="r">${val(x.campo, x.antes)} → ${val(x.campo, x.depois)}<small>${x.campo === 'cii' ? 'CII' : x.venc ? '<span class="red">validade estava vencida</span>' : 'Validade'}</small></span></button></div>`).join('') + (C.n > C.itens.length ? `<p class="note">${C.itens.length} de ${nf(C.n)}.</p>` : '') : '<p class="note">Nenhuma no mês.</p>') + '</section>');
+    const C = d.cadastro, val = v => (v ? fValidade(v) : 'vazio');
+    h += bloco('acad', 'Validade corrigida', nf(C.n), `<section><p class="psub" style="margin-top:0">Mudanças feitas à mão, fora das trocas.${C.venc ? ` Em ${plural(C.venc, 'caso', 'casos')} a validade estava vencida.` : ''}</p>` +
+      (C.itens.length ? C.itens.map(x => `<div class="alo"><button type="button" class="lk" data-le="${x.le}"><span><b>LE ${x.le}</b><small>${esc(x.nome)} · ${fData(x.em).slice(0, 5)}, ${fHora(x.em)}</small></span><span class="r">${val(x.antes)} → ${val(x.depois)}${x.venc ? '<small><span class="red">validade estava vencida</span></small>' : ''}</span></button></div>`).join('') + (C.n > C.itens.length ? `<p class="note">${C.itens.length} de ${nf(C.n)}.</p>` : '') : '<p class="note">Nenhuma no mês.</p>') + '</section>');
   }
-  // CII em mais de um LE: sai do cadastro que já está no aparelho
-  const porCii = new Map(); lesAtivos().forEach(l => { const k = chaveCii(l.cii); if (k) porCii.has(k) ? porCii.get(k).push(l) : porCii.set(k, [l]); });
-  const rep = [...porCii].filter(x => x[1].length > 1).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'pt-BR', {numeric: true}));
-  const lCii = ([k, L]) => `<details class="ap"${abre('cii-' + k)}><summary><span><b>CII ${esc(k)}</b><small>LE ${L.map(l => l.numero).slice(0, 6).join(', ')}${L.length > 6 ? '…' : ''}</small></span><span class="pr">${nf(L.length)}</span></summary>${L.map(l => `<div class="alo"><button type="button" class="lk" data-le="${l.numero}"><span><b>LE ${l.numero}</b><small>${esc(l.area || '')}${l.localizacao ? ' · ' + esc(l.localizacao) : ''}</small></span><span class="r">${esc(l.tipo || '')} ${esc(fCarga(l))}<small>${fValidade(l.validade)}</small></span></button></div>`).join('')}</details>`;
-  h += bloco('acii', 'CII repetido', nf(rep.length), `<section><p class="psub" style="margin-top:0">O mesmo CII em mais de um LE ativo.${rep.length ? ` ${plural(rep.length, 'CII', 'CIIs')} em ${nf(rep.reduce((a, x) => a + x[1].length, 0))} LEs.` : ''}</p>` +
-    (rep.length ? rep.slice(0, 10).map(lCii).join('') + (rep.length > 10 ? `<details class="ap"${abre('cii-mais')}><summary><span>Ver os outros</span><span class="pr">${nf(rep.length - 10)}</span></summary>${rep.slice(10).map(lCii).join('')}</details>` : '') : '<p class="note">Nenhum.</p>') + '</section>');
   // erros de PIN (banco 1.16)
   if (d.pin) h += bloco('apin', 'Erros de PIN', nf(d.pin.length), '<section><p class="psub" style="margin-top:0">Contas bloqueadas ou com 5 erros ou mais no mês. Guardado por 90 dias.</p>' +
     (d.pin.length ? d.pin.map(p => `<div class="prow alta"><span>${p.nome ? esc(p.nome) : 'E-mails sem cadastro'}<small>${plural(p.n, 'erro', 'erros')} · último em ${fData(p.em).slice(0, 5)}, ${fHora(p.em)}</small></span>${p.bloq ? `<b class="red">${plural(p.bloq, 'bloqueio', 'bloqueios')}</b>` : ''}</div>`).join('') : '<p class="note">Nenhuma no mês.</p>') + '</section>');
@@ -3649,27 +3558,6 @@ async function confirmarRel(c, btn) {
 /* Trocar extintor (regra do Samuel, 22/12; o servidor confere de novo):
    LE sem inspeção no mês = vale como a inspeção, conforme; não conforme = reinspeção conforme; já conforme = só muda os dados. */
 const NC_DA_TROCA = t => CARGA_NC(t) || FALTA_LOCAL(t); // a própria troca resolve
-// Cada extintor tem um CII só. Se o número já está em outro LE, ou foi digitado errado, ou o extintor saiu de lá.
-// O zero da frente não conta: 00725 é o 725 (pedido do Samuel, 23/12; vale também no banco 1.23).
-const chaveCii = c => String(c || '').trim().toUpperCase().replace(/\s+/g, ' ').replace(/^[0 ]+/, '').slice(0, 60);
-const lesComCii = (cii, n) => { const k = chaveCii(cii); return k ? lesAtivos().filter(l => l.numero !== n && chaveCii(l.cii) === k) : []; };
-// Em vários LEs, o cadastro antigo é que está errado: ninguém apaga o CII de todos de uma vez. A troca entra e a repetição fica na Auditoria.
-function tirarCii(cii, L, campo, troca) {
-  return new Promise(fim => {
-    const um = L.length === 1, l = L[0], onde = um ? `no LE ${l.numero}${l.area ? ', ' + l.area : ''}${l.localizacao ? ', ' + l.localizacao : ''}` : `nos LEs ${L.map(x => x.numero).slice(0, 6).join(', ')}${L.length > 6 ? '…' : ''}`;
-    let ok = false;
-    const d = janela({titulo: 'CII já cadastrado', texto: `O CII ${chaveCii(cii)} está ${onde}. Cada extintor tem um CII só.${um ? '' : troca ? ' Confira o número no extintor.' : ' Peça ao Admin para acertar os repetidos.'}`,
-      acoes: [['Corrigir o número', null, 'pri'], ...(um || troca ? [[um ? `O extintor saiu de lá: tirar do LE ${l.numero}` : 'O número está certo: registrar a troca', () => { ok = true; }, 'sec']] : [])]});
-    const fechar = d.fechar;
-    d.fechar = async () => {
-      fechar();
-      if (!ok) { if (campo.isConnected) { campo.focus(); campo.select(); } return fim(false); }
-      try { if (um) await gravarLe(l.numero, {cii: ''}); }
-      catch (e) { toast('Não foi possível salvar no aparelho: ' + e.message); return fim(false); }
-      fim(campo.isConnected);
-    };
-  });
-}
 function trocarLe(n) {
   const l = S.les.get(n); if (!l) return;
   const e = indice().porLe.get(n), ult = ultimoRegistro(n), rl = relLe(n), pt = relTro(n), noMes = !!(e && e.ultima);
@@ -3681,9 +3569,7 @@ function trocarLe(n) {
     `<p class="note" style="margin-top:-6px">${efeito}</p>` + (rl.length || pt.length ? `<ul class="tl rel">${rl.concat(pt).map(x => `<li><b>${x.assunto === 'troca' ? '' : 'Relato da área: '}${textoRelato(x)}</b>${x.detalhe ? '<br>' + esc(x.detalhe) : ''}</li>`).join('')}</ul>` : '') +
     par('trSol', 'Quem pediu a troca', [['area', 'Área'], ['sp', 'Segurança Patrimonial']]) +
     par('trMot', 'Tipo de troca', [['vencimento', 'Troca operacional'], ['uso', 'Troca por uso']]) +
-    `<h3 class="sh3">Extintor novo</h3>` + (temCamera() ? '<button type="button" class="sec full" data-act="lerNovo">Ler a etiqueta com a câmera</button>' : '') +
-    `<div class="grid2"><div class="fld"><label for="trCii">CII</label><input class="in" id="trCii" data-cii autocomplete="off" maxlength="60">${l.cii ? `<p class="note">Atual: ${esc(l.cii)}</p>` : ''}</div>` +
-    `<div class="fld"><label for="trVal">Validade</label><input class="in" id="trVal" type="month" min="${hoje}" max="${mesMais(hoje, 120)}">${l.validade ? `<p class="note">Atual: ${fValidade(l.validade)}</p>` : ''}</div></div>` +
+    `<h3 class="sh3">Extintor novo</h3><div class="fld"><label for="trVal">Validade</label><input class="in" id="trVal" type="month" min="${hoje}" max="${mesMais(hoje, 120)}">${l.validade ? `<p class="note">Atual: ${fValidade(l.validade)}</p>` : ''}</div>` +
     `<div class="grid3"><div class="fld"><label for="trTipo">Tipo</label><select class="in" id="trTipo"><option value="">Escolha</option>${tipos.map(t => `<option${l.tipo === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>` +
     `<div class="fld"><label for="trCarga">Carga</label><input class="in" id="trCarga" inputmode="decimal" maxlength="7" value="${l.carga != null ? esc(String(l.carga).replace('.', ',')) : ''}"></div>` +
     `<div class="fld"><label for="trUnid">Unidade</label><select class="in" id="trUnid">${['KG', 'LT'].map(u => `<option${(l.unidade || 'KG') === u ? ' selected' : ''}>${u}</option>`).join('')}</select></div></div>` +
@@ -3693,13 +3579,12 @@ function trocarLe(n) {
 }
 async function salvarTroca(n, btn) {
   const l = S.les.get(n), marc = k => { const r = document.querySelector(`input[name=${k}]:checked`); return r ? r.value : ''; };
-  const solicitante = marc('trSol'), mot = marc('trMot'), cii = chaveCii($('trCii').value), val = $('trVal').value, tipo = $('trTipo').value, carga = $('trCarga').value.trim().replace(',', '.'), unidade = $('trUnid').value;
+  const solicitante = marc('trSol'), mot = marc('trMot'), val = $('trVal').value, tipo = $('trTipo').value, carga = $('trCarga').value.trim().replace(',', '.'), unidade = $('trUnid').value;
   const hoje = mesDe(Date.now());
-  const falta = !solicitante ? 'Informe quem pediu a troca.' : !mot ? 'Informe se foi troca operacional ou por uso.' : !cii ? 'Informe o CII do extintor novo.'
-    : cii === chaveCii(l.cii) ? 'O CII é o mesmo do extintor atual. Informe o do extintor novo.' : !val ? 'Informe a validade do extintor novo.' : val < hoje || val > mesMais(hoje, 120) ? 'Confira a validade do extintor novo.'
+  const falta = !solicitante ? 'Informe quem pediu a troca.' : !mot ? 'Informe se foi troca operacional ou por uso.' 
+    : !val ? 'Informe a validade do extintor novo.' : val < hoje || val > mesMais(hoje, 120) ? 'Confira a validade do extintor novo.'
     : !tipo ? 'Escolha o tipo.' : !/^\d{1,4}(\.\d{1,2})?$/.test(carga) || !+carga ? 'Carga inválida. Use só números, ex.: 6 ou 2,5.' : '';
   if (falta) { toast(falta, 4000); return; }
-  const rep = lesComCii(cii, n); if (rep.length && !await tirarCii(cii, rep, $('trCii'), true)) return;
   const e = indice().porLe.get(n), ult = ultimoRegistro(n), rl = relLe(n), pt = relTro(n);
   const pend = ult && ult.status === 'nc' ? ult.tipos : [], corrigidos = pend.filter(NC_DA_TROCA).concat([...document.querySelectorAll('input[name=trCorr]:checked')].map(i => i.value));
   const resta = pend.filter(t => !corrigidos.includes(t)), gera = !(e && e.ultima && e.ultima.status === 'ok') || rl.length > 0;
@@ -3710,9 +3595,9 @@ async function salvarTroca(n, btn) {
       const i = {id: id + '-i', le: n, status: resta.length ? 'nc' : 'ok', tipos: resta, motivo: null, obs, inspetor: S.user.email, feito_em: agora, pendente: true};
       await DB.put('insp', i); S.insp.set(i.id, i);
     }
-    const novo = Object.assign({}, l, {cii, tipo, carga: +carga, unidade, validade});
+    const novo = Object.assign({}, l, {tipo, carga: +carga, unidade, validade});
     S.les.set(n, novo); await DB.put('les', novo);
-    await enfileirar('troca', {id, le: n, solicitante, motivo: mot, cii, tipo, carga: +carga, unidade, validade, obs, corrigidos, relatos: rl.map(x => x.id), feito_em: agora});
+    await enfileirar('troca', {id, le: n, solicitante, motivo: mot, tipo, carga: +carga, unidade, validade, obs, corrigidos, relatos: rl.map(x => x.id), feito_em: agora});
     if (gera) anotarLocal(id + '-i');
   } catch (x) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + x.message); return; }
   invalidar(); if (gera && S.view === 'ronda') S.rd.le = null;
@@ -4135,11 +4020,6 @@ document.addEventListener('click', async e => {
   if (d.rfr !== undefined) { S.rfr = d.rfr; render(); scrollTo(0, 0); return; }
   if (d.cmpm) { const an = d.cmpm === 'ano', [x, y] = anosPainel(), [m] = opsCmp(false); S.cmp = an ? {ano: true, a: String(x), b: String(y)} : {ano: false, a: m, b: mesMais(m, -1)}; return pintarCmp(true); }
   if (d.parea !== undefined) { S.area = d.parea; S.limite = PAGINA; render(); return; }
-  if (d.por) { // troca LE | CII sem recriar o campo: o texto e o cursor ficam
-    const q = $('q'); S.por = d.por; S.limite = PAGINA; q.placeholder = EX_BUSCA[S.por];
-    document.querySelectorAll('.por [data-por]').forEach(x => x.setAttribute('aria-pressed', x.dataset.por === S.por));
-    renderBusca(q); if (!q.value) q.focus(); return;
-  }
   if (d.irarea !== undefined) { S.view = 'les'; S.lview = ''; S.st = 'pe'; S.area = d.irarea; S.q = ''; S.grupo = ''; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
   if (d.pview && t.closest('.seg')) { S.pview = d.pview; S.vAnim = null; render(); return; }
   if (d.irtro !== undefined) { S.view = 'req'; S.rqf = 'tro'; S.rsel = null; S.limite = PAGINA; render(); window.scrollTo(0, 0); return; }
@@ -4232,8 +4112,6 @@ document.addEventListener('click', async e => {
     case 'rdProx': S.rd.le = null; render(); return scrollTo(0, 0);
     case 'rdAbrir': return abrirNumero();
     case 'camera': return lerExtintor();
-    case 'conferirEtq': return conferirEtiqueta(+d.n);
-    case 'lerNovo': return lerNovo();
     case 'rdLista': { const g = S.rd.g; irPara('les'); S.st = 'pe'; S.grupo = g; S.q = S.area = ''; return render(); }
     case 'registrarOk': case 'registrarNc': case 'registrarAg': { const v = d.act.slice(9).toLowerCase(); return sheetAberto() ? detalhe(v) : abrirLe(+d.n, v); }
     case 'descRel': return descartarRelatos([d.id]);
@@ -4272,8 +4150,7 @@ document.addEventListener('submit', async e => {
 });
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'q') { if (/^0+\d*$/.test(t.value)) t.value = t.value.replace(/^0+/, ''); S.q = t.value; S.limite = PAGINA; renderBusca(t); return; } // LE e CII não começam com zero
-  if (t.dataset.cii !== undefined && /^[\s0]/.test(t.value)) { t.value = t.value.replace(/^[\s0]+/, ''); toast('O CII não leva zero na frente.'); return; }
+  if (t.id === 'q') { if (/^0+\d*$/.test(t.value)) t.value = t.value.replace(/^0+/, ''); S.q = t.value; S.limite = PAGINA; renderBusca(t); return; } // LE não começa com zero
   if (t.id === 'hq') { S.hq = t.value; S.limite = PAGINA; const pos = t.selectionStart; render(); const n = $('hq'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} return; }
   if (t.dataset && t.dataset.rq !== undefined) { const v = t.value.replace(/\D/g, ''); if (v !== t.value) t.value = v; return rcQtd(t.dataset.rq, v); }
   if (t.dataset && t.dataset.mq !== undefined) { const v = t.value.replace(/\D/g, ''); if (v !== t.value) t.value = v; return mtQtd(t.dataset.mq, v); }
