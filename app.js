@@ -1326,7 +1326,7 @@ function desenhoNc(l, tipos) {
 /* ------------------------------------------------------------------ inconsistências do extintor (pedido do Samuel, 23/12)
    Vistas com o que já está no aparelho: marcado vencido com a validade em dia e registrado conforme com a validade já vencida.
    Avisa ao entrar em Extintores, uma vez por dia por pessoa, e ao abrir a ficha, até alguém resolver. */
-const INCONS = [['venc', 'Vencidos'], ['conf', 'Conforme com data vencida']];
+const INCONS = [['venc', 'Vencido com data em dia'], ['conf', 'Conforme com data vencida']];
 function incons() { // LE -> [[motivo, texto], …]
   if (S.inc) return S.inc;
   const M = new Map(), hoje = mesDe(Date.now());
