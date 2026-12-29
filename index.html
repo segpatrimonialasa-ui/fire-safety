@@ -519,7 +519,7 @@ select.in{appearance:none;-webkit-appearance:none;padding-right:38px;text-overfl
 .prow,.rc{border-radius:0}.prow{margin:0;padding:0 4px;width:100%}
 .onde{font-size:16px;font-weight:600;line-height:1.4;margin:-8px 0 14px}
 .sit{display:flex;flex-direction:column;gap:4px;padding:12px 0;margin-bottom:14px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.sit .st{font-size:15px}.sit .note{padding-left:26px}
-.kv.pe{margin:18px 0 0;font-size:14px;gap:6px 12px}
+.kv.pe{margin:24px 0 0;padding-top:20px;border-top:1px solid var(--line);font-size:14px;gap:6px 12px}.kv.pe+.mais{margin-top:16px;padding-top:0;border-top:0}
 .mais.tres.ficha{margin:20px 0 0;padding-top:20px;border-top:1px solid var(--line)}
 .ghost.novo svg{display:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
 #syncN{display:none;font-weight:600;font-variant-numeric:tabular-nums}
@@ -719,7 +719,11 @@ main{padding-top:max(10px,env(safe-area-inset-top))}
 .reg.um>.link{display:block;margin:0 auto;font-size:14px;font-weight:500;color:var(--mut)}
 .reg.um~#salvarInsp{display:none}
 .pri.verde{background:var(--okf);color:#fff}
-.fixo:not(:disabled){position:sticky;bottom:-26px;z-index:4;box-shadow:inset 0 1px 0 rgb(255 255 255/.16),0 0 0 8px var(--sf),0 24px 0 8px var(--sf)}
+.fixo:not(:disabled),.fixo.ocup{position:sticky;bottom:-26px;z-index:4;box-shadow:inset 0 1px 0 rgb(255 255 255/.16),0 0 0 8px var(--sf),0 24px 0 8px var(--sf)}
+/* o botão acima pinta o fundo em volta dele, para o texto que passa atrás não aparecer. O que vem depois dele fica por cima desse fundo: senão sai cortado */
+.fixo~*,div:has(>.fixo)~*{position:relative;z-index:4}#det>.fixo{margin-bottom:28px}
+/* clarear só o botão ao tocar: o filtro de .pri clarearia também esse fundo, e no tema escuro aparece um retângulo */
+.fixo:not(:disabled):hover{filter:none;background-image:linear-gradient(rgb(255 255 255/.06),rgb(255 255 255/.06))}
 .foco>.sit,.foco>.kv,.foco>.sh3,.foco>.reg,.foco>.mais{display:none}
 .foco .sh-h{margin-bottom:12px}
 /* registro com desfazer */

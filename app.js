@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.28.0';
+const VERSAO = '1.28.1';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -1099,7 +1099,7 @@ function vLes() {
 /* ------------------------------------------------------------------ ficha do LE e inspeção */
 function textoReinc(n) {
   const r = reincDe(n);
-  if (!Object.keys(r).length) return 'Sem ocorrências nos últimos 12 meses';
+  if (!Object.keys(r).length) return 'Nenhuma em 12 meses';
   return Object.entries(r).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(nomeNc(k, ehAlta(S.les.get(+n))))} <b>${v}x</b>`).join(' · ');
 }
 // Não conforme só vira conforme com a correção registrada (regra do Samuel, 22/12; vale também no banco 1.10).
