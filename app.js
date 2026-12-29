@@ -2,7 +2,7 @@
    Tudo é gravado primeiro no aparelho (IndexedDB) e enviado ao Supabase por uma fila. */
 'use strict';
 (() => {
-const VERSAO = '1.27.1';
+const VERSAO = '1.28.0';
 const CFG = window.FS_CONFIG || {};
 const TZ = 'America/Sao_Paulo';
 const PIN_TAM = 6;
@@ -214,11 +214,11 @@ function pedirFechar() {
   if (!S.sujo) return fecharSheet();
   janela({titulo: 'Fechar sem salvar?', texto: 'O que você preencheu nesta ficha será perdido.', acoes: [['Continuar preenchendo', null, 'pri'], ['Fechar sem salvar', () => fecharSheet(), 'sec']]});
 }
-/* janela de pergunta, no centro da tela. acoes: [texto, função, classe, detalhe em HTML]; "fixa" não fecha tocando fora */
-function janela({titulo, texto = '', corpo = '', acoes, fixa, tipo = ''}) {
+/* janela de pergunta, no centro da tela. acoes: [texto, função, classe, detalhe em HTML]; "fixa" não fecha tocando fora; olho = linha acima do título */
+function janela({olho, titulo, texto = '', corpo = '', acoes, fixa, tipo = ''}) {
   fecharJanela();
   const d = document.createElement('div'), antes = document.activeElement; d.className = 'janela'; d.dataset.tipo = tipo;
-  d.innerHTML = `<div role="alertdialog" aria-modal="true" aria-labelledby="jTit">${tipo === 'versao' ? '<img class="j-logo" src="emblema.webp" alt="">' : ''}<h3 id="jTit">${esc(titulo)}</h3>${texto ? `<p>${esc(texto)}</p>` : ''}${corpo}<div class="jac">${acoes.map(([t, , c, x = ''], i) => `<button type="button" class="${c}" data-j="${i}"${/ on$/.test(c) ? ' aria-current="true"' : ''}>${esc(t)}${x}</button>`).join('')}</div></div>`;
+  d.innerHTML = `<div role="alertdialog" aria-modal="true" aria-labelledby="jTit">${tipo === 'versao' ? '<img class="j-logo" src="emblema.webp" alt="">' : ''}<h3 id="jTit">${olho ? `<small>${esc(olho)}</small>` : ''}${esc(titulo)}</h3>${texto ? `<p>${esc(texto)}</p>` : ''}${corpo}<div class="jac">${acoes.map(([t, , c, x = ''], i) => `<button type="button" class="${c}" data-j="${i}"${/ on$/.test(c) ? ' aria-current="true"' : ''}>${esc(t)}${x}</button>`).join('')}</div></div>`;
   d.addEventListener('click', e => {
     const b = e.target.closest('[data-j]');
     if (b) { const f = acoes[+b.dataset.j][1]; if (!f || f(b) !== false) d.fechar(); } else if (e.target === d && !fixa) d.fechar();
@@ -277,7 +277,7 @@ function nomeDe(v) {
 }
 const stTx = {ok: 'Inspecionado', pe: 'Pendente', ag: 'Aguardando inspeção', nc: 'Não conforme'};
 const stH = (s, extra = '') => `<span class="st ${s}" title="${stTx[s]}"><i>${s === 'ok' ? CK : s === 'nc' ? '!' : ''}</i><span class="tx">${stTx[s]}</span>${extra}</span>`;
-function ocupado(btn, sim, txt) { if (!btn) return; if (sim) { btn.dataset.txt = btn.textContent; btn.textContent = txt || 'Aguarde…'; btn.disabled = true; btn.classList.add('ocup'); } else { btn.textContent = btn.dataset.txt || btn.textContent; btn.disabled = false; btn.classList.remove('ocup'); } }
+function ocupado(btn, sim, txt) { if (!btn) return; if (sim) { btn.dataset.txt = btn.innerHTML; btn.textContent = txt || 'Aguarde…'; btn.disabled = true; btn.classList.add('ocup'); } else { btn.innerHTML = btn.dataset.txt || btn.innerHTML; btn.disabled = false; btn.classList.remove('ocup'); } }
 
 function pillSync() {
   const el = $('sync'); if (!el) return;
@@ -1192,11 +1192,11 @@ function estadoLe(n) {
 function situar(n) { // deixa pronto para a ficha
   const e = estadoLe(n); S.sel = S.foto = null; S.selRel = e.rel; S.selVenc = e.venc; S.valOk = e.valOk; S.prevNc = e.nc; return e;
 }
-/* o que impede o Conforme em um toque: [frase, botão, ação]. Nada = pode */
+/* o que impede o Conforme em um toque: [frase, botão, ação]. Nada = o botão aparece. O vencido também aparece: tocar abre o erro operacional */
 function impede(e) {
   const x = corrigir(e.venc, e.nc);
   return e.inc ? ['O cadastro deste extintor precisa ser conferido antes.', 'Conferir agora', 'conferirLe']
-    : x.troca ? [e.venc ? 'Extintor vencido só fica conforme depois da troca.' : 'Extintor usado só fica conforme depois da troca.', 'Registrar a troca', 'trocarLe']
+    : e.venc ? null : x.troca ? ['Extintor usado só fica conforme depois da troca.', 'Registrar a troca', 'trocarLe']
     : e.rel.length ? ['A área relatou um problema neste extintor.', 'Responder o relato', 'registrarOk']
     : x.itens.length ? ['Há problema em aberto. Marque o que já foi corrigido para liberar o Conforme.', DZ ? 'Ver no desenho' : 'Ver o problema', 'registrarNc'] : null;
 }
@@ -1228,6 +1228,7 @@ function abrirLe(n, v) { // v = resultado já escolhido
     `<div class="mais">${S.b112 ? `<button class="sec" type="button" data-act="trocarLe" data-n="${n}">Trocar extintor</button>` : ''}${veHist() ? menuBt([['Editar dados', 'editarLe'], ['Histórico', 'historico']], `data-n="${n}"`) : `<button class="sec" type="button" data-act="editarLe" data-n="${n}">Editar dados</button>`}</div>`);
   mostrarContatos(); gpsLiga();
   if (est.inc) return conferirLe(n, est.inc, () => abrirLe(n, v));
+  if (v === 'ok' && est.venc) return erroVal(n, {obs: true}); // a ficha inteira fica atrás do aviso
   if (v) { d.firstElementChild.classList.add('foco'); detalhe(v); } // veio da ronda ou do Resolver: direto ao que interessa
 }
 function txValidade(l, conferida) {
@@ -1238,7 +1239,8 @@ const TIPO_VENCIDO = () => S.ncTipos.find(t => t.trim().toLowerCase() === 'extin
 // o que falta para ficar conforme: a troca (vencido ou usado; pedido do Samuel, 23/12) e os itens corrigidos no local
 const corrigir = (venc, nc) => ({troca: venc || !!(nc && nc.tipos.some(CARGA_NC)), itens: nc ? nc.tipos.filter(t => !CARGA_NC(t)) : []});
 const exigeCorrecao = () => corrigir(S.selVenc, S.prevNc);
-function detalhe(v) {
+function detalhe(v, obs) { // obs = conforme com observação
+  if (v === 'ok' && S.selVenc) return erroVal(+$('salvarInsp').dataset.n, {obs});
   S.sel = v;
   document.querySelectorAll('.opt').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-checked', b.dataset.v === v); });
   const n = $('salvarInsp').dataset.n, l = S.les.get(+n), alta = ehAlta(l), x = v === 'ok' ? exigeCorrecao() : {itens: []}, bt = $('salvarInsp');
@@ -1246,8 +1248,7 @@ function detalhe(v) {
   S.dz = null; bt.textContent = 'Salvar inspeção'; bt.classList.remove('verde');
   $('salvarInsp').classList.toggle('hide', !!x.troca);
   if (x.troca) {
-    $('det').innerHTML = `<p class="note">Vencido ou usado, o extintor só fica conforme com a troca.</p><button class="pri" type="button" data-act="trocarLe" data-n="${n}">Registrar a troca</button>` +
-      (S.selVenc ? `<button class="sec full" type="button" data-act="corrigirVal" data-n="${n}">Validade errada no cadastro</button>` : '');
+    $('det').innerHTML = `<p class="note">Extintor usado só fica conforme depois da troca.</p><button class="pri" type="button" data-act="trocarLe" data-n="${n}">Registrar a troca</button>`;
     return;
   }
   let h = '', tipos = x.itens;
@@ -1281,6 +1282,16 @@ const ncPorNome = () => { try { return localStorage.getItem('fs-nc') === 'nome';
 const NC_VER = [['', 'No desenho'], ['nome', 'Pelo nome']];
 const abasNc = () => DZ ? abas('data-ncver', ncPorNome() ? 'nome' : '', NC_VER, 'Como escolher') + '<div id="dz"></div>' : '';
 const caixaNc = t => [...document.querySelectorAll('#det .nomes>.ck>input')].find(i => i.value === t);
+const marcadosNc = () => [...document.querySelectorAll('#det .nomes>.ck>input:checked')].map(i => i.value);
+// guarda o que já foi preenchido no não conforme (menos o que a troca resolveu) e devolve depois de a ficha ser refeita
+function guardarNc() {
+  const onde = t => { const d = caixaNc(t).parentNode.nextElementSibling; return d && d.classList.contains('loc') ? d.querySelector('[data-loc]') : null; };
+  const m = marcadosNc().filter(t => !NC_DA_TROCA(t)).map(t => [t, onde(t) ? onde(t).value : '']), obs = $('obs').value, foto = S.foto, ver = $('fotoPrev').innerHTML;
+  return () => {
+    for (const [t, lo] of m) { const c = caixaNc(t); if (!c.checked) c.click(); if (lo) onde(t).value = lo; }
+    $('obs').value = obs; S.foto = foto; $('fotoPrev').innerHTML = ver; S.sujo = true;
+  };
+}
 function verNc(modo) {
   try { localStorage.setItem('fs-nc', modo); } catch (_) {}
   const de = ondeAba($('det')); document.querySelector('#det .abas').outerHTML = abas('data-ncver', modo, NC_VER, 'Como escolher'); deslizaAba($('det'), de);
@@ -1315,7 +1326,7 @@ function desenhoNc(l, tipos) {
 /* ------------------------------------------------------------------ inconsistências do extintor (pedido do Samuel, 23/12)
    Vistas com o que já está no aparelho: marcado vencido com a validade em dia e registrado conforme com a validade já vencida.
    Avisa ao entrar em Extintores, uma vez por dia por pessoa, e ao abrir a ficha, até alguém resolver. */
-const INCONS = [['venc', 'Vencidos'], ['conf', 'Conformes']];
+const INCONS = [['venc', 'Vencidos'], ['conf', 'Conforme com data vencida']];
 function incons() { // LE -> [[motivo, texto], …]
   if (S.inc) return S.inc;
   const M = new Map(), hoje = mesDe(Date.now());
@@ -1334,7 +1345,7 @@ const chaveConf = n => { const l = S.les.get(n), u = ultimoRegistro(n); return [
 // ao abrir a ficha: confirma ou corrige antes de inspecionar. Fechar sem confirmar volta para a lista
 function conferirLe(n, inc, volta) { // volta = para onde ir depois de confirmar
   const d = janela({titulo: 'Confira o LE ' + n, tipo: 'le', corpo: `<p>${esc(inc[0][1])}</p>${campoVal(mesValidade(S.les.get(n).validade))}`,
-    acoes: [['Confirmar e continuar', b => { confirmarLe(n, d, b, volta); return false; }, 'pri']]});
+    acoes: [['Confirmar e continuar', b => { confirmarLe(n, d, b, volta); return false; }, 'pri'], ...acTroca(n)]});
   d.sair = d.fechar; d.fechar = () => { d.sair(); fecharSheet(); };
 }
 async function confirmarLe(n, d, btn, volta) {
@@ -1345,24 +1356,69 @@ async function confirmarLe(n, d, btn, volta) {
   S.conf.set(n, chaveConf(n)); d.sair(); volta();
   if (mudou) { toast('Cadastro corrigido. ' + (S.online ? 'Enviando…' : 'Será enviado quando o sinal voltar.')); sincronizar(); }
 }
-// a validade tem de combinar com o registro: "vencido" só com a data vencida, "conforme" só com a data em dia. cx = a caixa "Extintor vencido"
-function corrigirVal(n, cx) {
-  const l = S.les.get(n), v = mesValidade(l.validade);
-  janela({titulo: cx ? 'A validade está em dia' : 'Corrigir a validade', texto: cx ? `Validade no cadastro: ${fValidade(l.validade)}. Para marcar como vencido, corrija primeiro a validade.` : 'Só para erro de digitação no cadastro. Se o extintor é outro, registre a troca.',
-    corpo: campoVal(v), acoes: [['Salvar a validade', b => {
-      const d = b.closest('.janela'), x = $('cfVal').value, venc = x < mesDe(Date.now());
-      if (!valeMes(x)) { toast('Confira a validade.'); return false; }
-      if (x === v) { toast(cx ? 'A validade continua em dia: o item não foi marcado.' : 'A validade não mudou.', 4000); return !!cx; }
-      ocupado(b, true, 'Salvando…');
-      gravarLe(n, {validade: ultimoDia(x)}).then(() => {
-        S.conf.set(n, chaveConf(n)); d.fechar();
-        if (!cx) { voltarLe(n); if (!venc && sheetAberto()) detalhe('ok'); }
-        else if ($('leVal')) { $('leVal').innerHTML = txValidade(S.les.get(n)); if (venc) { S.selVenc = S.sujo = cx.checked = true; cx.dataset.ab = '1'; if (S.dz) S.dz.pinta(); } }
-        toast(venc ? 'Validade corrigida: extintor vencido.' : 'Validade corrigida: extintor em dia.', 4000);
-        sincronizar();
-      }, e => { ocupado(b, false); toast('Não foi possível salvar no aparelho: ' + e.message); });
-      return false;
-    }, 'pri'], ['Cancelar', null, 'sec']]});
+/* ------------------------------------------------------------------ erro operacional (pedido do Samuel, 29/12)
+   O registro tem de combinar com a validade do cadastro, que conta até o último dia do mês: conforme só com a data em dia, "Extintor vencido" só com a data vencida.
+   Não combinou, a janela pede a data que está no extintor e o que houve: ou foi informada errada, ou entrou outro extintor e muda só a data.
+   o: ja = Conforme de um toque; obs = conforme com observação; cx = a caixa "Extintor vencido" do não conforme */
+function erroVal(n, o = {}) {
+  const v = mesValidade(S.les.get(n).validade), hoje = mesDe(Date.now());
+  vibrar([30, 60, 30]);
+  janela({olho: 'Erro operacional', titulo: !v ? 'Este extintor está sem validade no cadastro' : v >= hoje ? 'Este extintor não está vencido' : o.cx ? 'Este extintor está vencido' : 'Extintor vencido não pode ficar conforme', fixa: true, tipo: 'erro',
+    texto: `Validade do LE ${n} no cadastro: ${fValidade(v).toLowerCase()}.${v === hoje ? ' Ela vale até o último dia do mês.' : ''}`, corpo: campoVal(),
+    acoes: [['Corrigir a validade', b => { corrigirVal(n, b, o); return false; }, 'sec op', '<small>Mesmo extintor: a data estava errada</small>'], ...acTroca(n, o), ['Voltar', null, 'link']]});
+  if (!temCamera()) $('cfVal').focus({preventScroll: true}); // no celular, o seletor de data abriria por cima do aviso
+}
+function lerVal() { // a data do campo; vazio = não serve, e a pessoa já foi avisada
+  const x = $('cfVal').value; if (valeMes(x)) return x;
+  toast(x ? 'Confira a validade.' : 'Informe a validade que está no extintor.'); $('cfVal').focus(); return '';
+}
+async function corrigirVal(n, b, o) {
+  const x = lerVal(); if (!x) return;
+  const d = b.closest('.janela'), venc = x < mesDe(Date.now());
+  if (x === mesValidade(S.les.get(n).validade)) {
+    if (venc) return toast('Essa data já está no cadastro e venceu. Registre a troca ou não conforme.', 5000);
+    d.fechar(); return toast('A validade continua em dia: o item não foi marcado.', 4000);
+  }
+  ocupado(b, true, 'Salvando…');
+  let c, g; // corrigiu e não falta mais nada: a data e o conforme seguem juntos, e o Desfazer tira os dois
+  try {
+    c = await gravarLe(n, {validade: ultimoDia(x)}, o.ja && !venc && DESFAZER_MS); S.conf.set(n, chaveConf(n));
+    if (o.ja && !venc && !impede(situar(n))) g = await gravarOk(n, c);
+  } catch (e) { // sem o conforme, a data também não fica
+    if (c) { await tirarDaFila([c.item]).catch(() => {}); await c.tira().catch(() => {}); }
+    ocupado(b, false); return toast('Não foi possível salvar no aparelho: ' + e.message);
+  }
+  d.fechar();
+  if (g) return registrado(g, `LE ${n} conforme, validade corrigida`);
+  c.item.seg = 0;
+  if (o.cx) itemVencido(n, o.cx); else if (venc) voltarLe(n); else abrirLe(n, 'ok');
+  toast(!venc ? 'Validade corrigida: extintor em dia.' : o.cx ? 'Validade corrigida: extintor vencido.' : 'Validade corrigida. O extintor continua vencido: registre a troca ou não conforme.', 4000);
+  sincronizar();
+}
+// a data mudou com o não conforme aberto: "Extintor vencido" acompanha e o resto fica como a pessoa deixou
+function itemVencido(n, cx) {
+  const l = S.les.get(n), e = estadoLe(n), sm = cx.parentNode.querySelector('small'), dz = document.querySelector('#dz .v-n');
+  S.selVenc = cx.checked = e.venc; S.valOk = e.valOk; S.prevNc = e.nc; S.sujo = true;
+  if (e.venc) cx.dataset.ab = '1'; else { delete cx.dataset.ab; if (sm) sm.remove(); }
+  $('leVal').innerHTML = txValidade(l, e.valOk); if (dz) dz.textContent = fValidade(l.validade);
+  if (S.dz) S.dz.pinta();
+}
+// a troca em que só a data muda. Tipo, carga e unidade são os do cadastro; quem pediu e o motivo saem do que já está registrado
+const acTroca = (n, o = {}) => { const l = S.les.get(n); return S.b112 ? [['Trocar extintor', b => { trocarData(n, b, o); return false; }, 'sec op', `<small>Outro ${l.tipo && l.carga ? `${esc(l.tipo)} ${esc(fCarga(l))}: muda só a data` : 'extintor'}</small>`]] : []; };
+async function trocarData(n, b, o) {
+  const x = lerVal(); if (!x) return;
+  if (x < mesDe(Date.now())) return toast('Para trocar, o extintor novo precisa estar com a validade em dia.', 4000);
+  const l = S.les.get(n), d = b.closest('.janela'), sair = d.sair || d.fechar, ult = ultimoRegistro(n), aberto = ult && ult.status === 'nc' ? ult.tipos : [], rl = relLe(n);
+  const m = o.cx ? marcadosNc() : aberto, outros = m.filter(t => !NC_DA_TROCA(t)); // o que a troca não resolve
+  const t = {val: x, solicitante: relTro(n).length ? 'area' : 'sp', motivo: aberto.concat(m).some(USADO) ? 'uso' : 'vencimento', tipo: l.tipo, carga: l.carga, unidade: l.unidade || 'KG', obs: null,
+    corrigidos: aberto.filter(k => !m.includes(k)), relatos: outros.length ? [] : rl};
+  if (!l.tipo || !l.carga || (!o.cx && (o.obs || rl.length || outros.length))) { sair(); return trocarLe(n, t); } // há o que perguntar: abre a ficha da troca já preenchida
+  ocupado(b, true, 'Salvando…');
+  let g; try { g = await gravarTroca(n, t, !outros.length && DESFAZER_MS); } catch (e) { ocupado(b, false); return toast('Não foi possível salvar no aparelho: ' + e.message); }
+  sair();
+  if (!outros.length) return registrado(g, `LE ${n}${g.gera ? ' conforme,' : ':'} troca registrada`);
+  const volta = guardarNc(); render(); abrirLe(n, 'nc'); volta(); // o outro problema continua por registrar
+  toast(`Troca registrada. Registre também: ${nomesNc(outros, l)}.`, 5000); sincronizar();
 }
 // aviso geral: LEs e motivo. Tocar num LE abre a ficha; ao fechar, a lista volta até a pessoa confirmar
 function avisarIncons() {
@@ -1413,8 +1469,14 @@ async function gravarInsp(d, foto) {
   const itens = [await enfileirar('insp', env, DESFAZER_MS)];
   if (foto) itens.push(await enfileirar('foto', {id: insp.id, dados: foto}, DESFAZER_MS));
   S.feito = {k: insp.le, t: Date.now()}; anotarLocal(insp.id);
-  const {id, le} = insp;
-  return {le, nome: 'LE ' + le, itens, tira: async () => { S.insp.delete(id); invalidar(); desfeitos.add(id); LOC.itens = LOC.itens.filter(i => i.id !== id); salvarLoc(); await DB.del('insp', id); }};
+  return {le: insp.le, nome: 'LE ' + insp.le, itens, tira: () => tirarInsp(insp.id)};
+}
+async function tirarInsp(id) { S.insp.delete(id); invalidar(); desfeitos.add(id); LOC.itens = LOC.itens.filter(i => i.id !== id); salvarLoc(); await DB.del('insp', id); }
+// conforme sem nada pendente. c = a correção do cadastro feita junto: desfazer tira as duas
+async function gravarOk(n, c) {
+  const g = await gravarInsp({le: n, status: 'ok', obs: S.valOk ? 'Validade conferida: ' + fValidade(S.les.get(n).validade) : null, mais: S.valOk ? {validade_conferida: true} : {}});
+  if (c) { const {tira} = g; g.itens.unshift(c.item); g.tira = async () => { await tira(); await c.tira(); }; }
+  return g;
 }
 async function desfazer(g) { // g: itens da fila e o que tirar do aparelho
   if (!g.itens.every(i => S.fila.includes(i) && segurado(i))) { toast('Este registro já seguiu. Se precisar, registre de novo.', 4000); return false; }
@@ -1446,9 +1508,10 @@ function registrado(g, txt) {
 }
 async function conformeJa(n, btn) {
   if (btn.disabled || btn.classList.contains('foi')) return;
-  if (impede(situar(n))) return voltarLe(n); // mudou desde que a tela abriu
+  const e = situar(n); if (e.venc && !e.inc) return erroVal(n, {ja: true});
+  if (impede(e)) return voltarLe(n); // mudou desde que a tela abriu
   btn.classList.add('foi'); btn.querySelector('span').textContent = 'Registrado'; vibrar(20);
-  let g; try { g = await gravarInsp({le: n, status: 'ok', obs: S.valOk ? 'Validade conferida: ' + fValidade(S.les.get(n).validade) : null, mais: S.valOk ? {validade_conferida: true} : {}}); }
+  let g; try { g = await gravarOk(n); }
   catch (e) { btn.classList.remove('foi'); btn.querySelector('span').textContent = 'Conforme'; return toast('Não foi possível salvar no aparelho: ' + e.message); }
   await new Promise(r => setTimeout(r, semMovimento() ? 60 : 420)); // o tempo de ver o certo ser riscado
   registrado(g, `LE ${n} conforme`);
@@ -1568,7 +1631,7 @@ function cartaoLe(n) {
     (S.rd.g && l.grupo !== S.rd.g ? `<dt>Grupo</dt><dd class="warn">${esc(l.grupo ? nomeGrupo(l.grupo) : 'Sem grupo')}, fora do grupo escolhido</dd>` : '') + `</dl><div class="rd-ac">${menuBt(itens, dado)}${feita ? '' : '<button type="button" class="link" data-act="rdProx">Outro extintor</button>'}</div><div class="fim">` +
     (feita ? `<p class="feita"><span class="st ok"><i>${CK}</i></span>Já inspecionado em ${mesAtual()}.</p><button type="button" class="pri" data-act="rdProx">Escolher o próximo</button><button type="button" class="sec" data-act="abrirFicha" ${dado}>Registrar de novo</button>`
       : (pt ? `<p class="note">A área pediu a troca deste extintor.</p>${imp && imp[2] === 'trocarLe' || !S.b112 ? '' : `<button type="button" class="sec" data-act="trocarLe" ${dado}>Registrar a troca pedida</button>`}` : '') +
-        (imp ? `<p class="note">${imp[0]}</p><button type="button" class="pri" data-act="${imp[2]}" ${dado}>${imp[1]}</button>${imp[2] === 'trocarLe' && e.venc ? `<button type="button" class="link" data-act="corrigirVal" ${dado}>Validade errada no cadastro</button>` : ''}` : btConforme(n)) +
+        (imp ? `<p class="note">${imp[0]}</p><button type="button" class="pri" data-act="${imp[2]}" ${dado}>${imp[1]}</button>` : btConforme(n)) +
         `<div class="duo"><button type="button" class="sec" data-act="registrarNc" ${dado}>Não conforme</button><button type="button" class="sec" data-act="registrarAg" ${dado}>Aguardando inspeção</button></div>`) + '</div>';
 }
 function cartaoProx() {
@@ -1751,13 +1814,13 @@ function editarLe(n) {
   sheet(cab('Editar dados', 'LE ' + n) + formLe(l) +
     `<button class="pri" type="button" data-act="salvarLe" data-n="${n}">Salvar alterações</button>`);
 }
-// grava no aparelho e põe na fila; campo vazio apaga
-async function gravarLe(n, mud) {
-  const novo = Object.assign({}, S.les.get(n)); for (const [k, v] of Object.entries(mud)) novo[k] = v === '' ? null : v;
+// grava no aparelho e põe na fila; campo vazio apaga. espera e tira = como em enfileirar e desfazer
+async function gravarLe(n, mud, espera) {
+  const antes = S.les.get(n), novo = Object.assign({}, antes); for (const [k, v] of Object.entries(mud)) novo[k] = v === '' ? null : v;
   S.les.set(n, novo); invalidar(); await DB.put('les', novo);
-  await enfileirar('le', Object.assign({numero: n}, mud));
-  return novo;
+  return {novo, item: await enfileirar('le', Object.assign({numero: n}, mud), espera), tira: () => voltarCad(novo, antes)};
 }
+async function voltarCad(novo, antes) { if (S.les.get(antes.numero) !== novo) return; S.les.set(antes.numero, antes); invalidar(); await DB.put('les', antes); }
 async function salvarLe(n, btn) {
   const l = S.les.get(n); const f = lerFormLe(); if (!f) return;
   const mud = {};
@@ -1774,7 +1837,7 @@ async function salvarLe(n, btn) {
   }
   if (!Object.keys(mud).length) { fecharSheet(); return; }
   ocupado(btn, true, 'Salvando…');
-  const novo = await gravarLe(n, mud);
+  const {novo} = await gravarLe(n, mud);
   if (mud.validade) S.conf.set(n, chaveConf(n)); // acabou de conferir
   fecharSheet(); render();
   if (novo.ativo !== false) voltarLe(n);
@@ -3598,24 +3661,41 @@ async function confirmarRel(c, btn) {
 /* Trocar extintor (regra do Samuel, 22/12; o servidor confere de novo):
    LE sem inspeção no mês = vale como a inspeção, conforme; não conforme = reinspeção conforme; já conforme = só muda os dados. */
 const NC_DA_TROCA = t => CARGA_NC(t) || FALTA_LOCAL(t); // a própria troca resolve
-function trocarLe(n) {
+const USADO = t => CARGA_NC(t) && !VENC_NC(t);
+function trocarLe(n, pre = {}) { // pre = o que já veio do erro operacional
   const l = S.les.get(n); if (!l) return;
   const e = indice().porLe.get(n), ult = ultimoRegistro(n), rl = relLe(n), pt = relTro(n), noMes = !!(e && e.ultima);
   const itens = ult && ult.status === 'nc' ? ult.tipos.filter(t => !NC_DA_TROCA(t)) : [];
   const efeito = !noMes ? 'Vale como a inspeção deste mês, conforme.' : e.ultima.status === 'nc' || rl.length ? 'Vale como reinspeção, conforme.' : 'Mudam só os dados do extintor.';
   const tipos = [...new Set([...TIPOS_EXT, ...lesAtivos().map(x => x.tipo).filter(Boolean)])], hoje = mesDe(Date.now());
-  const par = (nome, tit, ops) => `<span class="lb">${tit}</span><div class="checks dois">${ops.map(([v, t]) => `<label class="ck"><input type="radio" name="${nome}" value="${v}">${t}</label>`).join('')}</div>`;
+  const par = (nome, tit, ops, ja) => `<span class="lb">${tit}</span><div class="checks dois">${ops.map(([v, t]) => `<label class="ck"><input type="radio" name="${nome}" value="${v}"${v === ja ? ' checked' : ''}>${t}</label>`).join('')}</div>`;
   sheet(cab('LE ' + n, 'Trocar extintor') +
     `<p class="note" style="margin-top:-6px">${efeito}</p>` + (rl.length || pt.length ? `<ul class="tl rel">${rl.concat(pt).map(x => `<li><b>${x.assunto === 'troca' ? '' : 'Relato da área: '}${textoRelato(x)}</b>${x.detalhe ? '<br>' + esc(x.detalhe) : ''}</li>`).join('')}</ul>` : '') +
-    par('trSol', 'Quem pediu a troca', [['area', 'Área'], ['sp', 'Segurança Patrimonial']]) +
-    par('trMot', 'Tipo de troca', [['vencimento', 'Troca operacional'], ['uso', 'Troca por uso']]) +
-    `<h3 class="sh3">Extintor novo</h3><div class="fld"><label for="trVal">Validade</label><input class="in" id="trVal" type="month" min="${hoje}" max="${mesMais(hoje, 120)}">${l.validade ? `<p class="note">Atual: ${fValidade(l.validade)}</p>` : ''}</div>` +
+    par('trSol', 'Quem pediu a troca', [['area', 'Área'], ['sp', 'Segurança Patrimonial']], pre.solicitante) +
+    par('trMot', 'Tipo de troca', [['vencimento', 'Troca operacional'], ['uso', 'Troca por uso']], pre.motivo) +
+    `<h3 class="sh3">Extintor novo</h3><div class="fld"><label for="trVal">Validade</label><input class="in" id="trVal" type="month" value="${pre.val || ''}" min="${hoje}" max="${mesMais(hoje, 120)}">${l.validade ? `<p class="note">Atual: ${fValidade(l.validade)}</p>` : ''}</div>` +
     `<div class="grid3"><div class="fld"><label for="trTipo">Tipo</label><select class="in" id="trTipo"><option value="">Escolha</option>${tipos.map(t => `<option${l.tipo === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>` +
     `<div class="fld"><label for="trCarga">Carga</label><input class="in" id="trCarga" inputmode="decimal" maxlength="7" value="${l.carga != null ? esc(String(l.carga).replace('.', ',')) : ''}"></div>` +
     `<div class="fld"><label for="trUnid">Unidade</label><select class="in" id="trUnid">${['KG', 'LT'].map(u => `<option${(l.unidade || 'KG') === u ? ' selected' : ''}>${u}</option>`).join('')}</select></div></div>` +
     (itens.length ? `<span class="lb">Também foi corrigido no local</span><div class="checks">${itens.map(t => `<label class="ck"><input type="checkbox" name="trCorr" value="${esc(t)}">${esc(nomeNc(t, ehAlta(l)))}</label>`).join('')}</div><p class="note" style="margin-top:-8px">O que não for marcado deixa o LE não conforme.</p>` : '') +
     `<div class="fld"><label for="trObs">Observação (opcional)</label><textarea class="in" id="trObs" rows="2" maxlength="300"></textarea></div>` +
     `<button class="pri" type="button" data-act="salvarTroca" data-n="${n}">Registrar troca</button>`);
+  S.sujo = !!pre.val;
+}
+// grava a troca no aparelho e na fila. t: solicitante, motivo, val, tipo, carga, unidade, obs, corrigidos (além do que a troca resolve) e relatos atendidos
+async function gravarTroca(n, t, espera) {
+  const antes = S.les.get(n), e = indice().porLe.get(n), ult = ultimoRegistro(n), pend = ult && ult.status === 'nc' ? ult.tipos : [];
+  const corrigidos = [...new Set(pend.filter(NC_DA_TROCA).concat(t.corrigidos))], resta = pend.filter(x => !corrigidos.includes(x)), gera = !(e && e.ultima && e.ultima.status === 'ok') || t.relatos.length > 0;
+  const id = uuid(), agora = new Date().toISOString(), novo = Object.assign({}, antes, {tipo: t.tipo, carga: +t.carga, unidade: t.unidade, validade: ultimoDia(t.val)});
+  if (gera) {
+    const i = {id: id + '-i', le: n, status: resta.length ? 'nc' : 'ok', tipos: resta, motivo: null, obs: t.obs, inspetor: S.user.email, feito_em: agora, pendente: true};
+    await DB.put('insp', i); S.insp.set(i.id, i);
+  }
+  S.les.set(n, novo); await DB.put('les', novo);
+  const item = await enfileirar('troca', {id, le: n, solicitante: t.solicitante, motivo: t.motivo, tipo: novo.tipo, carga: novo.carga, unidade: novo.unidade, validade: novo.validade, obs: t.obs, corrigidos, relatos: t.relatos.map(x => x.id), feito_em: agora}, espera);
+  if (gera) anotarLocal(id + '-i');
+  invalidar(); if (espera) S.feito = {k: n, t: Date.now()};
+  return {le: n, nome: 'LE ' + n, itens: [item], resta, gera, tira: async () => { if (gera) await tirarInsp(id + '-i'); await voltarCad(novo, antes); }};
 }
 async function salvarTroca(n, btn) {
   const l = S.les.get(n), marc = k => { const r = document.querySelector(`input[name=${k}]:checked`); return r ? r.value : ''; };
@@ -3625,22 +3705,10 @@ async function salvarTroca(n, btn) {
     : !val ? 'Informe a validade do extintor novo.' : val < hoje || val > mesMais(hoje, 120) ? 'Confira a validade do extintor novo.'
     : !tipo ? 'Escolha o tipo.' : !/^\d{1,4}(\.\d{1,2})?$/.test(carga) || !+carga ? 'Carga inválida. Use só números, ex.: 6 ou 2,5.' : '';
   if (falta) { toast(falta, 4000); return; }
-  const e = indice().porLe.get(n), ult = ultimoRegistro(n), rl = relLe(n), pt = relTro(n);
-  const pend = ult && ult.status === 'nc' ? ult.tipos : [], corrigidos = pend.filter(NC_DA_TROCA).concat([...document.querySelectorAll('input[name=trCorr]:checked')].map(i => i.value));
-  const resta = pend.filter(t => !corrigidos.includes(t)), gera = !(e && e.ultima && e.ultima.status === 'ok') || rl.length > 0;
-  const obs = $('trObs').value.trim() || null, agora = new Date().toISOString(), id = uuid(), validade = ultimoDia(val);
   ocupado(btn, true, 'Salvando…');
-  try {
-    if (gera) {
-      const i = {id: id + '-i', le: n, status: resta.length ? 'nc' : 'ok', tipos: resta, motivo: null, obs, inspetor: S.user.email, feito_em: agora, pendente: true};
-      await DB.put('insp', i); S.insp.set(i.id, i);
-    }
-    const novo = Object.assign({}, l, {tipo, carga: +carga, unidade, validade});
-    S.les.set(n, novo); await DB.put('les', novo);
-    await enfileirar('troca', {id, le: n, solicitante, motivo: mot, tipo, carga: +carga, unidade, validade, obs, corrigidos, relatos: rl.map(x => x.id), feito_em: agora});
-    if (gera) anotarLocal(id + '-i');
-  } catch (x) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + x.message); return; }
-  invalidar(); if (gera && S.view === 'ronda') S.rd.le = null;
+  let g; try { g = await gravarTroca(n, {solicitante, motivo: mot, val, tipo, carga, unidade, obs: $('trObs').value.trim() || null, corrigidos: [...document.querySelectorAll('input[name=trCorr]:checked')].map(i => i.value), relatos: relLe(n)}); }
+  catch (x) { ocupado(btn, false); toast('Não foi possível salvar no aparelho: ' + x.message); return; }
+  const {resta} = g; if (g.gera && S.view === 'ronda') S.rd.le = null;
   fecharSheet(); render();
   toast((resta.length ? `Troca registrada. O LE ${n} continua não conforme: ${nomesNc(resta, l)}. ` : 'Troca registrada. ') + (S.online ? 'Enviando…' : 'Será enviada quando o sinal voltar.'), resta.length ? 5000 : 2800);
   sincronizar();
@@ -4143,7 +4211,6 @@ document.addEventListener('click', async e => {
     case 'fotoIrr': return fotoIrr(d.id, t);
     case 'trocarLe': return trocarLe(+d.n);
     case 'salvarTroca': return salvarTroca(+d.n, t);
-    case 'corrigirVal': return corrigirVal(+d.n);
     case 'conformeJa': return conformeJa(+d.n, t);
     case 'conferirLe': { const inc = estadoLe(+d.n).inc; return inc ? conferirLe(+d.n, inc, render) : render(); }
     case 'abrirFicha': return abrirLe(+d.n);
@@ -4155,7 +4222,7 @@ document.addEventListener('click', async e => {
     case 'rdAbrir': return abrirNumero();
     case 'camera': return lerExtintor();
     case 'rdLista': { const g = S.rd.g; irPara('les'); S.st = 'pe'; S.grupo = g; S.q = S.area = ''; return render(); }
-    case 'registrarOk': case 'registrarNc': case 'registrarAg': { const v = d.act.slice(9).toLowerCase(); return sheetAberto() ? detalhe(v) : abrirLe(+d.n, v); }
+    case 'registrarOk': case 'registrarNc': case 'registrarAg': { const v = d.act.slice(9).toLowerCase(); return sheetAberto() ? detalhe(v, true) : abrirLe(+d.n, v); }
     case 'descRel': return descartarRelatos([d.id]);
     case 'descSel': return descartarRelatos(idsMarcados());
     case 'irregRel': return abrirHid(d.cod, relHid(d.cod));
@@ -4221,7 +4288,7 @@ document.addEventListener('change', async e => {
   if (t.classList.contains('nao')) { const c = t.closest('.loc').querySelector('[data-loc]'); c.disabled = t.checked; if (t.checked) c.value = ''; }
   const lb = t.type === 'checkbox' && t.parentNode.nextElementSibling;
   if (lb && lb.classList.contains('loc')) { lb.classList.toggle('hide', !t.checked); const c = lb.querySelector('[data-loc]'); if (t.checked && c.dataset.loc) c.focus(); }
-  if (t.checked && !S.selVenc && VENC_NC(t.value) && t.closest('#det')) { t.checked = false; return corrigirVal(+$('salvarInsp').dataset.n, t); } // validade em dia: corrige antes
+  if (VENC_NC(t.value) && t.checked !== S.selVenc && t.closest('#det')) { t.checked = S.selVenc; return erroVal(+$('salvarInsp').dataset.n, {cx: t}); } // o item acompanha a validade
   if (t.dataset && t.dataset.ab) { // item que já estava em aberto
     if (!t.checked && CARGA_NC(t.value)) { t.checked = true; toast('Para tirar este item, registre a troca do extintor.', 4000); return; }
     const sm = t.parentNode.querySelector('small'); if (sm) { if (!t.dataset.tx) t.dataset.tx = sm.textContent; sm.textContent = t.checked ? t.dataset.tx : 'Corrigido'; }
